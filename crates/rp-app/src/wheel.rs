@@ -41,6 +41,8 @@ pub struct Entry {
     pub title: String,
     pub subtitle: String, // "MAKER  ·  YEAR"
     pub chips: Vec<String>,
+    /// Popper's "My Rating" (1 to 5 stars), 0 when unrated: no stars shown.
+    pub rating: u8,
     pub logo: Option<LogoTex>,
 }
 
@@ -688,6 +690,23 @@ fn draw_info(cv: &mut Cv, vw: f32, f: &Frame, track: &Track) {
     let mut cache = f.fonts.text.borrow_mut();
     let al = Align::Left;
     let ab = Baseline::Alphabetic;
+    // Popper's "My Rating" as five copper stars in the top-left corner,
+    // level with the playlist name across from it; none when unrated.
+    if e.rating > 0 {
+        let mut g = Group::new(x, y);
+        let copper = Color::rgbaf(0.816, 0.541, 0.306, 1.0);
+        for i in 0..5u8 {
+            let cx = x + 16.0 + i as f32 * 38.0;
+            let cy = y - 50.0;
+            let (fill, stroke) = if i < e.rating {
+                (copper, Color::rgbaf(0.42, 0.24, 0.1, 0.9))
+            } else {
+                (Color::rgbaf(0.0, 0.0, 0.0, 0.35), Color::rgbaf(0.816, 0.541, 0.306, 0.6))
+            };
+            g.star(cx, cy, 17.0, fill, stroke, 2.0);
+        }
+        cache.draw(cv, ("info stars", 0), &g, off, 0.0, a, 1.0);
+    }
     // The small maker/year line only when the title doesn't already end with it.
     if !e.subtitle.is_empty() && split_suffix(&e.title).1.is_none() {
         let mut g = Group::new(x, y);

@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.2.68] - 2026-11-29
+
+### Added
+- **Game rating stars**: the game's **My Rating** from PinUP Popper (1 to 5 stars) shows as five copper stars in the top-left corner of the menu, level with the playlist name, and changes as the wheel moves. Games with no rating show no stars. The phone remote shows the same stars above the current game. Ratings are read only; set them in Popper (or VPin Studio) as before.
+
 ## [0.2.67] - 2026-11-29
 
 ### Added

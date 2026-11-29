@@ -163,6 +163,8 @@ pub struct GameInfo {
     pub manufacturer: Option<String>,
     pub year: Option<i64>,
     pub tags: Vec<String>,
+    /// Popper's "My Rating", 1 to 5 stars; 0 when unrated.
+    pub rating: u8,
 }
 
 /// What's on the cabinet, as the menu thread last published it.
@@ -947,6 +949,7 @@ impl crate::App {
                         manufacturer: game.manufacturer.clone(),
                         year: game.year,
                         tags: game.tags.clone(),
+                        rating: game.rating,
                     }),
                     None,
                 ),

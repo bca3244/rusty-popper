@@ -46,6 +46,8 @@ pub struct Game {
     pub alt_mode: Option<String>,
     /// Popper's TAGS, split on commas (e.g. VR, nFozzy, Fleep).
     pub tags: Vec<String>,
+    /// Popper's "My Rating", 1 to 5 stars; 0 when the game has none.
+    pub rating: u8,
 }
 
 /// A Popper playlist: either a SQL query over Games or a manual list.
@@ -282,12 +284,14 @@ impl PopperDb {
     }
 
     pub fn games(&self) -> Result<Vec<Game>> {
-        let mut st = self.conn().prepare(
+        // Popper keeps "My Rating" in GameRating; not every schema has it.
+        let rating = ["GameRating", "Rating"].into_iter().find(|c| self.has_column("Games", c)).unwrap_or("NULL");
+        let mut st = self.conn().prepare(&format!(
             "SELECT GameID, EMUID, GameName, COALESCE(NULLIF(TRIM(GameDisplay), ''), GameName), GameFileName,
-                    Manufact, GameYear, NumPlayers, ROM, ALTEXE, LaunchCustomVar, CUSTOM2, CUSTOM3, AltRunMode, TAGS
+                    Manufact, GameYear, NumPlayers, ROM, ALTEXE, LaunchCustomVar, CUSTOM2, CUSTOM3, AltRunMode, TAGS, {rating}
              FROM Games WHERE Visible = 1
-             ORDER BY COALESCE(NULLIF(TRIM(GameDisplay), ''), GameName) COLLATE NOCASE",
-        )?;
+             ORDER BY COALESCE(NULLIF(TRIM(GameDisplay), ''), GameName) COLLATE NOCASE"
+        ))?;
         let rows = st.query_map([], |r| {
             // A row without an id, emulator, name or file can't be shown or
             // launched: skip it rather than fail the whole query.
@@ -312,6 +316,7 @@ impl PopperDb {
                 tags: opt_text(r.get(14)?)
                     .map(|t| t.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect())
                     .unwrap_or_default(),
+                rating: opt_int(r.get(15)?).map_or(0, |n| n.clamp(0, 5) as u8),
             }))
         })?;
         Ok(keep_good(rows, "Games")?)
@@ -693,6 +698,7 @@ mod tests {
         assert_eq!(games.iter().map(|g| g.display.as_str()).collect::<Vec<_>>(), ["Abc (Maker 1990)", "Zed"]);
         assert_eq!(games[1].year, Some(1992));
         assert_eq!(games[1].tags, ["VR", "nFozzy"]);
+        assert!(games.iter().all(|g| g.rating == 0)); // no GameRating column in this schema
 
         let pls = db.playlists().unwrap();
         // Home first; Hidden, and the playlist inside it, are left out.
@@ -707,6 +713,24 @@ mod tests {
         assert!(copy.is_file());
         drop(db);
         assert!(!copy.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_my_rating() {
+        let dir = std::env::temp_dir().join(format!("rp-db-rating-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let live = popper_like_db(&dir);
+        Connection::open(&live)
+            .unwrap()
+            .execute_batch("ALTER TABLE Games ADD COLUMN GameRating INTEGER; UPDATE Games SET GameRating = 4 WHERE GameID = 1; UPDATE Games SET GameRating = 9 WHERE GameID = 2;")
+            .unwrap();
+        let db = PopperDb::open_copy(&live).unwrap();
+        let games = db.games().unwrap();
+        // "Abc" (out-of-range 9 shows as 5), then "Zed" (4).
+        assert_eq!(games.iter().map(|g| g.rating).collect::<Vec<_>>(), [5, 4]);
+        drop(db);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

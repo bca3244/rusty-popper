@@ -31,6 +31,8 @@ enum Op {
     Text { x: f32, y: f32, text: String, font: FontId, size: f32, color: Color, align: Align, baseline: Baseline },
     /// A rounded rectangle, filled, then outlined `line` wide.
     Pill { x: f32, y: f32, w: f32, h: f32, r: f32, fill: Color, stroke: Color, line: f32 },
+    /// A five-pointed star centred on `x`, `y`, points `r` out, filled, then outlined.
+    Star { x: f32, y: f32, r: f32, fill: Color, stroke: Color, line: f32 },
 }
 
 /// Text (and the odd shape behind it) that moves and fades as one. Its parts
@@ -64,6 +66,15 @@ impl Group {
         self
     }
 
+    /// A filled and outlined five-pointed star (a rating star), point up.
+    #[allow(clippy::too_many_arguments)]
+    pub fn star(&mut self, x: f32, y: f32, r: f32, fill: Color, stroke: Color, line: f32) -> &mut Self {
+        let (x, y) = (quantise(x - self.anchor.0), quantise(y - self.anchor.1));
+        let [r, line] = [r, line].map(quantise);
+        self.ops.push(Op::Star { x, y, r, fill, stroke, line });
+        self
+    }
+
     fn key(&self) -> u64 {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         let f = |h: &mut std::collections::hash_map::DefaultHasher, v: f32| v.to_bits().hash(h);
@@ -84,6 +95,14 @@ impl Group {
                 Op::Pill { x, y, w, h: ph, r, fill, stroke, line } => {
                     1u8.hash(&mut h);
                     for v in [*x, *y, *w, *ph, *r, *line] {
+                        f(&mut h, v);
+                    }
+                    c(&mut h, *fill);
+                    c(&mut h, *stroke);
+                }
+                Op::Star { x, y, r, fill, stroke, line } => {
+                    2u8.hash(&mut h);
+                    for v in [*x, *y, *r, *line] {
                         f(&mut h, v);
                     }
                     c(&mut h, *fill);
@@ -186,8 +205,26 @@ fn draw_ops(cv: &mut Cv, ops: &[Op], alpha: f32) {
                 cv.fill_path(&p, &Paint::color(faded(*fill, alpha)));
                 cv.stroke_path(&p, &Paint::color(faded(*stroke, alpha)).with_line_width(*line));
             }
+            Op::Star { x, y, r, fill, stroke, line } => {
+                let p = star_path(*x, *y, *r);
+                cv.fill_path(&p, &Paint::color(faded(*fill, alpha)));
+                cv.stroke_path(&p, &Paint::color(faded(*stroke, alpha)).with_line_width(*line).with_line_join(femtovg::LineJoin::Round));
+            }
         }
     }
+}
+
+/// A five-pointed star, point up, its inner corners at 0.42 of the radius.
+fn star_path(x: f32, y: f32, r: f32) -> Path {
+    let mut p = Path::new();
+    for i in 0..10 {
+        let a = std::f32::consts::PI * (i as f32 / 5.0 - 0.5);
+        let d = if i % 2 == 0 { r } else { r * 0.42 };
+        let (px, py) = (x + d * a.cos(), y + d * a.sin());
+        if i == 0 { p.move_to(px, py) } else { p.line_to(px, py) }
+    }
+    p.close();
+    p
 }
 
 /// What the parts cover, relative to the anchor, with room for glyphs'
@@ -216,6 +253,7 @@ fn bounds(cv: &Cv, ops: &[Op]) -> (f32, f32, f32, f32) {
                 add(left - pad, y - up * size, left + w + pad, y + down * size);
             }
             Op::Pill { x, y, w, h, line, .. } => add(x - line, y - line, x + w + line, y + h + line),
+            Op::Star { x, y, r, line, .. } => add(x - r - line, y - r - line, x + r + line, y + r + line),
         }
     }
     b
