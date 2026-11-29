@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.2.63] - 2026-11-29
+
+### Changed
+- The All Tables wheel (Popper's All Tables folded into All games, v0.2.62) now shows what All Tables holds in Popper, in its order: change its query or list in Popper's setup and the wheel follows. If it can't be read or comes out empty, the wheel shows every game, A to Z, as before.
+
 ## [0.2.62] - 2026-11-29
 
 ### Changed
