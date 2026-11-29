@@ -385,21 +385,14 @@ fn run() -> Result<()> {
         }
         None => 0,
     };
-    // The default playlist (Options), unless a game was asked for: the wheel
-    // starts there, on its first entry. One that's gone or empty: All games.
-    // One saved as "All Tables" is the all-games wheel now (see library::fold_all_tables).
-    let default_playlist = settings.playlists.default.clone().filter(|name| !lib.is_all_name(name));
-    let start_playlist = match (&args.game, &default_playlist) {
-        (None, Some(name)) => {
-            let n = lib.playlist_named(name);
-            if n == 0 || !lib.has_entries(n) {
-                log::warn!("Default playlist {name:?} isn't there or has no games; starting in All games");
-            }
-            if lib.has_entries(n) { n } else { 0 }
-        }
-        _ => 0,
+    // Like Popper, the wheel always starts in Home, on its first game.
+    // A game asked for on the command line: in Home if it's there, else in
+    // the first playlist that has it.
+    let start_playlist = match &args.game {
+        Some(_) => (0..lib.views.len()).find(|&n| lib.view(n).contains(&start)).unwrap_or(0),
+        None => 0,
     };
-    let start = if start_playlist == 0 { start } else { lib.view(start_playlist)[0] };
+    let start = if args.game.is_some() { start } else { lib.view(0)[lib.entry_pos(0)] };
 
     let all_screens = config::read_screens(&popper.join("PinUpPlayer.ini"))?;
     // Where Popper shows the info / help cards (used to pick which of our screens draws them).
@@ -483,7 +476,6 @@ fn run() -> Result<()> {
         playing: None,
         playlist: 0,
         start_playlist,
-        default_playlist,
         view: Vec::new(),
         attract: settings.attract,
         volume,
@@ -872,16 +864,15 @@ const EXIT_MENU: &[&str] = &["Back to Games", "Options", "Exit Rusty Popper", "R
 /// Choices the Options screen cycles through with Start.
 const ATTRACT_IDLE_CHOICES: &[u64] = &[60, 120, 180, 300, 600];
 const ATTRACT_INTERVAL_CHOICES: &[u64] = &[6, 12, 20, 30];
-const OPTION_ROWS: usize = 8; // layout, attract, sound, DOF (submenus), default playlist, phone remote, update, back
+const OPTION_ROWS: usize = 7; // layout, attract, sound, DOF (submenus), phone remote, update, back
 /// The Options rows, in the order `option_labels` lists them (Back is last).
 /// The rows that open the Layout, Attract mode, Sound and DOF submenus.
 const LAYOUT_ROW: usize = 0;
 const ATTRACT_ROW: usize = 1;
 const SOUND_ROW: usize = 2;
 const DOF_ROW: usize = 3;
-const PLAYLIST_ROW: usize = 4;
-const REMOTE_ROW: usize = 5;
-const UPDATE_ROW: usize = 6;
+const REMOTE_ROW: usize = 4;
+const UPDATE_ROW: usize = 5;
 
 /// The rows of Options → Attract mode (see `App::attract_rows`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1043,12 +1034,10 @@ struct App {
     playing: Option<Playing>,
     /// Records plays in Popper's GamesStats (shared with the game thread).
     stats: Arc<std::sync::Mutex<db::StatsWriter>>,
-    /// 0 = all games, n = playlists[n - 1].
+    /// The playlist the wheel is showing: `lib.playlists[playlist]` (0 = Home).
     playlist: usize,
-    /// The playlist the wheel starts in (the default playlist, if usable).
+    /// The playlist the wheel starts in: Home, or one holding `--game`.
     start_playlist: usize,
-    /// Options → Default Playlist: a playlist name, `None` for All games.
-    default_playlist: Option<String>,
     /// Item indices in the current playlist, in wheel order.
     view: Vec<usize>,
     attract: settings::AttractSettings,

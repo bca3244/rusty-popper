@@ -71,18 +71,18 @@ impl App {
         let cur_game = current.and_then(Item::game_id);
         let cur_title = current.map(|it| it.title.clone());
         // By PlayListID: two sub-playlists can share a name.
-        let playlist_id = self.playlist.checked_sub(1).and_then(|i| self.lib.playlists.get(i)).map(|p| p.id);
+        let playlist_id = self.lib.playlists.get(self.playlist).map(|p| p.id);
 
         // Often only a playlist's contents changed (our own statistics write
         // reorders "Most Played"): then the logos and, where possible, the
         // wheel and the videos are left alone.
         let same_items = lib.items == self.lib.items;
-        log::info!("Popper's database changed: {} ({} games, {} playlists)", lib.changes_since(&self.lib), lib.game_count, lib.playlists.len());
+        log::info!("Popper's database changed: {} ({} games, {} playlists)", lib.changes_since(&self.lib), lib.game_count, lib.playlists.len().saturating_sub(1));
         self.lib = lib;
         self.bindings = input::Bindings::new(&self.lib.functions, &self.joy_overrides, self.keyboard_quit);
         // Stay in it while it exists, even with no games of its own (a
         // playlist may hold only sub-playlists).
-        self.playlist = playlist_id.and_then(|id| self.lib.playlists.iter().position(|p| p.id == id)).map_or(0, |i| i + 1);
+        self.playlist = playlist_id.and_then(|id| self.lib.playlists.iter().position(|p| p.id == id)).unwrap_or(0);
         let view = self.lib.view(self.playlist).to_vec();
         let same_view = same_items && view == self.view;
         self.view = view;
@@ -90,7 +90,7 @@ impl App {
             Some(id) => it.game_id() == Some(id),
             None => it.is_playlist() && Some(&it.title) == cur_title.as_ref(),
         };
-        let pos = self.view.iter().position(|&i| same(&self.lib.items[i])).unwrap_or(0);
+        let pos = self.view.iter().position(|&i| same(&self.lib.items[i])).unwrap_or_else(|| self.lib.entry_pos(self.playlist));
         if !same_items {
             if let Some(r) = self.remote.as_mut() {
                 r.invalidate();

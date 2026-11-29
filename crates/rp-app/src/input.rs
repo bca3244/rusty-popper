@@ -26,6 +26,10 @@ pub enum Action {
     /// Show / hide the game's help card (Popper's "Game Help").
     Help,
     ToggleStyle,
+    /// Popper's "Menu Return": up one playlist level (or close a menu).
+    Back,
+    /// Popper's "Home Menu": back to Home, on its first game.
+    Home,
 }
 
 impl Action {
@@ -45,6 +49,8 @@ impl Action {
             "Game Help" => Action::Help,
             "Game Start" | "_Game Start Alt" => Action::Start,
             "Menu/System Exit" | "System Menu" | "Exit Emulators" => Action::Menu,
+            "Menu Return" => Action::Back,
+            "Home Menu" => Action::Home,
             _ => return None,
         })
     }
@@ -100,6 +106,7 @@ impl Bindings {
             (KeyCode::Enter, Action::Start),
             (KeyCode::NumpadEnter, Action::Start),
             (KeyCode::Escape, Action::Menu),
+            (KeyCode::Backspace, Action::Back),
             (KeyCode::KeyP, Action::Playlists),
             (KeyCode::KeyW, Action::ToggleStyle),
             (KeyCode::KeyI, Action::Info),

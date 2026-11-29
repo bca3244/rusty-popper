@@ -52,13 +52,14 @@ pub struct Game {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Playlist {
     pub id: i64,
+    /// What Popper shows: PlayDisplay, else PlayName.
     pub name: String,
     /// Set for SQL playlists (PlayListType 1).
     pub sql: Option<String>,
     /// Media name (PlayLists.Logo) under POPMedia\Default, e.g. `pl_Music`.
     pub logo: Option<String>,
-    /// The playlist this one sits in (its PlayListID); `None` for a root
-    /// playlist (one directly under Popper's Home list).
+    /// The playlist this one sits in (its PlayListID); `None` only for
+    /// Popper's Home list.
     pub parent: Option<i64>,
 }
 
@@ -70,14 +71,23 @@ struct PlaylistRow {
     parent: Option<i64>,
 }
 
-/// The playlists Popper shows: visible ones whose parents (all the way up)
-/// are visible too, in the rows' order. Popper's Home list (parent -1) is
-/// the menu itself, not a playlist, and is left out; a playlist whose parent
-/// is Home, missing, or none is a root.
+/// Popper's Home list, the one its menu opens in: PlayListID 0 (Popper's
+/// own queries name it so), else the row whose parent is -1.
+fn home_index(rows: &[PlaylistRow]) -> Option<usize> {
+    rows.iter().position(|r| r.pl.id == 0).or_else(|| rows.iter().position(|r| r.parent == Some(-1)))
+}
+
+/// The playlists Popper can show, Home first, then the rest in the rows'
+/// order. Popper reaches a playlist only through its parent ("where
+/// PlayListID = X or PlayListParent = X and Visible = 1"), so a playlist is
+/// shown when it is visible and its parents, all the way up to Home, are
+/// too. One whose chain of parents never reaches Home is never shown. Home
+/// is always there (made up when the database has none).
 fn shown_playlists(rows: Vec<PlaylistRow>) -> Vec<Playlist> {
     use std::collections::HashMap;
-    let is_home = |r: &PlaylistRow| r.parent == Some(-1);
-    let by_id: HashMap<i64, &PlaylistRow> = rows.iter().filter(|r| !is_home(r)).map(|r| (r.pl.id, r)).collect();
+    let home = home_index(&rows);
+    let home_id = home.map_or(0, |i| rows[i].pl.id);
+    let by_id: HashMap<i64, &PlaylistRow> = rows.iter().enumerate().filter(|(i, _)| Some(*i) != home).map(|(_, r)| (r.pl.id, r)).collect();
     let shown = |r: &PlaylistRow| {
         let mut cur = r;
         // Bounded, so a loop of parents in a broken database can't hang us.
@@ -85,17 +95,23 @@ fn shown_playlists(rows: Vec<PlaylistRow>) -> Vec<Playlist> {
             if !cur.visible {
                 return false;
             }
-            match cur.parent.and_then(|p| by_id.get(&p)) {
-                Some(up) if up.pl.id != cur.pl.id => cur = up,
-                _ => return true,
+            match cur.parent {
+                Some(p) if p == home_id => return true,
+                Some(p) => match by_id.get(&p) {
+                    Some(up) if up.pl.id != cur.pl.id => cur = up,
+                    _ => return false,
+                },
+                None => return false,
             }
         }
         false
     };
-    rows.iter()
-        .filter(|r| !is_home(r) && shown(r))
-        .map(|r| Playlist { parent: r.parent.filter(|p| by_id.contains_key(p) && *p != r.pl.id), ..r.pl.clone() })
-        .collect()
+    let mut out = vec![match home {
+        Some(i) => Playlist { parent: None, ..rows[i].pl.clone() },
+        None => Playlist { id: 0, name: "Home".into(), sql: None, logo: None, parent: None },
+    }];
+    out.extend(rows.iter().enumerate().filter(|(i, r)| Some(*i) != home && r.pl.id != home_id && shown(r)).map(|(_, r)| Playlist { parent: r.parent, ..r.pl.clone() }));
+    out
 }
 
 /// One row of PinUPFunctions: a menu action and its keyboard / joystick binding.
@@ -302,29 +318,33 @@ impl PopperDb {
     }
 
     /// The playlists Popper shows (see `shown_playlists`), in its display order.
+    /// Popper's playlists, Home first (see `shown_playlists`), the rest in
+    /// Popper's order: DisplayOrder, then PlayDisplay.
     pub fn playlists(&self) -> Result<Vec<Playlist>> {
-        let mut st = self.conn().prepare(
-            "SELECT PlayListID, PlayName, PlayListType, PlayListSQL, Logo, Visible, PlayListParent FROM PlayLists
-             ORDER BY DisplayOrder, PlayListID",
-        )?;
+        let display = if self.has_column("PlayLists", "PlayDisplay") { "PlayDisplay" } else { "NULL" };
+        let mut st = self.conn().prepare(&format!(
+            "SELECT PlayListID, {display}, PlayName, PlayListType, PlayListSQL, Logo, Visible, PlayListParent FROM PlayLists
+             ORDER BY DisplayOrder, {display}"
+        ))?;
         let rows = st.query_map([], |r| {
             Ok(PlaylistRow {
                 pl: Playlist {
                     id: r.get(0)?,
-                    name: opt_text(r.get(1)?).unwrap_or_else(|| "Playlist".into()),
-                    sql: if opt_int(r.get(2)?) == Some(1) { opt_text(r.get(3)?) } else { None },
-                    logo: opt_text(r.get(4)?),
+                    name: opt_text(r.get(1)?).or_else(|| opt_text(r.get(2).ok()?)).unwrap_or_else(|| "Playlist".into()),
+                    sql: if opt_int(r.get(3)?) == Some(1) { opt_text(r.get(4)?) } else { None },
+                    logo: opt_text(r.get(5)?),
                     parent: None,
                 },
-                visible: is_on(r.get(5)?),
-                parent: opt_int(r.get(6)?),
+                visible: is_on(r.get(6)?),
+                parent: opt_int(r.get(7)?),
             })
         })?;
         Ok(shown_playlists(rows.collect::<rusqlite::Result<_>>()?))
     }
 
-    /// GameIDs in a playlist, in the playlist's order. SQL playlists run their
-    /// query (on the read-only copy); manual ones use PlayListDetails.
+    /// GameIDs in a playlist, in Popper's order. SQL playlists run their
+    /// query (on the read-only copy), in its order; manual ones list their
+    /// PlayListDetails games by name (GameDisplay), as Popper does.
     pub fn playlist_games(&self, pl: &Playlist) -> Result<Vec<i64>> {
         let mut ids = Vec::new();
         match &pl.sql {
@@ -344,12 +364,15 @@ impl PopperDb {
             }
             None => {
                 let mut st = self.conn().prepare(
-                    "SELECT GameID FROM PlayListDetails WHERE PlayListID = ?1 AND COALESCE(Visible, 1) = 1
-                     ORDER BY DisplayOrder, UniqueID",
+                    "SELECT pd.GameID FROM PlayListDetails pd JOIN Games g ON g.GameID = pd.GameID
+                     WHERE pd.PlayListID = ?1 ORDER BY COALESCE(NULLIF(TRIM(g.GameDisplay), ''), g.GameName) COLLATE NOCASE",
                 )?;
                 let rows = st.query_map([pl.id], |r| Ok(opt_int(r.get(0)?)))?;
-                for id in rows {
-                    ids.extend(id?);
+                for id in rows.filter_map(|id| id.transpose()) {
+                    let id = id?;
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
                 }
             }
         }
@@ -571,20 +594,24 @@ mod tests {
             parent,
         };
         let rows = vec![
-            row(0, false, Some(-1)), // Home: never a playlist, hidden or not
             row(26, true, Some(0)),
-            row(40, true, None),
+            row(0, false, Some(-1)), // Home: always shown, hidden or not, and first
+            row(40, true, Some(0)),
             row(41, false, Some(40)),
             row(42, true, Some(41)),
             row(43, true, Some(42)), // two levels under a hidden one
             row(44, true, Some(40)),
-            row(45, true, Some(99)), // parent gone: a root
+            row(45, true, Some(99)), // parent gone: Popper never reaches it
             row(46, true, Some(47)), // a loop of parents
             row(47, true, Some(46)),
             row(48, true, Some(48)), // its own parent
+            row(49, true, None),
         ];
         let got: Vec<(i64, Option<i64>)> = shown_playlists(rows).iter().map(|p| (p.id, p.parent)).collect();
-        assert_eq!(got, [(26, None), (40, None), (44, Some(40)), (45, None), (48, None)]);
+        assert_eq!(got, [(0, None), (26, Some(0)), (40, Some(0)), (44, Some(40))]);
+        // No Home row: one is made up (id 0), and its children still show.
+        let got: Vec<(i64, Option<i64>)> = shown_playlists(vec![row(5, true, Some(0)), row(6, true, Some(5))]).iter().map(|p| (p.id, p.parent)).collect();
+        assert_eq!(got, [(0, None), (5, Some(0)), (6, Some(5))]);
     }
 
     fn popper_like_db(dir: &Path) -> PathBuf {
@@ -611,7 +638,7 @@ mod tests {
              INSERT INTO PlayLists VALUES (5, 'In hidden', 0, NULL, NULL, 1, 4, 4);
              INSERT INTO PlayLists VALUES (6, 'In manual', 0, NULL, NULL, 'True', 3, 5);
              CREATE TABLE PlayListDetails (UniqueID INTEGER PRIMARY KEY, PlayListID INTEGER, GameID INTEGER, Visible INTEGER, DisplayOrder INTEGER);
-             INSERT INTO PlayListDetails (PlayListID, GameID, DisplayOrder) VALUES (3, 2, 1), (3, NULL, 2), (3, 1, 3);",
+             INSERT INTO PlayListDetails (PlayListID, GameID, DisplayOrder) VALUES (3, 1, 1), (3, NULL, 2), (3, 2, 3);",
         )
         .unwrap();
         live
@@ -668,10 +695,13 @@ mod tests {
         assert_eq!(games[1].tags, ["VR", "nFozzy"]);
 
         let pls = db.playlists().unwrap();
-        // Hidden, and the playlist inside it, are left out.
-        assert_eq!(pls.iter().map(|p| (p.name.as_str(), p.parent)).collect::<Vec<_>>(), [("Nineties", None), ("Manual", None), ("In manual", Some(3))]);
-        assert_eq!(db.playlist_games(&pls[0]).unwrap(), vec![1]);
-        assert_eq!(db.playlist_games(&pls[1]).unwrap(), vec![2, 1]);
+        // Home first; Hidden, and the playlist inside it, are left out.
+        // Without a PlayDisplay column the names are PlayName.
+        assert_eq!(pls.iter().map(|p| (p.name.as_str(), p.parent)).collect::<Vec<_>>(), [("Home", None), ("Nineties", Some(1)), ("Manual", Some(1)), ("In manual", Some(3))]);
+        assert_eq!(db.playlist_games(&pls[0]).unwrap(), Vec::<i64>::new());
+        assert_eq!(db.playlist_games(&pls[1]).unwrap(), vec![1]);
+        // A manual playlist lists its games by name, as Popper does.
+        assert_eq!(db.playlist_games(&pls[2]).unwrap(), vec![2, 1]);
 
         // The temp copy goes away with the handle.
         assert!(copy.is_file());
