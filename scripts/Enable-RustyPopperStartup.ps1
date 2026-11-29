@@ -26,7 +26,9 @@
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [string]$ExePath = (Join-Path $PSScriptRoot 'rusty-popper.exe'),
+    # Empty: the copy next to this script (set below: Windows PowerShell 5.1
+    # can leave $PSScriptRoot empty while the defaults are worked out).
+    [string]$ExePath = '',
     [string]$TaskName = 'Run Rusty Popper',
     [string]$PopperTaskName = 'Run Pinup Popper',
     # The account the logon task is for. Defaults to whoever runs the script;
@@ -37,6 +39,7 @@ param(
     [string]$UserStartup = [Environment]::GetFolderPath('Startup')
 )
 $ErrorActionPreference = 'Stop'
+if (-not $ExePath) { $ExePath = Join-Path $PSScriptRoot 'rusty-popper.exe' }
 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
