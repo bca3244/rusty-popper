@@ -73,6 +73,11 @@ style = "arc"          # layout template: "arc", "flow", "minimal" or "vertical"
 # Options -> DOF.
 # rate_cap_ms = 100
 
+[playlists]
+# The playlist the wheel starts in (Options -> Default Playlist), by its name
+# in Popper. Unset, or a playlist that's gone or empty: All games.
+# default = 'Favorites'
+
 [remote]
 # Phone remote: a small web page on your home network (what's playing; exit,
 # restart, shut down). A QR code in the corner of the wheel links to it.

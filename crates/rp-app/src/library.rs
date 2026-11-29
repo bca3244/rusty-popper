@@ -151,16 +151,27 @@ fn find_wheel(files: &MediaFiles, media_dir: &Path, name: &str) -> Option<PathBu
     }
 }
 
-/// Wheel order for one playlist: its games, then the other playlists as wheel
-/// entries, so they sit where the wheel wraps from the last game to the first.
-/// Inside a playlist the "All games" (go back) wheel comes last, right before
-/// the first game, so one step back from the games reaches it.
-fn view_for(n: usize, games: Vec<usize>, items: &[Item], game_count: usize) -> Vec<usize> {
+/// Wheel order for one playlist: its games, then the playlists inside it as
+/// wheel entries, so they sit where the wheel wraps from the last game to the
+/// first. All games holds the root playlists; a playlist holds its own
+/// sub-playlists only, never the other roots. Inside a playlist the way back
+/// comes last, right before the first game, so one step back from the games
+/// reaches it: the playlist it sits in (for a sub-playlist), then "All games".
+fn view_for(n: usize, games: Vec<usize>, items: &[Item], game_count: usize, playlists: &[db::Playlist]) -> Vec<usize> {
+    let id_of = |p: usize| p.checked_sub(1).and_then(|i| playlists.get(i)).map(|pl| pl.id);
+    let parent_of = |p: usize| p.checked_sub(1).and_then(|i| playlists.get(i)).and_then(|pl| pl.parent);
+    let here = id_of(n);
+    let entry = |i: usize| match items[i].kind {
+        Kind::Playlist(p) => Some(p),
+        Kind::Game { .. } => None,
+    };
     let mut view = games;
-    let others = |i: &usize| !matches!(items[*i].kind, Kind::Playlist(p) if p == n || p == 0);
-    view.extend((game_count..items.len()).filter(others));
+    view.extend((game_count..items.len()).filter(|&i| entry(i).is_some_and(|p| p != 0 && p != n && parent_of(p) == here)));
     if n != 0 {
-        view.extend((game_count..items.len()).filter(|&i| items[i].kind == Kind::Playlist(0)));
+        if let Some(up) = parent_of(n) {
+            view.extend((game_count..items.len()).filter(|&i| entry(i).is_some_and(|p| id_of(p) == Some(up))));
+        }
+        view.extend((game_count..items.len()).filter(|&i| entry(i) == Some(0)));
     }
     view
 }
@@ -258,7 +269,7 @@ impl Library {
         }
 
         let by_id: std::collections::HashMap<i64, usize> = items[..game_count].iter().enumerate().filter_map(|(i, it)| Some((it.game_id()?, i))).collect();
-        let mut views = vec![view_for(0, (0..game_count).collect(), &items, game_count)];
+        let mut views = vec![view_for(0, (0..game_count).collect(), &items, game_count, &playlists)];
         for (i, pl) in playlists.iter().enumerate() {
             let games = match db.playlist_games(pl) {
                 Ok(ids) => ids.iter().filter_map(|id| by_id.get(id).copied()).collect(),
@@ -267,7 +278,7 @@ impl Library {
                     Vec::new()
                 }
             };
-            views.push(view_for(i + 1, games, &items, game_count));
+            views.push(view_for(i + 1, games, &items, game_count, &playlists));
         }
         Ok(Library {
             items,
@@ -430,19 +441,27 @@ mod tests {
     #[test]
     fn go_back_wheel_sits_right_before_the_games() {
         // Two games-to-be (stood in for by playlist items: view_for only looks
-        // at kinds past game_count), then All games and three playlists.
+        // at kinds past game_count), then All games and four playlists: two
+        // roots, one inside the second root, and one inside that.
         let item = |k| Item { title: String::new(), media_name: String::new(), media_dir: PathBuf::new(), wheel_png: None, kind: k, media_files: MediaFiles::default() };
-        let items: Vec<Item> = [9, 9, 0, 1, 2, 3].into_iter().map(|n| item(Kind::Playlist(n))).collect();
-        // In playlist 2: its games, the other playlists, then All games (wrapping to game 0).
-        assert_eq!(view_for(2, vec![1, 0], &items, 2), [1, 0, 3, 5, 2]);
-        // In All games: the games, then every playlist.
-        assert_eq!(view_for(0, vec![0, 1], &items, 2), [0, 1, 3, 4, 5]);
+        let items: Vec<Item> = [9, 9, 0, 1, 2, 3, 4].into_iter().map(|n| item(Kind::Playlist(n))).collect();
+        let pl = |id: i64, parent: Option<i64>| db::Playlist { id, name: id.to_string(), sql: None, logo: None, parent };
+        let pls = [pl(10, None), pl(20, None), pl(30, Some(20)), pl(40, Some(30))];
+        // In All games: the games, then the root playlists only.
+        assert_eq!(view_for(0, vec![0, 1], &items, 2, &pls), [0, 1, 3, 4]);
+        // In a root playlist: its games, its own sub-playlist (no other
+        // roots), then All games (wrapping to game 0).
+        assert_eq!(view_for(2, vec![1, 0], &items, 2, &pls), [1, 0, 5, 2]);
+        assert_eq!(view_for(1, vec![], &items, 2, &pls), [2]);
+        // In a sub-playlist: its games, its sub-playlist, then the playlist
+        // it sits in, then All games.
+        assert_eq!(view_for(3, vec![0], &items, 2, &pls), [0, 6, 4, 2]);
     }
 
     #[test]
     fn change_log_names_what_changed() {
         let item = |k| Item { title: String::new(), media_name: String::new(), media_dir: PathBuf::new(), wheel_png: None, kind: k, media_files: MediaFiles::default() };
-        let pl = |id: i64, name: &str| db::Playlist { id, name: name.into(), sql: None, logo: None };
+        let pl = |id: i64, name: &str| db::Playlist { id, name: name.into(), sql: None, logo: None, parent: None };
         let lib = || Library {
             items: (0..3).map(|n| item(Kind::Playlist(n))).collect(),
             game_count: 0,

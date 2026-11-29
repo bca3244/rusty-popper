@@ -89,6 +89,10 @@
   <section id="settings" hidden>
     <button class="small back" id="back">‹ Back</button>
     <div class="card group">
+      <h2>Playlists</h2>
+      <div class="row"><label for="default_playlist">Default Playlist</label><select id="default_playlist" data-key="default_playlist"></select></div>
+    </div>
+    <div class="card group">
       <h2>Layout</h2>
       <div class="row"><label for="style">Template</label>
         <select id="style" data-key="style">
@@ -139,6 +143,10 @@
     <div class="card group meters">
       <h2>GPU</h2>
       <div id="perf-gpu"></div>
+    </div>
+    <div class="card group meters">
+      <h2>Memory</h2>
+      <div id="perf-mem"></div>
     </div>
     <div class="card group meters">
       <h2>Disks</h2>
@@ -224,6 +232,13 @@ function fillChoices(sel, values, label) {
   sel.dataset.choices = want;
   sel.replaceChildren(...values.map((v) => { const o = document.createElement("option"); o.value = v; o.textContent = label(v); return o; }));
 }
+// A drop-down whose options come as { value, label } (the playlists).
+function fillOptions(sel, list) {
+  const want = JSON.stringify(list);
+  if (sel.dataset.choices === want) return;
+  sel.dataset.choices = want;
+  sel.replaceChildren(...list.map((c) => { const o = document.createElement("option"); o.value = c.value; o.textContent = c.label; return o; }));
+}
 function showSettings(st) {
   haveSettings = true;
   $("open-settings").hidden = false;
@@ -233,6 +248,7 @@ function showSettings(st) {
   fillChoices($("spacing"), st.spacing_choices, (v) => v + "%");
   fillChoices($("dof_rate_cap"), st.rate_cap_choices, (v) => v === 0 ? "Off" : v + " ms");
   fillChoices($("side_wheels"), Array.from({ length: st.max_side_wheels + 1 }, (_, i) => i), String);
+  fillOptions($("default_playlist"), st.playlist_choices);
   $("layout-note").textContent = st.layout_changed ? "Changed from the template" : "Same as the template";
   $("layout-reset").disabled = !st.layout_changed;
   for (const el of document.querySelectorAll("[data-key]")) {
@@ -380,7 +396,15 @@ function meters(box, list, cls, empty) {
 function rate(b) {
   return b >= 1e9 ? (b / 1e9).toFixed(1) + " GB/s" : b >= 1e6 ? (b / 1e6).toFixed(1) + " MB/s" : b >= 1e3 ? Math.round(b / 1e3) + " KB/s" : Math.round(b) + " B/s";
 }
+function bytes(b) {
+  return b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.round(b / 1e6) + " MB";
+}
 function showPerf(p) {
+  const m = p.memory;
+  meters($("perf-mem"), m ? [
+    { label: "In Use", pct: m.pct, sub: bytes(m.used) + " of " + bytes(m.total) },
+    ...(m.app == null ? [] : [{ label: "Rusty Popper", pct: m.app * 100 / m.total, sub: bytes(m.app) }]),
+  ] : [], "big", "No memory reading.");
   if (!p.available) { $("perf-note").textContent = "Windows performance counters aren't available on the cabinet right now."; return; }
   $("perf-note").textContent = "";
   meters($("perf-cpu"), [{ label: "All Cores", pct: p.cpu, sub: p.cores.length ? p.cores.length + " logical cores" : "" }], "big", "");

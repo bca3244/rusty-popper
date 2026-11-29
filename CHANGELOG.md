@@ -2,6 +2,16 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.2.60] - 2026-11-29
+
+### Added
+- **Options → Default Playlist** (and a *Default Playlist* drop-down on the phone's Settings page): the wheel starts in that playlist, on its first game. All Games stays the default, and where you were last time is still never remembered. Saved as `default` under `[playlists]` in `rusty-popper.toml`.
+- The phone's *Real-time Performance* page shows memory (RAM): how much is in use of the total, and how much Rusty Popper itself uses.
+- `Enable-RustyPopperStartup.ps1` also finds Pinup Popper shortcuts in the Startup folders (yours, `%AppData%\Microsoft\Windows\Start Menu\Programs\Startup`, and the all-users one) and moves them into a `disabled-startup` folder beside the script; `Disable-RustyPopperStartup.ps1` (and the uninstaller) puts them back.
+
+### Fixed
+- Playlists follow Popper's hierarchy: a playlist inside one that isn't marked visible is hidden too, All games shows only the top-level playlists, and inside a playlist the other top-level playlists no longer show (its own sub-playlists do, with the way back).
+
 ## [0.2.59] - 2026-11-28
 
 ### Added

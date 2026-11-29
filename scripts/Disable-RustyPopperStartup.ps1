@@ -5,7 +5,8 @@
 .DESCRIPTION
     Disables the "Run Rusty Popper" scheduled task (it is kept, not deleted, so
     Enable-RustyPopperStartup.ps1 can turn it back on) and re-enables Pinup
-    Popper's own "Run Pinup Popper" task.
+    Popper's own "Run Pinup Popper" task. Popper shortcuts that
+    Enable-RustyPopperStartup.ps1 moved out of a Startup folder go back.
 
     Changing Popper's task needs administrator rights, so the script asks to
     elevate if it isn't already running as admin.
@@ -43,9 +44,43 @@ if (-not $ours) {
     Write-Host "Disabled '$TaskName'."
 }
 
-# 2. Pinup Popper's task: enable it again.
+# 2. Popper shortcuts moved out of the Startup folders: put them back.
+$backup = Join-Path $PSScriptRoot 'disabled-startup'
+$manifest = Join-Path $backup 'startup-items.json'
+$restored = 0
+if (Test-Path -LiteralPath $manifest) {
+    $left = @()
+    # (Windows PowerShell hands a JSON array on as one object: the ForEach-Object unrolls it.)
+    foreach ($m in @((Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json) | ForEach-Object { $_ })) {
+        $from = Join-Path $backup $m.File
+        if (-not (Test-Path -LiteralPath $from)) { continue }
+        if (Test-Path -LiteralPath $m.Original) {
+            Write-Warning "'$($m.Original)' is already there; keeping the moved copy in $backup."
+            $left += $m
+        } elseif ($PSCmdlet.ShouldProcess($m.Original, 'Put back in the Startup folder')) {
+            New-Item -ItemType Directory -Force -Path (Split-Path $m.Original) | Out-Null
+            Move-Item -LiteralPath $from -Destination $m.Original
+            Write-Host "Put '$($m.Original)' back."
+            $restored++
+        } else {
+            $left += $m
+        }
+    }
+    if (-not $WhatIfPreference) {
+        if ($left) {
+            ConvertTo-Json -InputObject @($left) | Set-Content -LiteralPath $manifest -Encoding UTF8
+        } else {
+            Remove-Item -LiteralPath $manifest
+            if (-not (Get-ChildItem -LiteralPath $backup -Force)) { Remove-Item -LiteralPath $backup }
+        }
+    }
+}
+
+# 3. Pinup Popper's task: enable it again.
 $popper = Get-ScheduledTask -TaskName $PopperTaskName -ErrorAction SilentlyContinue
-if (-not $popper) {
+if (-not $popper -and $restored -gt 0) {
+    Write-Host "No '$PopperTaskName' task found; Popper starts from its Startup folder shortcut."
+} elseif (-not $popper) {
     Write-Warning "No '$PopperTaskName' task found. Re-create it in PinUp Popper's setup, or start PinUpMenu.exe another way."
 } elseif ($popper.State -ne 'Disabled') {
     Write-Host "'$PopperTaskName' is already enabled."
