@@ -394,10 +394,11 @@ function showPerf(p) {
   meters($("perf-mem"), m ? [
     { label: "In Use", pct: m.pct, sub: bytes(m.used) + " of " + bytes(m.total) },
     ...(m.app == null ? [] : [{ label: "Rusty Popper", pct: m.app * 100 / m.total, sub: bytes(m.app) }]),
+    ...(m.apps || []).map((a) => ({ label: a.name, pct: a.bytes * 100 / m.total, sub: bytes(a.bytes) })),
   ] : [], "big", "No memory reading.");
   if (!p.available) { $("perf-note").textContent = "Windows performance counters aren't available on the cabinet right now."; return; }
   $("perf-note").textContent = "";
-  meters($("perf-cpu"), [{ label: "All Cores", pct: p.cpu, sub: p.cores.length ? p.cores.length + " logical cores" : "" }], "big", "");
+  meters($("perf-cpu"), [{ label: "All Cores", pct: p.cpu, sub: p.cores.length ? p.cores.length + " logical cores" : "" }, ...(p.apps || []).map((a) => ({ label: a.name, pct: a.pct }))], "big", "");
   meters($("perf-cores"), p.cores.map((v, i) => ({ label: String(i + 1), pct: v })), "", "");
   meters($("perf-gpu"), p.gpu == null ? [] : [{ label: "Overall", pct: p.gpu }, ...p.gpu_engines.map((e) => ({ label: e.name, pct: e.pct }))], "big", "No GPU counters.");
   meters($("perf-disks"), p.disks.map((d) => ({ label: d.name, pct: d.busy, sub: rate(d.bytes) })), "", "No disk counters.");

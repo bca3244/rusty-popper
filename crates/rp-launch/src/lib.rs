@@ -477,6 +477,50 @@ pub fn processes_named(prefixes: &[&str]) -> Vec<RunningProcess> {
     list
 }
 
+/// A running program's memory and CPU use, for the Real-time Performance page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProcessUse {
+    pub name: String,
+    /// Working set (RAM in use), in bytes; 0 if Windows wouldn't say.
+    pub ram: u64,
+    /// Share of the whole machine's CPU since the last sample, 0 to 100 (as
+    /// Task Manager's CPU column); 0 on a process's first sample.
+    pub cpu: f64,
+}
+
+/// Samples the memory and CPU use of processes by name. CPU use is the time
+/// between two samples, so one sampler is kept while the page reads it.
+pub struct ProcessSampler {
+    sys: Option<System>,
+}
+
+impl Default for ProcessSampler {
+    fn default() -> Self {
+        ProcessSampler { sys: System::new().map_err(|e| log::warn!("can't list processes: {e}")).ok() }
+    }
+}
+
+impl ProcessSampler {
+    /// The processes (not this one) whose names start with one of `prefixes`
+    /// (lowercase). Reading their use opens each process, which needs no
+    /// admin for the user's own programs.
+    pub fn sample(&mut self, prefixes: &[&str]) -> Vec<ProcessUse> {
+        let Some(sys) = self.sys.as_mut() else { return Vec::new() };
+        sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+        let pids: Vec<Pid> = sys.processes().iter().filter(|(pid, p)| pid.as_u32() != std::process::id() && named_like(&p.name().to_string_lossy(), prefixes)).map(|(pid, _)| *pid).collect();
+        if pids.is_empty() {
+            return Vec::new();
+        }
+        sys.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), false, ProcessRefreshKind::nothing().with_memory().with_cpu());
+        // sysinfo counts one busy core as 100%.
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
+        pids.iter()
+            .filter_map(|pid| sys.process(*pid))
+            .map(|p| ProcessUse { name: p.name().to_string_lossy().into_owned(), ram: p.memory(), cpu: (p.cpu_usage() as f64 / cores).clamp(0.0, 100.0) })
+            .collect()
+    }
+}
+
 /// Force-ends process `pid` (or, with `None`, all of them) and what it
 /// started, if its name starts with one of `prefixes`. Returns what was ended.
 pub fn end_processes(pid: Option<u32>, prefixes: &[&str]) -> Vec<RunningProcess> {

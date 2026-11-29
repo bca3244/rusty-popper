@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.2.67] - 2026-11-29
+
+### Added
+- Phone remote, **Real-time Performance**: the Memory card now lists the RAM used by each running pinball program from the Pinball Processes list (VPinball, PinUP/PuP, PinMAME, dmdext, FlexDMD, B2S...), and the CPU card lists each one's share of all cores, as Task Manager does. Only programs that are running show (several copies of one program are added up), biggest first. No admin rights needed.
+
 ## [0.2.66] - 2026-11-29
 
 ### Changed
