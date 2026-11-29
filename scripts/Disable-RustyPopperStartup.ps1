@@ -51,28 +51,44 @@ $restored = 0
 if (Test-Path -LiteralPath $manifest) {
     $left = @()
     # (Windows PowerShell hands a JSON array on as one object: the ForEach-Object unrolls it.)
-    foreach ($m in @((Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json) | ForEach-Object { $_ })) {
+    # A list that can't be read is reported, and Popper's task still comes back below.
+    $keepManifest = $false
+    $entries = @()
+    try {
+        $entries = @((Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object { $_.File -and $_.Original })
+    } catch {
+        Write-Warning "Couldn't read $manifest ($_); put any shortcuts in $backup back by hand."
+        $keepManifest = $true
+    }
+    foreach ($m in $entries) {
         $from = Join-Path $backup $m.File
         if (-not (Test-Path -LiteralPath $from)) { continue }
         if (Test-Path -LiteralPath $m.Original) {
             Write-Warning "'$($m.Original)' is already there; keeping the moved copy in $backup."
             $left += $m
         } elseif ($PSCmdlet.ShouldProcess($m.Original, 'Put back in the Startup folder')) {
-            New-Item -ItemType Directory -Force -Path (Split-Path $m.Original) | Out-Null
-            Move-Item -LiteralPath $from -Destination $m.Original
-            Write-Host "Put '$($m.Original)' back."
-            $restored++
+            try {
+                New-Item -ItemType Directory -Force -Path (Split-Path $m.Original) | Out-Null
+                Move-Item -LiteralPath $from -Destination $m.Original
+                Write-Host "Put '$($m.Original)' back."
+                $restored++
+            } catch {
+                Write-Warning "Couldn't put '$($m.Original)' back: $_"
+                $left += $m
+            }
         } else {
             $left += $m
         }
     }
-    if (-not $WhatIfPreference) {
-        if ($left) {
-            ConvertTo-Json -InputObject @($left) | Set-Content -LiteralPath $manifest -Encoding UTF8
-        } else {
-            Remove-Item -LiteralPath $manifest
-            if (-not (Get-ChildItem -LiteralPath $backup -Force)) { Remove-Item -LiteralPath $backup }
-        }
+    if (-not $WhatIfPreference -and -not $keepManifest) {
+        try {
+            if ($left) {
+                ConvertTo-Json -InputObject @($left) | Set-Content -LiteralPath $manifest -Encoding UTF8
+            } else {
+                Remove-Item -LiteralPath $manifest
+                if (-not (Get-ChildItem -LiteralPath $backup -Force)) { Remove-Item -LiteralPath $backup }
+            }
+        } catch { Write-Warning "Couldn't update $manifest`: $_" }
     }
 }
 

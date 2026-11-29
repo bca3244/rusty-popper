@@ -414,7 +414,8 @@ pub struct PlaylistSettings {
 
 fn lenient_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     let v = toml::Value::deserialize(d)?;
-    Ok(v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
+    // Not trimmed: it has to match Popper's name exactly.
+    Ok(v.as_str().filter(|s| !s.trim().is_empty()).map(str::to_string))
 }
 
 /// `[remote]`: the phone remote, a small web page on the home network.

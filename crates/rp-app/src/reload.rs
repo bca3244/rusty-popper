@@ -70,7 +70,8 @@ impl App {
         let current = self.gfx.as_ref().and_then(|g| self.view.get(g.wheel.selected())).map(|&i| &self.lib.items[i]);
         let cur_game = current.and_then(Item::game_id);
         let cur_title = current.map(|it| it.title.clone());
-        let playlist_name = self.lib.playlist_name(self.playlist).to_string();
+        // By PlayListID: two sub-playlists can share a name.
+        let playlist_id = self.playlist.checked_sub(1).and_then(|i| self.lib.playlists.get(i)).map(|p| p.id);
 
         // Often only a playlist's contents changed (our own statistics write
         // reorders "Most Played"): then the logos and, where possible, the
@@ -79,10 +80,9 @@ impl App {
         log::info!("Popper's database changed: {} ({} games, {} playlists)", lib.changes_since(&self.lib), lib.game_count, lib.playlists.len());
         self.lib = lib;
         self.bindings = input::Bindings::new(&self.lib.functions, &self.joy_overrides, self.keyboard_quit);
-        self.playlist = self.lib.playlist_named(&playlist_name);
-        if !self.lib.has_games(self.playlist) {
-            self.playlist = 0;
-        }
+        // Stay in it while it exists, even with no games of its own (a
+        // playlist may hold only sub-playlists).
+        self.playlist = playlist_id.and_then(|id| self.lib.playlists.iter().position(|p| p.id == id)).map_or(0, |i| i + 1);
         let view = self.lib.view(self.playlist).to_vec();
         let same_view = same_items && view == self.view;
         self.view = view;

@@ -113,11 +113,18 @@ if (-not $found) {
     foreach ($item in $found) {
         if (-not $PSCmdlet.ShouldProcess($item.FullName, "Move to $backup")) { continue }
         New-Item -ItemType Directory -Force -Path $backup | Out-Null
-        # A unique name in the backup folder: the same name can be in both Startup folders.
-        $name = $item.Name
-        for ($i = 2; Test-Path -LiteralPath (Join-Path $backup $name); $i++) { $name = "$($item.BaseName) ($i)$($item.Extension)" }
-        Move-Item -LiteralPath $item.FullName -Destination (Join-Path $backup $name)
-        $moved += [pscustomobject]@{ File = $name; Original = $item.FullName }
+        $earlier = $moved | Where-Object { $_.Original -eq $item.FullName } | Select-Object -First 1
+        if ($earlier) {
+            # Moved aside before and made again since (by Popper's setup, say):
+            # the new copy replaces the one kept, so the list has it once.
+            Move-Item -LiteralPath $item.FullName -Destination (Join-Path $backup $earlier.File) -Force
+        } else {
+            # A unique name in the backup folder: the same name can be in both Startup folders.
+            $name = $item.Name
+            for ($i = 2; Test-Path -LiteralPath (Join-Path $backup $name); $i++) { $name = "$($item.BaseName) ($i)$($item.Extension)" }
+            Move-Item -LiteralPath $item.FullName -Destination (Join-Path $backup $name)
+            $moved += [pscustomobject]@{ File = $name; Original = $item.FullName }
+        }
         # Written after each move, so a failure part-way still leaves a full list.
         ConvertTo-Json -InputObject @($moved) | Set-Content -LiteralPath $manifest -Encoding UTF8
         Write-Host "Moved '$($item.FullName)' out of the Startup folder."

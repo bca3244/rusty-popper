@@ -142,6 +142,8 @@ impl App {
             match &self.default_playlist {
                 None => "Default Playlist: All Games".to_string(),
                 Some(name) if self.lib.playlist_named(name) == 0 => format!("Default Playlist: {name} (Not Found)"),
+                // Startup then falls back to All games.
+                Some(name) if !self.lib.has_games(self.lib.playlist_named(name)) => format!("Default Playlist: {name} (Empty)"),
                 Some(name) => format!("Default Playlist: {name}"),
             },
             match (&self.remote_error, self.remote.is_some()) {
@@ -443,8 +445,12 @@ impl App {
                         Some(name) => remote::Choice { value: self.lib.playlists[self.lib.playlist_named(&name) - 1].id.to_string(), label: name },
                     })
                     .collect();
-                if let Some(name) = self.default_playlist.as_ref().filter(|n| self.lib.playlist_named(n) == 0) {
-                    choices.push(remote::Choice { value: "missing".into(), label: format!("{name} (Not Found)") });
+                if let Some(name) = &self.default_playlist {
+                    match self.lib.playlist_named(name) {
+                        0 => choices.push(remote::Choice { value: "missing".into(), label: format!("{name} (Not Found)") }),
+                        n if !self.lib.has_games(n) => choices.push(remote::Choice { value: self.lib.playlists[n - 1].id.to_string(), label: format!("{name} (Empty)") }),
+                        _ => {}
+                    }
                 }
                 choices
             },
