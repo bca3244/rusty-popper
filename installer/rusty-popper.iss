@@ -342,9 +342,10 @@ begin
   if CheckForMutexes(InstanceMutex) then
     CloseRustyPopper;
   { Don't leave the cabinet starting a front end that's gone: hand boot back
-    to Popper (the script asks for administrator rights). }
+    to Popper, and put back any Popper Startup folder shortcuts the enable
+    script moved aside (the script asks for administrator rights). }
   Script := ExpandConstant('{app}\Disable-RustyPopperStartup.ps1');
-  if FileExists(Script) and StartupTaskEnabled then
+  if FileExists(Script) and (StartupTaskEnabled or FileExists(ExpandConstant('{app}\disabled-startup\startup-items.json'))) then
     Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -File "' + Script + '"', ExpandConstant('{app}'),
       SW_HIDE, ewWaitUntilTerminated, Code);
 end;

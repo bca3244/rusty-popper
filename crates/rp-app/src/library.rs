@@ -152,23 +152,26 @@ fn find_wheel(files: &MediaFiles, media_dir: &Path, name: &str) -> Option<PathBu
 }
 
 /// Wheel order for one playlist: its games, then the playlists inside it as
-/// wheel entries (in All games, the top-level playlists), so they sit where
-/// the wheel wraps from the last game to the first. Other playlists don't
-/// show. Inside a playlist the way back comes last, right before the first
-/// game, so one step back from the games reaches it: the playlist this one
-/// is in (if any), then "All games".
+/// wheel entries, so they sit where the wheel wraps from the last game to the
+/// first. All games holds the root playlists; a playlist holds its own
+/// sub-playlists only, never the other roots. Inside a playlist the way back
+/// comes last, right before the first game, so one step back from the games
+/// reaches it: the playlist it sits in (for a sub-playlist), then "All games".
 fn view_for(n: usize, games: Vec<usize>, items: &[Item], game_count: usize, playlists: &[db::Playlist]) -> Vec<usize> {
     let id_of = |p: usize| p.checked_sub(1).and_then(|i| playlists.get(i)).map(|pl| pl.id);
     let parent_of = |p: usize| p.checked_sub(1).and_then(|i| playlists.get(i)).and_then(|pl| pl.parent);
-    let wheel = |p: usize| (game_count..items.len()).find(|&i| items[i].kind == Kind::Playlist(p));
     let here = id_of(n);
+    let entry = |i: usize| match items[i].kind {
+        Kind::Playlist(p) => Some(p),
+        Kind::Game { .. } => None,
+    };
     let mut view = games;
-    view.extend((game_count..items.len()).filter(|&i| matches!(items[i].kind, Kind::Playlist(p) if p != 0 && p != n && parent_of(p) == here)));
+    view.extend((game_count..items.len()).filter(|&i| entry(i).is_some_and(|p| p != 0 && p != n && parent_of(p) == here)));
     if n != 0 {
-        if let Some(up) = parent_of(n).and_then(|id| playlists.iter().position(|p| p.id == id)) {
-            view.extend(wheel(up + 1));
+        if let Some(up) = parent_of(n) {
+            view.extend((game_count..items.len()).filter(|&i| entry(i).is_some_and(|p| id_of(p) == Some(up))));
         }
-        view.extend(wheel(0));
+        view.extend((game_count..items.len()).filter(|&i| entry(i) == Some(0)));
     }
     view
 }
@@ -438,20 +441,21 @@ mod tests {
     #[test]
     fn go_back_wheel_sits_right_before_the_games() {
         // Two games-to-be (stood in for by playlist items: view_for only looks
-        // at kinds past game_count), then All games and four playlists:
-        // 1 and 2 at the top, 3 inside 2, 4 inside 3.
+        // at kinds past game_count), then All games and four playlists: two
+        // roots, one inside the second root, and one inside that.
         let item = |k| Item { title: String::new(), media_name: String::new(), media_dir: PathBuf::new(), wheel_png: None, kind: k, media_files: MediaFiles::default() };
         let items: Vec<Item> = [9, 9, 0, 1, 2, 3, 4].into_iter().map(|n| item(Kind::Playlist(n))).collect();
-        let pl = |id: i64, parent: Option<i64>| db::Playlist { id, name: String::new(), sql: None, logo: None, parent };
+        let pl = |id: i64, parent: Option<i64>| db::Playlist { id, name: id.to_string(), sql: None, logo: None, parent };
         let pls = [pl(10, None), pl(20, None), pl(30, Some(20)), pl(40, Some(30))];
-        // In playlist 1: its games, no other top-level playlist, then All games (wrapping to game 0).
-        assert_eq!(view_for(1, vec![1, 0], &items, 2, &pls), [1, 0, 2]);
-        // In playlist 2: its games, the playlist inside it, then All games.
-        assert_eq!(view_for(2, vec![1, 0], &items, 2, &pls), [1, 0, 5, 2]);
-        // In playlist 3: its games, playlist 4, then back up to 2 and All games.
-        assert_eq!(view_for(3, vec![0], &items, 2, &pls), [0, 6, 4, 2]);
-        // In All games: the games, then the top-level playlists only.
+        // In All games: the games, then the root playlists only.
         assert_eq!(view_for(0, vec![0, 1], &items, 2, &pls), [0, 1, 3, 4]);
+        // In a root playlist: its games, its own sub-playlist (no other
+        // roots), then All games (wrapping to game 0).
+        assert_eq!(view_for(2, vec![1, 0], &items, 2, &pls), [1, 0, 5, 2]);
+        assert_eq!(view_for(1, vec![], &items, 2, &pls), [2]);
+        // In a sub-playlist: its games, its sub-playlist, then the playlist
+        // it sits in, then All games.
+        assert_eq!(view_for(3, vec![0], &items, 2, &pls), [0, 6, 4, 2]);
     }
 
     #[test]

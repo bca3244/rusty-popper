@@ -10,12 +10,12 @@ impl App {
 
     pub(crate) fn init(&mut self, el: &ActiveEventLoop) -> Result<()> {
         let init_start = Instant::now();
-        // Start in the default playlist (All games unless one is set in
-        // Settings), on its first entry, or in All games on the --game match.
+        // Always start in the default playlist (Options; All games unless
+        // set), on its first entry, or in All games on the --game match.
         // Nothing about the last session is remembered; the file that used
         // to remember the playlist goes.
         let _ = std::fs::remove_file(exe_dir().join("last-playlist.txt"));
-        self.playlist = if self.start_playlist < self.lib.views.len() { self.start_playlist } else { 0 };
+        self.playlist = self.start_playlist;
         self.view = self.lib.view(self.playlist).to_vec();
         let start_pos = self.view.iter().position(|&i| i == self.start).unwrap_or(0);
         self.start = self.view[start_pos];

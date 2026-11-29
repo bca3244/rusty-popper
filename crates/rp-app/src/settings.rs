@@ -44,7 +44,8 @@
 //! # dir = 'C:\vPinball\PinUPSystem\PUPVideos\PinUpMenu\PuPSounds'
 //!
 //! [playlists]
-//! # default = 'Gold Standard'   # playlist the menu opens in (default: All games)
+//! # default = 'Favorites'  # the playlist the wheel starts in (Options);
+//! #                        # unset or not found: All games
 //!
 //! [remote]
 //! enabled = false   # phone remote web page (also in Options)
@@ -402,12 +403,19 @@ impl Default for DofSettings {
     }
 }
 
-/// `[playlists]`.
+/// `[playlists]`: which playlist the wheel starts in.
 #[derive(Debug, Default, Deserialize)]
 pub struct PlaylistSettings {
-    /// The playlist the menu opens in, by its Popper name. None (or a name
-    /// Popper doesn't show) = All games.
+    /// A playlist's name (Popper's PlayName). Unset, or a playlist that
+    /// isn't there (or has no games): All games.
+    #[serde(default, deserialize_with = "lenient_string")]
     pub default: Option<String>,
+}
+
+fn lenient_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let v = toml::Value::deserialize(d)?;
+    // Not trimmed: it has to match Popper's name exactly.
+    Ok(v.as_str().filter(|s| !s.trim().is_empty()).map(str::to_string))
 }
 
 /// `[remote]`: the phone remote, a small web page on the home network.
@@ -632,7 +640,7 @@ pub struct Editable {
     pub game_audio_volume: i32,
     pub dof: bool,
     pub dof_rate_cap_ms: u64,
-    /// `[playlists] default` (None = All games).
+    /// The playlist the wheel starts in (`None`: All games).
     pub default_playlist: Option<String>,
     pub remote: bool,
 }
@@ -801,7 +809,7 @@ mod tests {
     #[test]
     fn save_keeps_comments_and_other_keys() {
         let before = "# my notes\n[playfield]\nui_rotation = 270 # turned\n\n[wheel]\nstyle = \"arc\"\n";
-        let v = Editable { style: WheelStyle::Flow, layout: Layout { size: 60, position: WheelPosition::Left, side_wheels: 4, spacing: 70, arc: true }, attract_enabled: false, attract_idle_secs: 60, attract_interval_secs: 6, video_sound: false, volume: 40, sound_enabled: false, sound_volume: 30, game_audio: false, game_audio_volume: 50, dof: true, dof_rate_cap_ms: 350, default_playlist: Some("Gold Standard".into()), remote: true };
+        let v = Editable { style: WheelStyle::Flow, layout: Layout { size: 60, position: WheelPosition::Left, side_wheels: 4, spacing: 70, arc: true }, attract_enabled: false, attract_idle_secs: 60, attract_interval_secs: 6, video_sound: false, volume: 40, sound_enabled: false, sound_volume: 30, game_audio: false, game_audio_volume: 50, dof: true, dof_rate_cap_ms: 350, default_playlist: Some("Most Played".into()), remote: true };
         let after = updated(before, &v).unwrap();
         assert!(after.contains("# my notes") && after.contains("ui_rotation = 270 # turned"));
         let s = Settings::parse(&after);
@@ -812,12 +820,15 @@ mod tests {
         assert_eq!((s.attract.idle_secs, s.attract.interval_secs, s.audio.volume), (60, 6, Some(40)));
         assert!(s.dof.enabled);
         assert_eq!(s.dof.rate_cap_ms, 350);
-        assert_eq!(s.playlists.default.as_deref(), Some("Gold Standard"));
+        assert_eq!(s.playlists.default.as_deref(), Some("Most Played"));
         assert!(s.remote.enabled);
         assert!(!s.audio.enabled);
         // Back to All games: the key goes.
         let v = Editable { default_playlist: None, ..v };
-        assert_eq!(Settings::parse(&updated(&after, &v).unwrap()).playlists.default, None);
+        let again = updated(&after, &v).unwrap();
+        assert!(!again.contains("Most Played"), "{again}");
+        assert_eq!(Settings::parse(&again).playlists.default, None);
+        assert_eq!(Settings::parse("[playlists]\ndefault = 3\n").playlists.default, None);
     }
 
     #[test]

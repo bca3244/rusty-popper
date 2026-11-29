@@ -2,6 +2,17 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.2.61] - 2026-11-29
+
+### Added
+- **Options → Default Playlist** on the cabinet too (it was only on the phone): Start cycles All Games and each playlist with games. A saved playlist that's gone or has no games shows *(Not Found)* or *(Empty)*, on the cabinet and the phone.
+
+### Fixed
+- Startup folder shortcuts moved aside by `Enable-RustyPopperStartup.ps1` are now kept in a `disabled-startup` folder beside the script, not in a folder inside the Startup folder (which Windows can open at logon). Ones v0.2.60 moved are picked up and put in the new place; `Disable-RustyPopperStartup.ps1` puts either back, and the uninstaller does too.
+- `Disable-RustyPopperStartup.ps1` always turns Popper's own task back on, even if a shortcut can't be put back.
+- Running `Enable-RustyPopperStartup.ps1` without `-ExePath` failed in Windows PowerShell 5.1.
+- After Popper's database changes, the wheel stays in the playlist you're in (by its ID), including a playlist that holds only other playlists, or one sharing its name with another.
+
 ## [0.2.60] - 2026-11-28
 
 ### Added

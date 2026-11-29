@@ -139,6 +139,13 @@ impl App {
             "Attract Mode \u{203a}".to_string(),
             "Sound \u{203a}".to_string(),
             "DOF \u{203a}".to_string(),
+            match &self.default_playlist {
+                None => "Default Playlist: All Games".to_string(),
+                Some(name) if self.lib.playlist_named(name) == 0 => format!("Default Playlist: {name} (Not Found)"),
+                // Startup then falls back to All games.
+                Some(name) if !self.lib.has_games(self.lib.playlist_named(name)) => format!("Default Playlist: {name} (Empty)"),
+                Some(name) => format!("Default Playlist: {name}"),
+            },
             match (&self.remote_error, self.remote.is_some()) {
                 (Some(why), _) => format!("Phone Remote: Can't Start ({why})"),
                 // The address, for typing in when the QR code won't scan.
@@ -325,9 +332,28 @@ impl App {
         }
     }
 
+    /// The choices for Options → Default Playlist: All games (`None`), then
+    /// each playlist with games, by name, in Popper's order.
+    pub(crate) fn playlist_choices(&self) -> Vec<Option<String>> {
+        let mut names: Vec<Option<String>> = vec![None];
+        for (i, pl) in self.lib.playlists.iter().enumerate() {
+            let name = Some(pl.name.clone());
+            if self.lib.has_games(i + 1) && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+    }
+
     /// Cycles the value on Options row `row`, applies it, and saves it.
     pub(crate) fn change_option(&mut self, row: usize) {
         match row {
+            PLAYLIST_ROW => {
+                let choices = self.playlist_choices();
+                // One that's no longer there moves on to the first choice after All games.
+                let i = choices.iter().position(|c| *c == self.default_playlist).map_or(1, |i| i + 1);
+                self.default_playlist = choices.get(i).cloned().flatten();
+            }
             REMOTE_ROW => {
                 let on = !self.remote_cfg.enabled;
                 self.set_remote(on, Duration::ZERO);
@@ -406,12 +432,28 @@ impl App {
             dof: self.dof.enabled,
             dof_rate_cap: self.dof.rate_cap_ms,
             rate_cap_choices: dof::RATE_CAP_CHOICES,
-            default_playlist: self
-                .default_playlist
-                .as_deref()
-                .and_then(|name| self.lib.playlists.iter().find(|p| p.name == name))
-                .map_or_else(|| "all".to_string(), |p| p.id.to_string()),
-            playlist_choices: self.playlist_choices(),
+            default_playlist: self.default_playlist.as_ref().map_or("all".to_string(), |name| match self.lib.playlist_named(name) {
+                0 => "missing".to_string(),
+                n => self.lib.playlists[n - 1].id.to_string(),
+            }),
+            playlist_choices: {
+                let mut choices: Vec<remote::Choice> = self
+                    .playlist_choices()
+                    .into_iter()
+                    .map(|c| match c {
+                        None => remote::Choice { value: "all".into(), label: "All Games".into() },
+                        Some(name) => remote::Choice { value: self.lib.playlists[self.lib.playlist_named(&name) - 1].id.to_string(), label: name },
+                    })
+                    .collect();
+                if let Some(name) = &self.default_playlist {
+                    match self.lib.playlist_named(name) {
+                        0 => choices.push(remote::Choice { value: "missing".into(), label: format!("{name} (Not Found)") }),
+                        n if !self.lib.has_games(n) => choices.push(remote::Choice { value: self.lib.playlists[n - 1].id.to_string(), label: format!("{name} (Empty)") }),
+                        _ => {}
+                    }
+                }
+                choices
+            },
             update: update_label_for(&status),
             update_state: match &status {
                 Off => "idle",
@@ -427,28 +469,6 @@ impl App {
                 _ => "check",
             },
         }
-    }
-
-    /// The Default Playlist choices: All games, then each playlist Popper
-    /// shows, a playlist inside another named after it ("Music > 80s").
-    fn playlist_choices(&self) -> Vec<remote::Choice> {
-        let pls = &self.lib.playlists;
-        let label = |p: &db::Playlist| {
-            let mut parts = vec![p.name.as_str()];
-            let mut up = p.parent;
-            while let Some(parent) = up.and_then(|id| pls.iter().find(|q| q.id == id)) {
-                if parts.len() > 8 {
-                    break;
-                }
-                parts.push(&parent.name);
-                up = parent.parent;
-            }
-            parts.reverse();
-            parts.join(" \u{203a} ")
-        };
-        std::iter::once(remote::Choice { value: "all".into(), label: "All games".into() })
-            .chain(pls.iter().map(|p| remote::Choice { value: p.id.to_string(), label: label(p) }))
-            .collect()
     }
 
     /// Changes one setting from the phone remote (`key` as in SettingsView),
@@ -494,13 +514,15 @@ impl App {
                 self.dof_shown = None;
             }
             "dof_rate_cap" => self.dof.rate_cap_ms = choice(dof::RATE_CAP_CHOICES)?,
-            // A playlist's PlayListID, or "all"; saved by name, for the next start.
+            // "all", or a playlist's PlayListID (names can hold any character).
             "default_playlist" => {
                 self.default_playlist = match value {
                     "all" => None,
+                    "missing" => return Ok(()), // the one already set
                     id => {
-                        let id = id.parse::<i64>().map_err(|_| bad())?;
-                        Some(self.lib.playlists.iter().find(|p| p.id == id).ok_or_else(bad)?.name.clone())
+                        let id: i64 = id.parse().map_err(|_| bad())?;
+                        let n = self.lib.playlists.iter().position(|p| p.id == id).map(|i| i + 1).ok_or_else(bad)?;
+                        Some(self.lib.playlists[n - 1].name.clone())
                     }
                 }
             }

@@ -179,23 +179,6 @@ fn parse_args() -> Result<Args> {
     Ok(a)
 }
 
-/// Playlist `name`'s number in `lib`, or 0 (All games) when there's no
-/// name, no such playlist, or it has no games.
-fn start_playlist(lib: &Library, name: Option<&str>) -> usize {
-    let Some(name) = name.filter(|n| !n.trim().is_empty()) else { return 0 };
-    match lib.playlist_named(name) {
-        0 => {
-            log::warn!("Default playlist {name:?} isn't one Popper shows; opening All games");
-            0
-        }
-        n if !lib.has_games(n) => {
-            log::warn!("Default playlist {name:?} is empty; opening All games");
-            0
-        }
-        n => n,
-    }
-}
-
 fn exe_dir() -> PathBuf {
     std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)).unwrap_or_default()
 }
@@ -402,6 +385,20 @@ fn run() -> Result<()> {
         }
         None => 0,
     };
+    // The default playlist (Options), unless a game was asked for: the wheel
+    // starts there, on its first entry. One that's gone or empty: All games.
+    let default_playlist = settings.playlists.default.clone();
+    let start_playlist = match (&args.game, &default_playlist) {
+        (None, Some(name)) => {
+            let n = lib.playlist_named(name);
+            if n == 0 || !lib.has_games(n) {
+                log::warn!("Default playlist {name:?} isn't there or has no games; starting in All games");
+            }
+            if lib.has_games(n) { n } else { 0 }
+        }
+        _ => 0,
+    };
+    let start = if start_playlist == 0 { start } else { lib.view(start_playlist)[0] };
 
     let all_screens = config::read_screens(&popper.join("PinUpPlayer.ini"))?;
     // Where Popper shows the info / help cards (used to pick which of our screens draws them).
@@ -446,9 +443,6 @@ fn run() -> Result<()> {
     let waker = Arc::new(Waker { proxy: std::sync::Mutex::new(event_loop.create_proxy()), pending: AtomicBool::new(false), frames: AtomicBool::new(true) });
     let now = Instant::now();
     let game_audio = gameaudio::GameAudio::new(&mpv, settings.sound.game_audio, settings.sound.game_audio_volume);
-    // The menu opens in the default playlist, unless --game picks a game
-    // from all of them.
-    let start_playlist = if args.game.is_some() { 0 } else { start_playlist(&lib, settings.playlists.default.as_deref()) };
     let mut app = App {
         waker,
         game_audio,
@@ -488,7 +482,7 @@ fn run() -> Result<()> {
         playing: None,
         playlist: 0,
         start_playlist,
-        default_playlist: settings.playlists.default.clone(),
+        default_playlist,
         view: Vec::new(),
         attract: settings.attract,
         volume,
@@ -877,15 +871,16 @@ const EXIT_MENU: &[&str] = &["Back to Games", "Options", "Exit Rusty Popper", "R
 /// Choices the Options screen cycles through with Start.
 const ATTRACT_IDLE_CHOICES: &[u64] = &[60, 120, 180, 300, 600];
 const ATTRACT_INTERVAL_CHOICES: &[u64] = &[6, 12, 20, 30];
-const OPTION_ROWS: usize = 7; // layout, attract, sound, DOF (submenus), phone remote, update, back
+const OPTION_ROWS: usize = 8; // layout, attract, sound, DOF (submenus), default playlist, phone remote, update, back
 /// The Options rows, in the order `option_labels` lists them (Back is last).
 /// The rows that open the Layout, Attract mode, Sound and DOF submenus.
 const LAYOUT_ROW: usize = 0;
 const ATTRACT_ROW: usize = 1;
 const SOUND_ROW: usize = 2;
 const DOF_ROW: usize = 3;
-const REMOTE_ROW: usize = 4;
-const UPDATE_ROW: usize = 5;
+const PLAYLIST_ROW: usize = 4;
+const REMOTE_ROW: usize = 5;
+const UPDATE_ROW: usize = 6;
 
 /// The rows of Options → Attract mode (see `App::attract_rows`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1049,6 +1044,10 @@ struct App {
     stats: Arc<std::sync::Mutex<db::StatsWriter>>,
     /// 0 = all games, n = playlists[n - 1].
     playlist: usize,
+    /// The playlist the wheel starts in (the default playlist, if usable).
+    start_playlist: usize,
+    /// Options → Default Playlist: a playlist name, `None` for All games.
+    default_playlist: Option<String>,
     /// Item indices in the current playlist, in wheel order.
     view: Vec<usize>,
     attract: settings::AttractSettings,
@@ -1092,10 +1091,6 @@ struct App {
     quiet_until: Instant,
     /// The phone remote's web server, while it's on.
     remote: Option<remote::Remote>,
-    /// The playlist the menu opens in (`[playlists] default`, by name; None = All games).
-    default_playlist: Option<String>,
-    /// That playlist's number in `lib` at startup (0 = All games).
-    start_playlist: usize,
     /// `[remote]` from rusty-popper.toml (`enabled` follows Options).
     remote_cfg: settings::RemoteSettings,
     /// Why the phone remote couldn't start, for Options.

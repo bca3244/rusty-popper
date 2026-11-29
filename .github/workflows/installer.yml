@@ -9,6 +9,7 @@ on:
   pull_request:
     paths:
       - 'installer/**'
+      - 'scripts/*Startup.ps1'
       - '.github/workflows/installer.yml'
   release:
     types: [published]
@@ -123,6 +124,50 @@ jobs:
           Check (-not (Test-Path "$app\cache")) 'uninstall removes cache'
           Check (-not (Test-Path $desktop)) 'uninstall removes the desktop shortcut'
           Check (Test-Path "$app\rusty-popper.toml") 'uninstall keeps rusty-popper.toml'
+
+      - name: Test the startup scripts with Popper Startup folder shortcuts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Check($ok, $what) { if (-not $ok) { throw "FAILED: $what" }; Write-Host "ok: $what" }
+          # The scripts from this checkout, beside a stand-in exe.
+          $dir = 'C:\RpTest\Scripts'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item scripts\*Startup.ps1 $dir
+          Set-Content "$dir\rusty-popper.exe" 'stand-in'
+          $user = [Environment]::GetFolderPath('Startup')
+          $common = [Environment]::GetFolderPath('CommonStartup')
+          New-Item -ItemType Directory -Force $user, $common | Out-Null
+          $sh = New-Object -ComObject WScript.Shell
+          function Make-Link($path, $target) { $l = $sh.CreateShortcut($path); $l.TargetPath = $target; $l.Save() }
+          Make-Link "$user\Launch Frontend.lnk" 'C:\vPinball\PinUPSystem\PinUpMenu.exe'
+          Make-Link "$common\PinUP Popper.lnk" 'C:\vPinball\PinUPSystem\PinUpMenu.exe'
+          Make-Link "$user\PinVol.lnk" 'C:\PinVol\PinVol.exe'
+          # Where v0.2.60 kept a moved shortcut: a folder inside the Startup folder.
+          New-Item -ItemType Directory -Force "$user\Disabled by Rusty Popper" | Out-Null
+          Make-Link "$user\Disabled by Rusty Popper\Old Popper.lnk" 'C:\vPinball\PinUPSystem\PinUpMenu.exe'
+          $task = 'RP CI Test'
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$dir\Enable-RustyPopperStartup.ps1" -TaskName $task
+          if ($LASTEXITCODE -ne 0) { throw "enable script failed ($LASTEXITCODE)" }
+          Check (-not (Test-Path "$user\Launch Frontend.lnk")) 'user Startup shortcut to PinUpMenu.exe moved aside'
+          Check (-not (Test-Path "$common\PinUP Popper.lnk")) 'all-users Startup shortcut moved aside'
+          Check (Test-Path "$user\PinVol.lnk") 'other Startup shortcuts left alone'
+          Check (-not (Test-Path "$user\Disabled by Rusty Popper")) 'v0.2.60 folder in the Startup folder cleared'
+          Check (Test-Path "$dir\disabled-startup\startup-items.json") 'list of moved shortcuts written'
+          Check ((Get-ScheduledTask -TaskName $task).State -ne 'Disabled') 'logon task enabled'
+          # Running it again changes nothing.
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$dir\Enable-RustyPopperStartup.ps1" -TaskName $task
+          if ($LASTEXITCODE -ne 0) { throw "second enable failed ($LASTEXITCODE)" }
+          Check (@((Get-Content "$dir\disabled-startup\startup-items.json" -Raw | ConvertFrom-Json)).Count -eq 3) 'a second run keeps the list'
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$dir\Disable-RustyPopperStartup.ps1" -TaskName $task
+          if ($LASTEXITCODE -ne 0) { throw "disable script failed ($LASTEXITCODE)" }
+          Check (Test-Path "$user\Launch Frontend.lnk") 'user Startup shortcut put back'
+          Check (Test-Path "$common\PinUP Popper.lnk") 'all-users Startup shortcut put back'
+          Check (Test-Path "$user\Old Popper.lnk") 'shortcut from the v0.2.60 folder put back'
+          Check (-not (Test-Path "$dir\disabled-startup")) 'backup folder removed once empty'
+          Check ((Get-ScheduledTask -TaskName $task).State -eq 'Disabled') 'logon task disabled'
+          Unregister-ScheduledTask -TaskName $task -Confirm:$false
+          Remove-Item "$user\Launch Frontend.lnk", "$common\PinUP Popper.lnk", "$user\PinVol.lnk", "$user\Old Popper.lnk"
 
       - name: Upload the install logs
         if: always()
