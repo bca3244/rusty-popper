@@ -2,15 +2,27 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
-## [0.2.60] - 2026-11-29
+## [0.2.61] - 2026-11-29
 
 ### Added
-- **Options → Default Playlist** (and a *Default Playlist* drop-down on the phone's Settings page): the wheel starts in that playlist, on its first game. All Games stays the default, and where you were last time is still never remembered. Saved as `default` under `[playlists]` in `rusty-popper.toml`.
-- The phone's *Real-time Performance* page shows memory (RAM): how much is in use of the total, and how much Rusty Popper itself uses.
-- `Enable-RustyPopperStartup.ps1` also finds Pinup Popper shortcuts in the Startup folders (yours, `%AppData%\Microsoft\Windows\Start Menu\Programs\Startup`, and the all-users one) and moves them into a `disabled-startup` folder beside the script; `Disable-RustyPopperStartup.ps1` (and the uninstaller) puts them back.
+- **Options → Default Playlist** on the cabinet too (it was only on the phone): Start cycles All Games and each playlist with games. A saved playlist that's gone or has no games shows *(Not Found)* or *(Empty)*, on the cabinet and the phone.
 
 ### Fixed
-- Playlists follow Popper's hierarchy: a playlist inside one that isn't marked visible is hidden too, All games shows only the top-level playlists, and inside a playlist the other top-level playlists no longer show (its own sub-playlists do, with the way back).
+- Startup folder shortcuts moved aside by `Enable-RustyPopperStartup.ps1` are now kept in a `disabled-startup` folder beside the script, not in a folder inside the Startup folder (which Windows can open at logon). Ones v0.2.60 moved are picked up and put in the new place; `Disable-RustyPopperStartup.ps1` puts either back, and the uninstaller does too.
+- `Disable-RustyPopperStartup.ps1` always turns Popper's own task back on, even if a shortcut can't be put back.
+- Running `Enable-RustyPopperStartup.ps1` without `-ExePath` failed in Windows PowerShell 5.1.
+- After Popper's database changes, the wheel stays in the playlist you're in (by its ID), including a playlist that holds only other playlists, or one sharing its name with another.
+
+## [0.2.60] - 2026-11-28
+
+### Added
+- **Default Playlist** on the phone remote's Settings page: All games or any of Popper's playlists. The menu opens in it from the next start. Saved by name as `default` under `[playlists]`.
+- **Memory** on the *Real-time Performance* page: how much RAM is in use (of how much), and how much of it Rusty Popper uses.
+
+### Changed
+- Playlists follow Popper's visibility: a playlist shows only if it's marked visible in Popper and so is every playlist above it. A Visible flag stored as text ("True") or as -1 now counts too.
+- Inside a playlist, the other top-level playlists no longer show. You see its games, the playlists inside it, then the way back: the playlist it sits in (if any) and All games. All games shows the top-level playlists only.
+- `Enable-RustyPopperStartup.ps1` (also run by the installer's start-at-boot option) now also checks your Startup folder and the All Users one: a Pinup Popper shortcut there is moved into a *Disabled by Rusty Popper* folder inside it, so Popper doesn't start as well. `Disable-RustyPopperStartup.ps1` puts it back.
 
 ## [0.2.59] - 2026-11-28
 

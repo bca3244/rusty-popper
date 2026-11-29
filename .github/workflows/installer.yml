@@ -143,26 +143,31 @@ jobs:
           Make-Link "$user\Launch Frontend.lnk" 'C:\vPinball\PinUPSystem\PinUpMenu.exe'
           Make-Link "$common\PinUP Popper.lnk" 'C:\vPinball\PinUPSystem\PinUpMenu.exe'
           Make-Link "$user\PinVol.lnk" 'C:\PinVol\PinVol.exe'
+          # Where v0.2.60 kept a moved shortcut: a folder inside the Startup folder.
+          New-Item -ItemType Directory -Force "$user\Disabled by Rusty Popper" | Out-Null
+          Make-Link "$user\Disabled by Rusty Popper\Old Popper.lnk" 'C:\vPinball\PinUPSystem\PinUpMenu.exe'
           $task = 'RP CI Test'
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$dir\Enable-RustyPopperStartup.ps1" -TaskName $task
           if ($LASTEXITCODE -ne 0) { throw "enable script failed ($LASTEXITCODE)" }
           Check (-not (Test-Path "$user\Launch Frontend.lnk")) 'user Startup shortcut to PinUpMenu.exe moved aside'
           Check (-not (Test-Path "$common\PinUP Popper.lnk")) 'all-users Startup shortcut moved aside'
           Check (Test-Path "$user\PinVol.lnk") 'other Startup shortcuts left alone'
+          Check (-not (Test-Path "$user\Disabled by Rusty Popper")) 'v0.2.60 folder in the Startup folder cleared'
           Check (Test-Path "$dir\disabled-startup\startup-items.json") 'list of moved shortcuts written'
           Check ((Get-ScheduledTask -TaskName $task).State -ne 'Disabled') 'logon task enabled'
           # Running it again changes nothing.
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$dir\Enable-RustyPopperStartup.ps1" -TaskName $task
           if ($LASTEXITCODE -ne 0) { throw "second enable failed ($LASTEXITCODE)" }
-          Check (@((Get-Content "$dir\disabled-startup\startup-items.json" -Raw | ConvertFrom-Json)).Count -eq 2) 'a second run keeps the list'
+          Check (@((Get-Content "$dir\disabled-startup\startup-items.json" -Raw | ConvertFrom-Json)).Count -eq 3) 'a second run keeps the list'
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$dir\Disable-RustyPopperStartup.ps1" -TaskName $task
           if ($LASTEXITCODE -ne 0) { throw "disable script failed ($LASTEXITCODE)" }
           Check (Test-Path "$user\Launch Frontend.lnk") 'user Startup shortcut put back'
           Check (Test-Path "$common\PinUP Popper.lnk") 'all-users Startup shortcut put back'
+          Check (Test-Path "$user\Old Popper.lnk") 'shortcut from the v0.2.60 folder put back'
           Check (-not (Test-Path "$dir\disabled-startup")) 'backup folder removed once empty'
           Check ((Get-ScheduledTask -TaskName $task).State -eq 'Disabled') 'logon task disabled'
           Unregister-ScheduledTask -TaskName $task -Confirm:$false
-          Remove-Item "$user\Launch Frontend.lnk", "$common\PinUP Popper.lnk", "$user\PinVol.lnk"
+          Remove-Item "$user\Launch Frontend.lnk", "$common\PinUP Popper.lnk", "$user\PinVol.lnk", "$user\Old Popper.lnk"
 
       - name: Upload the install logs
         if: always()

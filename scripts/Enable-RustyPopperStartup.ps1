@@ -104,6 +104,20 @@ $manifest = Join-Path $backup 'startup-items.json'
 $folders = @($UserStartup, [Environment]::GetFolderPath('CommonStartup')) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique
 $found = foreach ($dir in $folders) {
     Get-ChildItem -LiteralPath $dir -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' -and (Test-PopperItem $_) }
+    # v0.2.60 kept them in a folder inside the Startup folder, which Windows
+    # can open at logon: move those here too (they go back to the Startup folder).
+    $aside = Join-Path $dir 'Disabled by Rusty Popper'
+    if (Test-Path -LiteralPath $aside) {
+        foreach ($f in Get-ChildItem -LiteralPath $aside -File -Force) {
+            if ($PSCmdlet.ShouldProcess($f.FullName, "Move back to '$dir' first")) {
+                if (-not (Test-Path -LiteralPath (Join-Path $dir $f.Name))) {
+                    Move-Item -LiteralPath $f.FullName -Destination (Join-Path $dir $f.Name)
+                    Get-Item -LiteralPath (Join-Path $dir $f.Name) | Where-Object { Test-PopperItem $_ }
+                }
+            }
+        }
+        if (-not $WhatIfPreference -and -not (Get-ChildItem -LiteralPath $aside -Force)) { Remove-Item -LiteralPath $aside -ErrorAction SilentlyContinue }
+    }
 }
 if (-not $found) {
     Write-Host 'No Pinup Popper shortcuts in the Startup folders.'

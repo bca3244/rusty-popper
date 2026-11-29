@@ -130,6 +130,21 @@ fn opt_text(v: rusqlite::types::Value) -> Option<String> {
     }
 }
 
+/// A Visible flag as Popper may have stored it: a number (any non-zero,
+/// Delphi's -1 included) or text ("1", "True", "yes"). Empty means hidden.
+fn is_on(v: rusqlite::types::Value) -> bool {
+    use rusqlite::types::Value::*;
+    match v {
+        Integer(i) => i != 0,
+        Real(f) => f != 0.0,
+        Text(s) => {
+            let t = s.trim().to_ascii_lowercase();
+            matches!(t.as_str(), "true" | "yes" | "y" | "t") || t.parse::<f64>().is_ok_and(|n| n != 0.0)
+        }
+        _ => false,
+    }
+}
+
 /// Collects the usable rows of a query, logging how many were skipped.
 fn keep_good<T>(rows: impl Iterator<Item = rusqlite::Result<Option<T>>>, table: &str) -> rusqlite::Result<Vec<T>> {
     let mut out = Vec::new();
@@ -301,7 +316,7 @@ impl PopperDb {
                     logo: opt_text(r.get(4)?),
                     parent: None,
                 },
-                visible: opt_int(r.get(5)?) == Some(1),
+                visible: is_on(r.get(5)?),
                 parent: opt_int(r.get(6)?),
             })
         })?;
@@ -594,7 +609,7 @@ mod tests {
              INSERT INTO PlayLists VALUES (3, 'Manual', 0, NULL, NULL, 1, 1, 2);
              INSERT INTO PlayLists VALUES (4, 'Hidden', 0, NULL, NULL, 0, 1, 3);
              INSERT INTO PlayLists VALUES (5, 'In hidden', 0, NULL, NULL, 1, 4, 4);
-             INSERT INTO PlayLists VALUES (6, 'In manual', 0, NULL, NULL, '1', 3, 5);
+             INSERT INTO PlayLists VALUES (6, 'In manual', 0, NULL, NULL, 'True', 3, 5);
              CREATE TABLE PlayListDetails (UniqueID INTEGER PRIMARY KEY, PlayListID INTEGER, GameID INTEGER, Visible INTEGER, DisplayOrder INTEGER);
              INSERT INTO PlayListDetails (PlayListID, GameID, DisplayOrder) VALUES (3, 2, 1), (3, NULL, 2), (3, 1, 3);",
         )

@@ -19,7 +19,10 @@
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [string]$TaskName = 'Run Rusty Popper',
-    [string]$PopperTaskName = 'Run Pinup Popper'
+    [string]$PopperTaskName = 'Run Pinup Popper',
+    # This user's Startup folder, passed through when elevating (an elevated
+    # copy may run as another account).
+    [string]$UserStartup = [Environment]::GetFolderPath('Startup')
 )
 $ErrorActionPreference = 'Stop'
 
@@ -28,7 +31,7 @@ $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIden
 if (-not $isAdmin -and -not $WhatIfPreference) {
     Write-Host "Asking for administrator rights (needed to change Popper's startup task)..."
     $relaunch = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"",
-        '-TaskName', "`"$TaskName`"", '-PopperTaskName', "`"$PopperTaskName`"")
+        '-TaskName', "`"$TaskName`"", '-PopperTaskName', "`"$PopperTaskName`"", '-UserStartup', "`"$UserStartup`"")
     Start-Process powershell.exe -Verb RunAs -ArgumentList $relaunch -Wait
     exit
 }
@@ -89,6 +92,26 @@ if (Test-Path -LiteralPath $manifest) {
                 if (-not (Get-ChildItem -LiteralPath $backup -Force)) { Remove-Item -LiteralPath $backup }
             }
         } catch { Write-Warning "Couldn't update $manifest`: $_" }
+    }
+}
+
+# v0.2.60 moved them into a "Disabled by Rusty Popper" folder inside the
+# Startup folder instead: put those back too.
+foreach ($dir in @($UserStartup, [Environment]::GetFolderPath('CommonStartup')) | Where-Object { $_ } | Select-Object -Unique) {
+    $aside = Join-Path $dir 'Disabled by Rusty Popper'
+    if (-not (Test-Path -LiteralPath $aside)) { continue }
+    foreach ($f in Get-ChildItem -LiteralPath $aside -File -Force) {
+        if (Test-Path -LiteralPath (Join-Path $dir $f.Name)) { continue }
+        if ($PSCmdlet.ShouldProcess($f.FullName, "Move back to '$dir'")) {
+            try {
+                Move-Item -LiteralPath $f.FullName -Destination (Join-Path $dir $f.Name)
+                Write-Host "Put '$($f.Name)' back in $dir."
+                $restored++
+            } catch { Write-Warning "Couldn't put '$($f.Name)' back: $_" }
+        }
+    }
+    if (-not $WhatIfPreference -and -not (Get-ChildItem -LiteralPath $aside -Force)) {
+        Remove-Item -LiteralPath $aside -ErrorAction SilentlyContinue
     }
 }
 
