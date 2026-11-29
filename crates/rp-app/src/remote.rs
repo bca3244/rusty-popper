@@ -671,7 +671,8 @@ fn procs() -> Response {
 
 /// The Real-time Performance reading, as JSON.
 fn perf(shared: &Shared) -> Response {
-    let stats = shared.load.lock().map(|mut l| l.read()).unwrap_or_default();
+    // The pinball programs' use comes from the same list as Pinball Processes.
+    let stats = shared.load.lock().map(|mut l| l.read(KILLABLE)).unwrap_or_default();
     respond(200, "application/json", serde_json::to_vec(&stats).unwrap_or_default())
 }
 

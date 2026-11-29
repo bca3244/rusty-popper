@@ -30,6 +30,9 @@ pub struct Stats {
     pub cpu: Option<f64>,
     /// Each logical core, in Windows' order.
     pub cores: Vec<f64>,
+    /// The running pinball programs' share of all cores, by name, busiest
+    /// first (only those above zero).
+    pub apps: Vec<Named>,
     /// The busiest GPU: its busiest engine, as Task Manager's "GPU" column.
     pub gpu: Option<f64>,
     /// That GPU's main engines ("3D", "Video Decode", ...).
@@ -48,6 +51,34 @@ pub struct Memory {
     pub pct: f64,
     /// Rusty Popper's own working set, in bytes.
     pub app: Option<f64>,
+    /// The running pinball programs (those the page can end), by name, with
+    /// several copies of one program added up, biggest first.
+    pub apps: Vec<AppMemory>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct AppMemory {
+    pub name: String,
+    pub bytes: f64,
+}
+
+/// Groups processes (name, value) by name without ".exe", adding up several
+/// copies of one program; drops zeros, biggest first.
+pub fn by_app(procs: impl IntoIterator<Item = (String, f64)>) -> Vec<(String, f64)> {
+    let mut out: Vec<(String, f64)> = Vec::new();
+    for (name, v) in procs {
+        let name = match name.len().checked_sub(4) {
+            Some(cut) if name.is_char_boundary(cut) && name[cut..].eq_ignore_ascii_case(".exe") => name[..cut].to_string(),
+            _ => name,
+        };
+        match out.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
+            Some((_, total)) => *total += v,
+            None => out.push((name, v)),
+        }
+    }
+    out.retain(|(_, v)| *v > 0.0);
+    out.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    out
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -75,11 +106,14 @@ pub struct Load {
     last: Stats,
     read_at: Option<Instant>,
     asked_at: Option<Instant>,
+    /// The pinball programs' use, open while the page reads it.
+    procs: Option<rp_launch::ProcessSampler>,
 }
 
 impl Load {
-    /// The current reading (opening the counters if needed).
-    pub fn read(&mut self) -> Stats {
+    /// The current reading (opening the counters if needed), with the use
+    /// of the programs whose names start with one of `apps` (lowercase).
+    pub fn read(&mut self, apps: &[&str]) -> Stats {
         let now = Instant::now();
         self.asked_at = Some(now);
         if self.read_at.is_some_and(|t| now - t < FRESH) {
@@ -106,14 +140,20 @@ impl Load {
             None => Stats::default(),
         };
         self.last.memory = memory();
+        let procs = self.procs.get_or_insert_with(Default::default).sample(apps);
+        if let Some(m) = self.last.memory.as_mut() {
+            m.apps = by_app(procs.iter().map(|p| (p.name.clone(), p.ram as f64))).into_iter().map(|(name, bytes)| AppMemory { name, bytes }).collect();
+        }
+        self.last.apps = by_app(procs.into_iter().map(|p| (p.name, p.cpu))).into_iter().map(|(name, v)| Named { name, pct: tidy(pct(v)) }).filter(|n| n.pct > 0.0).collect();
         self.read_at = Some(Instant::now());
         self.last.clone()
     }
 
     /// Closes the counters once the page has stopped asking.
     pub fn idle(&mut self) {
-        if self.sampler.is_some() && self.asked_at.is_none_or(|t| t.elapsed() >= IDLE) {
+        if (self.sampler.is_some() || self.procs.is_some()) && self.asked_at.is_none_or(|t| t.elapsed() >= IDLE) {
             self.sampler = None;
+            self.procs = None;
             self.read_at = None;
         }
     }
@@ -228,7 +268,7 @@ fn memory() -> Option<Memory> {
 #[cfg_attr(not(windows), allow(dead_code))]
 fn memory_from(total: u64, avail: u64, app: Option<f64>) -> Memory {
     let used = total.saturating_sub(avail) as f64;
-    Memory { used, total: total as f64, pct: tidy(pct(used * 100.0 / total.max(1) as f64)), app }
+    Memory { used, total: total as f64, pct: tidy(pct(used * 100.0 / total.max(1) as f64)), app, apps: Vec::new() }
 }
 
 #[cfg(windows)]
@@ -424,16 +464,22 @@ mod tests {
     }
 
     #[test]
+    fn apps_grouped_by_name() {
+        let a = by_app([("PinUpDisplay.exe".to_string(), 100.0), ("VPinballX64.exe".into(), 900.0), ("pinupdisplay.EXE".into(), 50.0), ("PuPServer".into(), 0.0), ("dmdext.exe".into(), 30.0)]);
+        assert_eq!(a, vec![("VPinballX64".into(), 900.0), ("PinUpDisplay".into(), 150.0), ("dmdext".into(), 30.0)]);
+    }
+
+    #[test]
     fn reads_the_counters() {
         let mut load = Load::default();
-        let s = load.read();
+        let s = load.read(&[]);
         // Windows always has CPU counters; elsewhere there are none.
         assert_eq!(s.available, cfg!(windows));
         assert_eq!(!s.cores.is_empty(), cfg!(windows));
         assert_eq!(s.memory.is_some(), cfg!(windows));
-        assert_eq!(load.read(), s, "a second read straight away reuses the first");
+        assert_eq!(load.read(&[]), s, "a second read straight away reuses the first");
         load.asked_at = Instant::now().checked_sub(IDLE);
         load.idle();
-        assert!(load.sampler.is_none());
+        assert!(load.sampler.is_none() && load.procs.is_none());
     }
 }
