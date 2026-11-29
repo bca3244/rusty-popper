@@ -143,7 +143,7 @@ impl App {
                 None => format!("Default Playlist: {}", self.lib.all_label()),
                 Some(name) if self.lib.playlist_named(name) == 0 => format!("Default Playlist: {name} (Not Found)"),
                 // Startup then falls back to All games.
-                Some(name) if !self.lib.has_games(self.lib.playlist_named(name)) => format!("Default Playlist: {name} (Empty)"),
+                Some(name) if !self.lib.has_entries(self.lib.playlist_named(name)) => format!("Default Playlist: {name} (Empty)"),
                 Some(name) => format!("Default Playlist: {name}"),
             },
             match (&self.remote_error, self.remote.is_some()) {
@@ -338,7 +338,7 @@ impl App {
         let mut names: Vec<Option<String>> = vec![None];
         for (i, pl) in self.lib.playlists.iter().enumerate() {
             let name = Some(pl.name.clone());
-            if self.lib.has_games(i + 1) && !names.contains(&name) {
+            if self.lib.has_entries(i + 1) && !names.contains(&name) {
                 names.push(name);
             }
         }
@@ -448,7 +448,7 @@ impl App {
                 if let Some(name) = &self.default_playlist {
                     match self.lib.playlist_named(name) {
                         0 => choices.push(remote::Choice { value: "missing".into(), label: format!("{name} (Not Found)") }),
-                        n if !self.lib.has_games(n) => choices.push(remote::Choice { value: self.lib.playlists[n - 1].id.to_string(), label: format!("{name} (Empty)") }),
+                        n if !self.lib.has_entries(n) => choices.push(remote::Choice { value: self.lib.playlists[n - 1].id.to_string(), label: format!("{name} (Empty)") }),
                         _ => {}
                     }
                 }
@@ -753,7 +753,7 @@ impl App {
             Start => {
                 if let Some(&item) = self.view.get(g.wheel.selected()) {
                     match self.lib.items[item].kind {
-                        Kind::Playlist(n) => {
+                        Kind::Playlist(n) | Kind::Back(n) => {
                             self.sounds.play(sfx::Sfx::Select);
                             self.set_playlist(n);
                         }

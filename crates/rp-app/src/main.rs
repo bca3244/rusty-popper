@@ -392,10 +392,10 @@ fn run() -> Result<()> {
     let start_playlist = match (&args.game, &default_playlist) {
         (None, Some(name)) => {
             let n = lib.playlist_named(name);
-            if n == 0 || !lib.has_games(n) {
+            if n == 0 || !lib.has_entries(n) {
                 log::warn!("Default playlist {name:?} isn't there or has no games; starting in All games");
             }
-            if lib.has_games(n) { n } else { 0 }
+            if lib.has_entries(n) { n } else { 0 }
         }
         _ => 0,
     };

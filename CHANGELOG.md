@@ -2,6 +2,12 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.2.64] - 2026-11-29
+
+### Changed
+- Playlists that hold only other playlists (no games of their own) work as folders: open one, or pick it as the Default Playlist, and you see the playlists inside it and the way back.
+- Inside a playlist that sits in another, there's now one way back: Popper's *Go Back* wheel, up one level to the playlist it sits in (top-level playlists still go back to All games / All Tables). Before, both the parent playlist and All games were shown.
+
 ## [0.2.63] - 2026-11-29
 
 ### Changed
