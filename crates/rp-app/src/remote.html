@@ -203,7 +203,9 @@ function show(s) {
   $("state").className = "state" + (live ? " live" : "");
   const g = s.game;
   $("title").textContent = g ? g.title : (s.note || "");
-  $("sub").textContent = g ? [g.manufacturer, g.year].filter(Boolean).join(" · ") : (s.state === "other" ? "Started outside Rusty Popper" : "");
+  // Skip the maker or year when the title already shows it, e.g. "White Water (Williams 1993)".
+  const t = g ? String(g.title || "").toLowerCase() : "";
+  $("sub").textContent = g ? [g.manufacturer, g.year].filter(v => v && !t.includes(String(v).toLowerCase())).join(" · ") : (s.state === "other" ? "Started outside Rusty Popper" : "");
   $("facts").replaceChildren();
   if (g) {
     fact("System", g.emulator);
