@@ -4,12 +4,11 @@
 use super::*;
 
 impl App {
-    /// Switches to playlist `n`, staying on the current game if it's in it.
-    pub(crate) fn set_playlist(&mut self, n: usize) {
+    /// Shows playlist `n` with the wheel on position `pos`.
+    pub(crate) fn show_playlist(&mut self, n: usize, pos: usize) {
         let view = self.lib.view(n).to_vec();
         let Some(g) = self.gfx.as_mut() else { return };
-        let current = self.view.get(g.wheel.selected()).copied();
-        let pos = current.and_then(|c| view.iter().position(|&i| i == c)).unwrap_or(0);
+        let pos = if pos < view.len() { pos } else { 0 };
         self.playlist = if n < self.lib.views.len() { n } else { 0 };
         self.view = view;
         g.wheel = wheel::Wheel::new(self.view.len().max(1), pos);
@@ -23,6 +22,24 @@ impl App {
             }
         }
         log::info!("Playlist: {} ({} entries)", self.lib.playlist_name(self.playlist), self.view.len());
+    }
+
+    /// Opens playlist `n` as Popper does: on its first game, every time.
+    pub(crate) fn open_playlist(&mut self, n: usize) {
+        self.show_playlist(n, self.lib.entry_pos(n));
+    }
+
+    /// Popper's Go Back / Menu Return: up one level, onto the playlist we
+    /// were in. Home is the top: nothing happens there.
+    pub(crate) fn go_back(&mut self) -> bool {
+        if self.playlist == 0 {
+            return false;
+        }
+        let from = self.playlist;
+        let up = self.lib.parent_of(from);
+        let pos = self.lib.view(up).iter().position(|&i| self.lib.items[i].kind == Kind::Playlist(from));
+        self.show_playlist(up, pos.unwrap_or_else(|| self.lib.entry_pos(up)));
+        true
     }
 
     /// Moves to the first game of the next (`dir` > 0) or previous letter
@@ -139,13 +156,6 @@ impl App {
             "Attract Mode \u{203a}".to_string(),
             "Sound \u{203a}".to_string(),
             "DOF \u{203a}".to_string(),
-            match &self.default_playlist {
-                None => format!("Default Playlist: {}", self.lib.all_label()),
-                Some(name) if self.lib.playlist_named(name) == 0 => format!("Default Playlist: {name} (Not Found)"),
-                // Startup then falls back to All games.
-                Some(name) if !self.lib.has_entries(self.lib.playlist_named(name)) => format!("Default Playlist: {name} (Empty)"),
-                Some(name) => format!("Default Playlist: {name}"),
-            },
             match (&self.remote_error, self.remote.is_some()) {
                 (Some(why), _) => format!("Phone Remote: Can't Start ({why})"),
                 // The address, for typing in when the QR code won't scan.
@@ -332,28 +342,9 @@ impl App {
         }
     }
 
-    /// The choices for Options → Default Playlist: All games (`None`), then
-    /// each playlist with games, by name, in Popper's order.
-    pub(crate) fn playlist_choices(&self) -> Vec<Option<String>> {
-        let mut names: Vec<Option<String>> = vec![None];
-        for (i, pl) in self.lib.playlists.iter().enumerate() {
-            let name = Some(pl.name.clone());
-            if self.lib.has_entries(i + 1) && !names.contains(&name) {
-                names.push(name);
-            }
-        }
-        names
-    }
-
     /// Cycles the value on Options row `row`, applies it, and saves it.
     pub(crate) fn change_option(&mut self, row: usize) {
         match row {
-            PLAYLIST_ROW => {
-                let choices = self.playlist_choices();
-                // One that's no longer there moves on to the first choice after All games.
-                let i = choices.iter().position(|c| *c == self.default_playlist).map_or(1, |i| i + 1);
-                self.default_playlist = choices.get(i).cloned().flatten();
-            }
             REMOTE_ROW => {
                 let on = !self.remote_cfg.enabled;
                 self.set_remote(on, Duration::ZERO);
@@ -432,28 +423,6 @@ impl App {
             dof: self.dof.enabled,
             dof_rate_cap: self.dof.rate_cap_ms,
             rate_cap_choices: dof::RATE_CAP_CHOICES,
-            default_playlist: self.default_playlist.as_ref().map_or("all".to_string(), |name| match self.lib.playlist_named(name) {
-                0 => "missing".to_string(),
-                n => self.lib.playlists[n - 1].id.to_string(),
-            }),
-            playlist_choices: {
-                let mut choices: Vec<remote::Choice> = self
-                    .playlist_choices()
-                    .into_iter()
-                    .map(|c| match c {
-                        None => remote::Choice { value: "all".into(), label: self.lib.all_label() },
-                        Some(name) => remote::Choice { value: self.lib.playlists[self.lib.playlist_named(&name) - 1].id.to_string(), label: name },
-                    })
-                    .collect();
-                if let Some(name) = &self.default_playlist {
-                    match self.lib.playlist_named(name) {
-                        0 => choices.push(remote::Choice { value: "missing".into(), label: format!("{name} (Not Found)") }),
-                        n if !self.lib.has_entries(n) => choices.push(remote::Choice { value: self.lib.playlists[n - 1].id.to_string(), label: format!("{name} (Empty)") }),
-                        _ => {}
-                    }
-                }
-                choices
-            },
             update: update_label_for(&status),
             update_state: match &status {
                 Off => "idle",
@@ -514,18 +483,6 @@ impl App {
                 self.dof_shown = None;
             }
             "dof_rate_cap" => self.dof.rate_cap_ms = choice(dof::RATE_CAP_CHOICES)?,
-            // "all", or a playlist's PlayListID (names can hold any character).
-            "default_playlist" => {
-                self.default_playlist = match value {
-                    "all" => None,
-                    "missing" => return Ok(()), // the one already set
-                    id => {
-                        let id: i64 = id.parse().map_err(|_| bad())?;
-                        let n = self.lib.playlists.iter().position(|p| p.id == id).map(|i| i + 1).ok_or_else(bad)?;
-                        Some(self.lib.playlists[n - 1].name.clone())
-                    }
-                }
-            }
             // Installs only when the menu is up (never mid-game), as from Options.
             "update" => {
                 match (value, self.updater.status()) {
@@ -559,7 +516,6 @@ impl App {
             game_audio_volume: self.game_audio.volume,
             dof: self.dof.enabled,
             dof_rate_cap_ms: self.dof.rate_cap_ms,
-            default_playlist: self.default_playlist.clone(),
             remote: self.remote_cfg.enabled,
         };
         if let Err(e) = settings::save(&exe_dir().join("rusty-popper.toml"), &v) {
@@ -625,8 +581,8 @@ impl App {
                     menu.selected = (menu.selected + 1) % n;
                     self.sounds.play(sfx::Sfx::MenuMove);
                 }
-                Menu => self.menu = None,
-                Playlists | Info | Help => {}
+                Menu | Back => self.menu = None,
+                Playlists | Info | Help | Home => {}
 
                 Quit => el.exit(),
                 Start => {
@@ -753,9 +709,13 @@ impl App {
             Start => {
                 if let Some(&item) = self.view.get(g.wheel.selected()) {
                     match self.lib.items[item].kind {
-                        Kind::Playlist(n) | Kind::Back(n) => {
+                        Kind::Playlist(n) => {
                             self.sounds.play(sfx::Sfx::Select);
-                            self.set_playlist(n);
+                            self.open_playlist(n);
+                        }
+                        Kind::Back(_) => {
+                            self.sounds.play(sfx::Sfx::Select);
+                            self.go_back();
                         }
                         Kind::Game { .. } => {
                             self.sounds.play(sfx::Sfx::Launch);
@@ -763,6 +723,15 @@ impl App {
                         }
                     }
                 }
+            }
+            Back => {
+                if self.go_back() {
+                    self.sounds.play(sfx::Sfx::Select);
+                }
+            }
+            Home => {
+                self.sounds.play(sfx::Sfx::Select);
+                self.open_playlist(0);
             }
             Quit => el.exit(),
         }

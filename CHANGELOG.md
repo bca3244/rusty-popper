@@ -2,6 +2,19 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.2.66] - 2026-11-29
+
+### Changed
+- Playlists now work exactly like PinUP Popper's menu:
+  - The wheel starts in Popper's **Home** list, on its first game, every time. Home shows its own games (its query or list in Popper's setup) and the playlists in it.
+  - Inside a playlist you get Popper's **Go Back** wheel, then the playlists in it, then its games, and the wheel starts on the first game. Go Back (or the **Menu Return** key, Backspace by default) goes up one level and lands on the playlist you came from. Popper's **Home Menu** key, if you bound one, goes straight to Home.
+  - Playlists show their display name and sort as Popper sorts them (DisplayOrder, then display name). Hand-made playlists list their games A to Z, as in Popper. Only playlists Popper can reach show: visible ones whose parents, all the way up to Home, are visible too.
+- If Home has no games or playlists at all, the wheel shows every game, A to Z, rather than an empty menu.
+
+### Removed
+- The built-in All Games wheel and the All Tables merge (v0.2.62–v0.2.63): All Tables is an ordinary playlist again, as in Popper.
+- **Options → Default Playlist** (cabinet and phone). The old setting is taken out of rusty-popper.toml the next time settings are saved.
+
 ## [0.2.65] - 2026-11-29
 
 ### Changed

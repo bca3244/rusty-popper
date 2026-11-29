@@ -11,7 +11,7 @@ https://github.com/user-attachments/assets/669fd271-41e6-48a0-bba9-ca5fbae91a3a
 - **Adjustable wheel layout:** start from one of four templates (an arc wheel, a cover flow with sliding videos, minimal with one big logo and its neighbours peeking in at the edges, and vertical with a list of logos down the right edge), then change the wheel size, its position (bottom, left or right), how many wheels show each side and whether the row curves. All in Options → Layout.
 - **Every cabinet screen:** playfield, backglass, DMD, FullDMD and topper all follow the selected game, using Popper's own screen layout and playfield rotation.
 - **Launches through Popper's scripts:** VPX, Future Pinball and others start exactly as they do in Popper. "Launching" and "Exiting" screens mean the desktop never shows.
-- **Playlists as wheels:** Popper's playlists sit on the wheel where it wraps from the last game back to the first.
+- **Popper's playlists, exactly as Popper shows them:** it starts in your Home list, and playlists, Go Back and nesting work the same way.
 - **Jump by letter** on the magna-saves, **Game Info / Help cards**, **attract mode**, **menu sounds** from Popper's own sound set, and each game's **Audio media** once the wheel rests on it.
 - **DOF (optional):** cabinet lights, flashers and shakers react to the menu, using your existing DOF config for Popper's menu.
 - **Works alongside VPin Studio:** hides and pauses while a table started elsewhere is on screen, so media recordings stay clean.
@@ -71,6 +71,8 @@ Rusty Popper uses the buttons you set up in **Popper's controller setup**, so yo
 | Game Help | | H | Show the game's help card |
 | System Menu / Exit Emulators | Exit | Esc | Open the exit menu |
 | List Next / List Prior | | P | Jump to the playlist wheels |
+| Menu Return | | Backspace | Go back up one playlist level (or close a menu) |
+| Home Menu | | | Go back to the Home list |
 | | | W | Switch layout template (arc, cover flow, minimal, vertical) |
 | | | Q | Quit at once (can be turned off) |
 
@@ -78,7 +80,7 @@ Rusty Popper uses the buttons you set up in **Popper's controller setup**, so yo
 
 **Tables started elsewhere** (VPin Studio's launcher or its media recorder, for example): while the table is on screen, Rusty Popper hides its windows and pauses its videos, as if the menu had been closed, so recordings show the table rather than the menu. It comes back when the table closes. In VPin Studio's recorder, use the *Emulator* launch mode; the *Frontend* mode starts Popper's own menu.
 
-**Playlists** appear as wheels after the last game (step back from the first game to reach them). Press Start on one to switch to it. As in Popper, only playlists marked visible show, and a playlist inside a hidden one stays hidden too. All games holds the top-level playlists. If Popper has its stock top-level **All Tables** playlist (every game, the list Popper's own menu opens in), it isn't shown separately: the all-games wheel takes its name, logo and games (what its query or list holds, in its order) instead, and any playlists inside it move up a level. inside a playlist you see its games and the playlists inside it, never the other top-level ones. A playlist can also hold only other playlists, like a folder. The way back sits one step back from the first entry: the **All games** wheel in a top-level playlist, or Popper's *Go Back* wheel in a playlist inside another, which goes up one level. Rusty Popper starts in the **Default Playlist** from Options (All Games unless you change it), on its first game. It never remembers where you were last time.
+**Playlists** work exactly as in Popper's menu. Rusty Popper always starts in Popper's **Home** list, on its first game, and never remembers where you were last time. Home shows its own games (its query or list in Popper's setup), and the playlists inside it sit where the wheel wraps round from the last game to the first, in Popper's order. Press Start on a playlist to open it: you get Popper's **Go Back** wheel, then the playlists inside it, then its games, and the wheel starts on the first game. Go Back, or the **Menu Return** key (Backspace unless Popper's setup binds another), goes up one level and lands on the playlist you came from. Popper's **Home Menu** key, if you bound one, goes straight back to Home. As in Popper, only visible playlists show, and a playlist inside a hidden one stays hidden too. If Home has no games or playlists at all, the wheel shows every game instead of an empty menu.
 
 **The exit menu** has *Back to Games*, *Options*, *Exit Rusty Popper*, *Restart Cabinet* and *Shut Down Cabinet*. It always opens on *Back to Games*, so a stray press can't power anything off.
 
@@ -88,7 +90,6 @@ Rusty Popper uses the buttons you set up in **Popper's controller setup**, so yo
 - **Attract Mode ›**, a submenu with attract mode on or off, how long until it starts, and how long it stays on each game
 - **Sound ›**, a submenu with video sound, sound effects and game audio, each on or off with its own volume (a volume only shows while its sound is on). Game audio is the game's Popper Audio media (`POPMedia\<emulator>\Audio`), looped once the wheel rests on it for about a second. *Back* in either submenu returns to Options.
 - **DOF ›**, a submenu with DOF on or off (off by default; see below) and, while it's on, its **Rate Cap**: the fewest ms between wheel/page pulses, Off or 50 to 500 ms (default 100)
-- **Default Playlist**: the playlist the wheel starts in, All Games (the default) or any playlist with games
 - **Phone Remote** on or off (off by default; see below)
 - Install Update / Check for Updates
 
@@ -131,7 +132,6 @@ To turn the startup check off, set `check = false` under `[update]` in `rusty-po
 | `[audio]` | `volume` for the playfield video |
 | `[sound]` | Menu sound effects: `enabled`, `volume`, `dir`; game audio: `game_audio`, `game_audio_volume` |
 | `[dof]` | `enabled`: DOF for the menu, driving lights, flashers, shakers and other toys (default off); `rate_cap_ms`: Rate Cap, the fewest ms between wheel/page pulses (0 = off, up to 500; default 100) |
-| `[playlists]` | `default`: the name of the playlist the wheel starts in (unset: All games) |
 | `[remote]` | The phone remote: `enabled` (default off), `port` (8642), and optional `pin` and `address` |
 | `[update]` | `check` for updates at startup, and the `repo` they come from |
 
