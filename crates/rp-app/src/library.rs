@@ -183,7 +183,7 @@ fn view_for(n: usize, games: Vec<usize>, items: &[Item], game_count: usize, play
 /// its menu opens in, so it would only repeat our all-games wheel. A
 /// top-level playlist by that name is taken out of the playlists (any inside
 /// it move up a level) and handed back, for the all-games wheel to take its
-/// name and logo.
+/// name, logo and games.
 fn fold_all_tables(playlists: &mut Vec<db::Playlist>) -> Option<db::Playlist> {
     let i = playlists.iter().position(|p| p.parent.is_none() && p.name.trim().eq_ignore_ascii_case("all tables"))?;
     let all = playlists.remove(i);
@@ -268,7 +268,7 @@ impl Library {
         });
         let all_tables = fold_all_tables(&mut playlists);
         let all_name = all_tables.as_ref().map_or("All games".to_string(), |p| p.name.trim().to_string());
-        let all_logo = all_tables.and_then(|p| p.logo).unwrap_or_else(|| "goback".to_string());
+        let all_logo = all_tables.as_ref().and_then(|p| p.logo.clone()).unwrap_or_else(|| "goback".to_string());
 
         // Playlists ride on the wheel too, after the games: "All games"
         // (Popper's go-back wheel) and each playlist with its Popper wheel and videos.
@@ -289,7 +289,21 @@ impl Library {
         }
 
         let by_id: std::collections::HashMap<i64, usize> = items[..game_count].iter().enumerate().filter_map(|(i, it)| Some((it.game_id()?, i))).collect();
-        let mut views = vec![view_for(0, (0..game_count).collect(), &items, game_count, &playlists)];
+        // A folded-in All Tables keeps what Popper's setup made of it (its
+        // query or list decides which games and in what order); one that
+        // can't be read or comes out empty falls back to every game, A-Z.
+        let all_games: Vec<usize> = match &all_tables {
+            Some(pl) => match db.playlist_games(pl) {
+                Ok(ids) => ids.iter().filter_map(|id| by_id.get(id).copied()).collect(),
+                Err(e) => {
+                    log::warn!("Playlist {:?}: {e:#}; showing every game", pl.name);
+                    Vec::new()
+                }
+            },
+            None => Vec::new(),
+        };
+        let all_games = if all_games.is_empty() { (0..game_count).collect() } else { all_games };
+        let mut views = vec![view_for(0, all_games, &items, game_count, &playlists)];
         for (i, pl) in playlists.iter().enumerate() {
             let games = match db.playlist_games(pl) {
                 Ok(ids) => ids.iter().filter_map(|id| by_id.get(id).copied()).collect(),
