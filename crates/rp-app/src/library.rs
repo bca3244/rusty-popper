@@ -21,6 +21,8 @@ pub enum Kind {
     Game { game: Box<Game>, emu: Box<Emulator> },
     /// A playlist shown as a wheel: 0 = all games, n = `playlists[n - 1]`.
     Playlist(usize),
+    /// The go-back wheel inside a sub-playlist: up one level, to playlist n.
+    Back(usize),
 }
 
 /// A wheel entry with its resolved media.
@@ -85,13 +87,13 @@ impl Item {
     }
 
     pub fn is_playlist(&self) -> bool {
-        matches!(self.kind, Kind::Playlist(_))
+        matches!(self.kind, Kind::Playlist(_) | Kind::Back(_))
     }
 
     pub fn game_id(&self) -> Option<i64> {
         match &self.kind {
             Kind::Game { game, .. } => Some(game.id),
-            Kind::Playlist(_) => None,
+            Kind::Playlist(_) | Kind::Back(_) => None,
         }
     }
 
@@ -99,7 +101,7 @@ impl Item {
     pub fn emu_name(&self) -> &str {
         match &self.kind {
             Kind::Game { emu, .. } => &emu.name,
-            Kind::Playlist(_) => "",
+            Kind::Playlist(_) | Kind::Back(_) => "",
         }
     }
 
@@ -107,13 +109,14 @@ impl Item {
     pub fn keep_displays(&self) -> &[u32] {
         match &self.kind {
             Kind::Game { emu, .. } => &emu.keep_displays,
-            Kind::Playlist(_) => &[],
+            Kind::Playlist(_) | Kind::Back(_) => &[],
         }
     }
 
     pub fn entry(&self) -> wheel::Entry {
         match &self.kind {
             Kind::Playlist(_) => wheel::Entry { title: self.title.clone(), subtitle: String::new(), chips: vec!["Playlist".into()], logo: None },
+            Kind::Back(_) => wheel::Entry { title: self.title.clone(), subtitle: String::new(), chips: vec!["Go Back".into()], logo: None },
             Kind::Game { game, emu } => {
                 let subtitle = match (&game.manufacturer, game.year) {
                     (Some(m), Some(y)) => format!("{}  ·  {y}", m.to_uppercase()),
@@ -157,24 +160,26 @@ fn find_wheel(files: &MediaFiles, media_dir: &Path, name: &str) -> Option<PathBu
 /// Wheel order for one playlist: its games, then the playlists inside it as
 /// wheel entries, so they sit where the wheel wraps from the last game to the
 /// first. All games holds the root playlists; a playlist holds its own
-/// sub-playlists only, never the other roots. Inside a playlist the way back
-/// comes last, right before the first game, so one step back from the games
-/// reaches it: the playlist it sits in (for a sub-playlist), then "All games".
+/// sub-playlists only, never the other roots. A playlist may hold only
+/// sub-playlists and no games. Inside a playlist the one way back comes last,
+/// right before the first game, so one step back from the games reaches it:
+/// "All games" in a top-level playlist, or in a sub-playlist the go-back
+/// wheel to the playlist it sits in (one level up).
 fn view_for(n: usize, games: Vec<usize>, items: &[Item], game_count: usize, playlists: &[db::Playlist]) -> Vec<usize> {
     let id_of = |p: usize| p.checked_sub(1).and_then(|i| playlists.get(i)).map(|pl| pl.id);
     let parent_of = |p: usize| p.checked_sub(1).and_then(|i| playlists.get(i)).and_then(|pl| pl.parent);
     let here = id_of(n);
     let entry = |i: usize| match items[i].kind {
         Kind::Playlist(p) => Some(p),
-        Kind::Game { .. } => None,
+        Kind::Game { .. } | Kind::Back(_) => None,
     };
     let mut view = games;
     view.extend((game_count..items.len()).filter(|&i| entry(i).is_some_and(|p| p != 0 && p != n && parent_of(p) == here)));
     if n != 0 {
-        if let Some(up) = parent_of(n) {
-            view.extend((game_count..items.len()).filter(|&i| entry(i).is_some_and(|p| id_of(p) == Some(up))));
+        match parent_of(n).and_then(|up| (1..=playlists.len()).find(|&p| id_of(p) == Some(up))) {
+            Some(up) => view.extend((game_count..items.len()).filter(|&i| items[i].kind == Kind::Back(up))),
+            None => view.extend((game_count..items.len()).filter(|&i| entry(i) == Some(0))),
         }
-        view.extend((game_count..items.len()).filter(|&i| entry(i) == Some(0)));
     }
     view
 }
@@ -288,6 +293,21 @@ impl Library {
             });
         }
 
+        // A go-back wheel for each playlist that holds others: Popper's
+        // "goback" wheel, back up to that playlist.
+        for (i, pl) in playlists.iter().enumerate() {
+            if playlists.iter().any(|c| c.parent == Some(pl.id)) {
+                items.push(Item {
+                    title: format!("Back to {}", pl.name),
+                    wheel_png: find_wheel(&default_files, &default_media, "goback"),
+                    media_name: "goback".into(),
+                    media_dir: default_media.clone(),
+                    kind: Kind::Back(i + 1),
+                    media_files: default_files.clone(),
+                });
+            }
+        }
+
         let by_id: std::collections::HashMap<i64, usize> = items[..game_count].iter().enumerate().filter_map(|(i, it)| Some((it.game_id()?, i))).collect();
         // A folded-in All Tables keeps what Popper's setup made of it (its
         // query or list decides which games and in what order); one that
@@ -393,10 +413,12 @@ impl Library {
         parts.join(", ")
     }
 
-    /// Whether playlist `n`'s view starts with a game (i.e. it isn't empty).
-    pub fn has_games(&self, n: usize) -> bool {
-        self.view(n).first().is_some_and(|&i| i < self.game_count)
+    /// Whether playlist `n` has anything to show: games of its own, or
+    /// playlists inside it (a playlist may hold only other playlists).
+    pub fn has_entries(&self, n: usize) -> bool {
+        self.view(n).iter().any(|&i| i < self.game_count || matches!(self.items[i].kind, Kind::Playlist(p) if p != 0 && n != 0))
     }
+
 }
 
 /// Group a title by its first letter; digits and symbols share '#'.
@@ -489,9 +511,11 @@ mod tests {
     fn go_back_wheel_sits_right_before_the_games() {
         // Two games-to-be (stood in for by playlist items: view_for only looks
         // at kinds past game_count), then All games and four playlists: two
-        // roots, one inside the second root, and one inside that.
+        // roots, one inside the second root, and one inside that; then the
+        // go-back wheels up to the two playlists that hold others.
         let item = |k| Item { title: String::new(), media_name: String::new(), media_dir: PathBuf::new(), wheel_png: None, kind: k, media_files: MediaFiles::default() };
-        let items: Vec<Item> = [9, 9, 0, 1, 2, 3, 4].into_iter().map(|n| item(Kind::Playlist(n))).collect();
+        let mut items: Vec<Item> = [9, 9, 0, 1, 2, 3, 4].into_iter().map(|n| item(Kind::Playlist(n))).collect();
+        items.extend([item(Kind::Back(2)), item(Kind::Back(3))]); // 7, 8
         let pl = |id: i64, parent: Option<i64>| db::Playlist { id, name: id.to_string(), sql: None, logo: None, parent };
         let pls = [pl(10, None), pl(20, None), pl(30, Some(20)), pl(40, Some(30))];
         // In All games: the games, then the root playlists only.
@@ -500,9 +524,12 @@ mod tests {
         // roots), then All games (wrapping to game 0).
         assert_eq!(view_for(2, vec![1, 0], &items, 2, &pls), [1, 0, 5, 2]);
         assert_eq!(view_for(1, vec![], &items, 2, &pls), [2]);
-        // In a sub-playlist: its games, its sub-playlist, then the playlist
-        // it sits in, then All games.
-        assert_eq!(view_for(3, vec![0], &items, 2, &pls), [0, 6, 4, 2]);
+        // A root playlist with no games of its own, only playlists.
+        assert_eq!(view_for(2, vec![], &items, 2, &pls), [5, 2]);
+        // In a sub-playlist: its games, its sub-playlist, then one go-back
+        // wheel, up to the playlist it sits in.
+        assert_eq!(view_for(3, vec![0], &items, 2, &pls), [0, 6, 7]);
+        assert_eq!(view_for(4, vec![1, 0], &items, 2, &pls), [1, 0, 8]);
     }
 
     #[test]
