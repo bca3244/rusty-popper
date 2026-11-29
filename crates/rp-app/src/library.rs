@@ -115,8 +115,8 @@ impl Item {
 
     pub fn entry(&self) -> wheel::Entry {
         match &self.kind {
-            Kind::Playlist(_) => wheel::Entry { title: self.title.clone(), subtitle: String::new(), chips: vec!["Playlist".into()], logo: None },
-            Kind::Back(_) => wheel::Entry { title: self.title.clone(), subtitle: String::new(), chips: vec!["Go Back".into()], logo: None },
+            Kind::Playlist(_) => wheel::Entry { title: self.title.clone(), subtitle: String::new(), chips: vec!["Playlist".into()], rating: 0, logo: None },
+            Kind::Back(_) => wheel::Entry { title: self.title.clone(), subtitle: String::new(), chips: vec!["Go Back".into()], rating: 0, logo: None },
             Kind::Game { game, emu } => {
                 let subtitle = match (&game.manufacturer, game.year) {
                     (Some(m), Some(y)) => format!("{}  ·  {y}", m.to_uppercase()),
@@ -127,7 +127,7 @@ impl Item {
                 // Popper's tags (VR, nFozzy, Fleep...), then the emulator.
                 let mut chips: Vec<String> = game.tags.clone();
                 chips.push(emu.name.clone());
-                wheel::Entry { title: self.title.clone(), subtitle, chips, logo: None }
+                wheel::Entry { title: self.title.clone(), subtitle, chips, rating: game.rating, logo: None }
             }
         }
     }

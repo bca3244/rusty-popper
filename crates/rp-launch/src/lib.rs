@@ -954,6 +954,7 @@ mod tests {
                 custom: [None, None, None],
                 alt_mode: None,
                 tags: vec![],
+                rating: 0,
             },
             ignore: vec!["Helper.EXE".into()],
         }
