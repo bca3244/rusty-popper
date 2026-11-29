@@ -43,6 +43,9 @@
 //! volume = 30
 //! # dir = 'C:\vPinball\PinUPSystem\PUPVideos\PinUpMenu\PuPSounds'
 //!
+//! [playlists]
+//! # default = 'Gold Standard'   # playlist the menu opens in (default: All games)
+//!
 //! [remote]
 //! enabled = false   # phone remote web page (also in Options)
 //! port = 8642
@@ -399,6 +402,14 @@ impl Default for DofSettings {
     }
 }
 
+/// `[playlists]`.
+#[derive(Debug, Default, Deserialize)]
+pub struct PlaylistSettings {
+    /// The playlist the menu opens in, by its Popper name. None (or a name
+    /// Popper doesn't show) = All games.
+    pub default: Option<String>,
+}
+
 /// `[remote]`: the phone remote, a small web page on the home network.
 #[derive(Debug, Deserialize)]
 pub struct RemoteSettings {
@@ -457,6 +468,7 @@ pub struct Settings {
     pub sound: SoundSettings,
     pub update: UpdateSettings,
     pub dof: DofSettings,
+    pub playlists: PlaylistSettings,
     pub remote: RemoteSettings,
     /// What in the file couldn't be read and was left at its default
     /// ("line 12", "[sound] volume"), for a notice on screen.
@@ -555,6 +567,7 @@ impl Settings {
             sound: section(&table, "sound", p, b),
             update: section(&table, "update", p, b),
             dof: section(&table, "dof", p, b),
+            playlists: section(&table, "playlists", p, b),
             remote: section(&table, "remote", p, b),
             problems: Vec::new(),
         };
@@ -619,6 +632,8 @@ pub struct Editable {
     pub game_audio_volume: i32,
     pub dof: bool,
     pub dof_rate_cap_ms: u64,
+    /// `[playlists] default` (None = All games).
+    pub default_playlist: Option<String>,
     pub remote: bool,
 }
 
@@ -648,6 +663,14 @@ fn updated(text: &str, v: &Editable) -> anyhow::Result<String> {
     set("dof", "enabled", v.dof.into());
     set("dof", "rate_cap_ms", (v.dof_rate_cap_ms as i64).into());
     set("remote", "enabled", v.remote.into());
+    match &v.default_playlist {
+        Some(name) => set("playlists", "default", name.as_str().into()),
+        None => {
+            if let Some(t) = doc.get_mut("playlists").and_then(|t| t.as_table_like_mut()) {
+                t.remove("default");
+            }
+        }
+    }
     // Only what differs from the template is written, so changing `style`
     // by hand still brings that template's whole layout.
     let t = v.style.template();
@@ -778,7 +801,7 @@ mod tests {
     #[test]
     fn save_keeps_comments_and_other_keys() {
         let before = "# my notes\n[playfield]\nui_rotation = 270 # turned\n\n[wheel]\nstyle = \"arc\"\n";
-        let v = Editable { style: WheelStyle::Flow, layout: Layout { size: 60, position: WheelPosition::Left, side_wheels: 4, spacing: 70, arc: true }, attract_enabled: false, attract_idle_secs: 60, attract_interval_secs: 6, video_sound: false, volume: 40, sound_enabled: false, sound_volume: 30, game_audio: false, game_audio_volume: 50, dof: true, dof_rate_cap_ms: 350, remote: true };
+        let v = Editable { style: WheelStyle::Flow, layout: Layout { size: 60, position: WheelPosition::Left, side_wheels: 4, spacing: 70, arc: true }, attract_enabled: false, attract_idle_secs: 60, attract_interval_secs: 6, video_sound: false, volume: 40, sound_enabled: false, sound_volume: 30, game_audio: false, game_audio_volume: 50, dof: true, dof_rate_cap_ms: 350, default_playlist: Some("Gold Standard".into()), remote: true };
         let after = updated(before, &v).unwrap();
         assert!(after.contains("# my notes") && after.contains("ui_rotation = 270 # turned"));
         let s = Settings::parse(&after);
@@ -789,8 +812,12 @@ mod tests {
         assert_eq!((s.attract.idle_secs, s.attract.interval_secs, s.audio.volume), (60, 6, Some(40)));
         assert!(s.dof.enabled);
         assert_eq!(s.dof.rate_cap_ms, 350);
+        assert_eq!(s.playlists.default.as_deref(), Some("Gold Standard"));
         assert!(s.remote.enabled);
         assert!(!s.audio.enabled);
+        // Back to All games: the key goes.
+        let v = Editable { default_playlist: None, ..v };
+        assert_eq!(Settings::parse(&updated(&after, &v).unwrap()).playlists.default, None);
     }
 
     #[test]
@@ -810,6 +837,7 @@ mod tests {
             game_audio_volume: 50,
             dof: false,
             dof_rate_cap_ms: 200,
+            default_playlist: None,
             remote: true,
         };
         let s = Settings::parse(&updated(before, &v).unwrap());
@@ -823,7 +851,7 @@ mod tests {
         let mut style = WheelStyle::Arc;
         for _ in 0..4 {
             assert_eq!(WheelStyle::parse(style.key()), Some(style));
-            let v = Editable { style, layout: style.template(), attract_enabled: true, attract_idle_secs: 180, attract_interval_secs: 12, video_sound: true, volume: 50, sound_enabled: true, sound_volume: 30, game_audio: true, game_audio_volume: 50, dof: false, dof_rate_cap_ms: 200, remote: false };
+            let v = Editable { style, layout: style.template(), attract_enabled: true, attract_idle_secs: 180, attract_interval_secs: 12, video_sound: true, volume: 50, sound_enabled: true, sound_volume: 30, game_audio: true, game_audio_volume: 50, dof: false, dof_rate_cap_ms: 200, default_playlist: None, remote: false };
             let s = Settings::parse(&updated("[wheel]\nstyle = \"arc\"\n", &v).unwrap());
             assert_eq!(s.wheel.style, style);
             assert_eq!(s.wheel.layout(), style.template());
@@ -847,7 +875,7 @@ mod tests {
         assert_eq!(s.wheel.layout(), WheelStyle::Minimal.template());
         assert!(s.dof.enabled);
         // Only changes from the template are saved: editing `style` later brings its layout.
-        let mut v = Editable { style: WheelStyle::Arc, layout: WheelStyle::Arc.template(), attract_enabled: true, attract_idle_secs: 180, attract_interval_secs: 12, video_sound: true, volume: 50, sound_enabled: true, sound_volume: 30, game_audio: true, game_audio_volume: 50, dof: false, dof_rate_cap_ms: 200, remote: false };
+        let mut v = Editable { style: WheelStyle::Arc, layout: WheelStyle::Arc.template(), attract_enabled: true, attract_idle_secs: 180, attract_interval_secs: 12, video_sound: true, volume: 50, sound_enabled: true, sound_volume: 30, game_audio: true, game_audio_volume: 50, dof: false, dof_rate_cap_ms: 200, default_playlist: None, remote: false };
         let text = updated("[wheel]\nstyle = \"arc\"\nsize = 60\n", &v).unwrap();
         assert!(!text.contains("size") && !text.contains("position") && !text.contains("arc ="), "{text}");
         v.layout.position = WheelPosition::Left;

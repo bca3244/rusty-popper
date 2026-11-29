@@ -105,6 +105,11 @@
       <div class="row"><span id="layout-note"></span><button class="small" id="layout-reset">Reset to Template</button></div>
     </div>
     <div class="card group">
+      <h2>Playlists</h2>
+      <div class="row"><label for="default_playlist">Default Playlist</label><select id="default_playlist" data-key="default_playlist"></select></div>
+      <div class="row"><span>The menu opens in it from the next start.</span></div>
+    </div>
+    <div class="card group">
       <h2>Attract Mode</h2>
       <div class="row"><label for="attract">Attract Mode</label><input type="checkbox" id="attract" data-key="attract"></div>
       <div class="row" data-parent="attract"><label for="attract_idle">Starts After</label><select id="attract_idle" data-key="attract_idle"></select></div>
@@ -139,6 +144,10 @@
     <div class="card group meters">
       <h2>GPU</h2>
       <div id="perf-gpu"></div>
+    </div>
+    <div class="card group meters">
+      <h2>Memory</h2>
+      <div id="perf-mem"></div>
     </div>
     <div class="card group meters">
       <h2>Disks</h2>
@@ -224,6 +233,13 @@ function fillChoices(sel, values, label) {
   sel.dataset.choices = want;
   sel.replaceChildren(...values.map((v) => { const o = document.createElement("option"); o.value = v; o.textContent = label(v); return o; }));
 }
+// A drop-down of {value, label} pairs (the playlists).
+function fillPairs(sel, pairs) {
+  const want = JSON.stringify(pairs);
+  if (sel.dataset.choices === want) return;
+  sel.dataset.choices = want;
+  sel.replaceChildren(...pairs.map((p) => { const o = document.createElement("option"); o.value = p.value; o.textContent = p.label; return o; }));
+}
 function showSettings(st) {
   haveSettings = true;
   $("open-settings").hidden = false;
@@ -232,6 +248,7 @@ function showSettings(st) {
   fillChoices($("size"), st.size_choices, (v) => v + "%");
   fillChoices($("spacing"), st.spacing_choices, (v) => v + "%");
   fillChoices($("dof_rate_cap"), st.rate_cap_choices, (v) => v === 0 ? "Off" : v + " ms");
+  fillPairs($("default_playlist"), st.playlist_choices);
   fillChoices($("side_wheels"), Array.from({ length: st.max_side_wheels + 1 }, (_, i) => i), String);
   $("layout-note").textContent = st.layout_changed ? "Changed from the template" : "Same as the template";
   $("layout-reset").disabled = !st.layout_changed;
@@ -380,7 +397,15 @@ function meters(box, list, cls, empty) {
 function rate(b) {
   return b >= 1e9 ? (b / 1e9).toFixed(1) + " GB/s" : b >= 1e6 ? (b / 1e6).toFixed(1) + " MB/s" : b >= 1e3 ? Math.round(b / 1e3) + " KB/s" : Math.round(b) + " B/s";
 }
+function gb(b) {
+  return b >= 1e9 ? (b / 1073741824).toFixed(1) + " GB" : Math.round(b / 1048576) + " MB";
+}
 function showPerf(p) {
+  const m = p.memory;
+  meters($("perf-mem"), m ? [
+    { label: "In Use", pct: m.pct, sub: gb(m.used) + " of " + gb(m.total) },
+    ...(m.ours == null ? [] : [{ label: "Rusty Popper", pct: m.ours * 100 / m.total, sub: gb(m.ours) }]),
+  ] : [], "big", "No memory reading.");
   if (!p.available) { $("perf-note").textContent = "Windows performance counters aren't available on the cabinet right now."; return; }
   $("perf-note").textContent = "";
   meters($("perf-cpu"), [{ label: "All Cores", pct: p.cpu, sub: p.cores.length ? p.cores.length + " logical cores" : "" }], "big", "");

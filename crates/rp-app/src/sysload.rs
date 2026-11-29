@@ -1,6 +1,6 @@
 //! Real-time performance for the phone remote: how busy each CPU core, each
 //! disk and the GPU are, read from Windows performance counters (PDH), the
-//! same numbers Task Manager shows.
+//! same numbers Task Manager shows, and how much memory (RAM) is in use.
 //!
 //! Nothing runs in the background. The counters are opened when the page's
 //! Real-time Performance view first asks, read at most about once a second
@@ -35,6 +35,30 @@ pub struct Stats {
     /// That GPU's main engines ("3D", "Video Decode", ...).
     pub gpu_engines: Vec<Named>,
     pub disks: Vec<Disk>,
+    /// Memory in use (read even when the counters can't be opened).
+    pub memory: Option<Memory>,
+}
+
+/// Physical memory, as Task Manager's Memory graph.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Memory {
+    /// Bytes in use and installed (usable by Windows).
+    pub used: u64,
+    pub total: u64,
+    /// `used` as a percentage of `total`.
+    pub pct: f64,
+    /// Rusty Popper's own share (its working set), in bytes.
+    pub ours: Option<u64>,
+}
+
+impl Memory {
+    fn from_counts(total: u64, available: u64, ours: Option<u64>) -> Option<Memory> {
+        if total == 0 {
+            return None;
+        }
+        let used = total.saturating_sub(available);
+        Some(Memory { used, total, pct: tidy(pct(used as f64 * 100.0 / total as f64)), ours })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -92,6 +116,7 @@ impl Load {
             Some(s) => s.sample(),
             None => Stats::default(),
         };
+        self.last.memory = mem::read();
         self.read_at = Some(Instant::now());
         self.last.clone()
     }
@@ -311,6 +336,33 @@ mod pdh {
     }
 }
 
+#[cfg(windows)]
+mod mem {
+    use super::Memory;
+    use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    pub fn read() -> Option<Memory> {
+        let mut st: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+        st.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        if unsafe { GlobalMemoryStatusEx(&mut st) } == 0 {
+            return None;
+        }
+        let mut pc: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
+        pc.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        let ours = (unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut pc, pc.cb) } != 0).then_some(pc.WorkingSetSize as u64);
+        Memory::from_counts(st.ullTotalPhys, st.ullAvailPhys, ours)
+    }
+}
+
+#[cfg(not(windows))]
+mod mem {
+    pub fn read() -> Option<super::Memory> {
+        None
+    }
+}
+
 #[cfg(not(windows))]
 mod pdh {
     use super::Stats;
@@ -375,12 +427,21 @@ mod tests {
     }
 
     #[test]
+    fn memory_in_use() {
+        let m = Memory::from_counts(16 << 30, 4 << 30, Some(300 << 20)).unwrap();
+        assert_eq!((m.used, m.total, m.pct, m.ours), (12 << 30, 16 << 30, 75.0, Some(300 << 20)));
+        assert_eq!(Memory::from_counts(0, 0, None), None);
+        assert_eq!(Memory::from_counts(8, 9, None).unwrap().used, 0);
+    }
+
+    #[test]
     fn reads_the_counters() {
         let mut load = Load::default();
         let s = load.read();
         // Windows always has CPU counters; elsewhere there are none.
         assert_eq!(s.available, cfg!(windows));
         assert_eq!(!s.cores.is_empty(), cfg!(windows));
+        assert_eq!(s.memory.as_ref().is_some_and(|m| m.total > 0 && m.ours.is_some()), cfg!(windows));
         assert_eq!(load.read(), s, "a second read straight away reuses the first");
         load.asked_at = Instant::now().checked_sub(IDLE);
         load.idle();

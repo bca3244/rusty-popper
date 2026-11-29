@@ -57,6 +57,9 @@ pub struct Playlist {
     pub sql: Option<String>,
     /// Media name (PlayLists.Logo) under POPMedia\Default, e.g. `pl_Music`.
     pub logo: Option<String>,
+    /// The playlist it sits in (its PlayListID), or `None` for a top-level
+    /// one (directly under Popper's root 'Home' list).
+    pub parent: Option<i64>,
 }
 
 /// One row of PinUPFunctions: a menu action and its keyboard / joystick binding.
@@ -89,6 +92,54 @@ fn opt_text(v: rusqlite::types::Value) -> Option<String> {
         Integer(i) => Some(i.to_string()),
         _ => None,
     }
+}
+
+/// A Visible flag as Popper may have stored it: a number (any non-zero,
+/// Delphi's -1 included) or text ("1", "True", "yes"). Empty means hidden.
+fn is_on(v: rusqlite::types::Value) -> bool {
+    use rusqlite::types::Value::*;
+    match v {
+        Integer(i) => i != 0,
+        Real(f) => f != 0.0,
+        Text(s) => {
+            let t = s.trim().to_ascii_lowercase();
+            matches!(t.as_str(), "true" | "yes" | "y" | "t") || t.parse::<f64>().is_ok_and(|n| n != 0.0)
+        }
+        _ => false,
+    }
+}
+
+/// Of all PlayLists rows (with their Visible flags), the ones to show:
+/// visible, under visible parents all the way up, and not Popper's root
+/// lists themselves. `parent` is cleared for a top-level playlist (one
+/// directly under a root, or under a parent that isn't in the table).
+fn shown_playlists(rows: Vec<(Playlist, bool)>) -> Vec<Playlist> {
+    let is_root = |p: &Playlist| p.parent == Some(-1);
+    let find = |id: i64| rows.iter().find(|(p, _)| p.id == id);
+    // None: hidden. Some(parent): shown, with its parent (None = top level).
+    let placement = |pl: &Playlist| -> Option<Option<i64>> {
+        let mut up = pl.parent;
+        let mut direct = None;
+        for depth in 0..32 {
+            let Some(id) = up.filter(|&id| id != -1) else { return Some(direct) };
+            let Some((p, visible)) = find(id) else { return Some(direct) };
+            if is_root(p) {
+                return Some(direct);
+            }
+            if !visible || p.id == pl.id {
+                return None; // a hidden parent, or a loop back to itself
+            }
+            if depth == 0 {
+                direct = Some(id);
+            }
+            up = p.parent;
+        }
+        None // nested too deep to be real: a loop
+    };
+    rows.iter()
+        .filter(|(p, visible)| *visible && !is_root(p))
+        .filter_map(|(p, _)| placement(p).map(|parent| Playlist { parent, ..p.clone() }))
+        .collect()
 }
 
 /// Collects the usable rows of a query, logging how many were skipped.
@@ -247,25 +298,28 @@ impl PopperDb {
         Ok(keep_good(rows, "Games")?)
     }
 
-    /// Visible playlists in Popper's display order.
+    /// The playlists Popper shows, in its display order: each must be
+    /// marked visible, and so must every playlist above it (a hidden
+    /// playlist hides what's inside it). Popper's root 'Home' list
+    /// (PlayListParent -1) is left out: it is the menu container in Popper,
+    /// and 'All games' covers going back.
     pub fn playlists(&self) -> Result<Vec<Playlist>> {
         let mut st = self.conn().prepare(
-            "SELECT PlayListID, PlayName, PlayListType, PlayListSQL, Logo FROM PlayLists
-             WHERE Visible = 1
-               -- Skip Popper's root 'Home' list (PlayListParent -1): it is the menu
-               -- container in Popper, and 'All games' covers going back.
-               AND COALESCE(PlayListParent, 0) <> -1
+            "SELECT PlayListID, PlayName, PlayListType, PlayListSQL, Logo, Visible, PlayListParent FROM PlayLists
              ORDER BY DisplayOrder, PlayListID",
         )?;
         let rows = st.query_map([], |r| {
-            Ok(Playlist {
+            let pl = Playlist {
                 id: r.get(0)?,
                 name: opt_text(r.get(1)?).unwrap_or_else(|| "Playlist".into()),
                 sql: if opt_int(r.get(2)?) == Some(1) { opt_text(r.get(3)?) } else { None },
                 logo: opt_text(r.get(4)?),
-            })
+                parent: opt_int(r.get(6)?),
+            };
+            Ok((pl, is_on(r.get(5)?)))
         })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let rows: Vec<(Playlist, bool)> = rows.collect::<rusqlite::Result<_>>()?;
+        Ok(shown_playlists(rows))
     }
 
     /// GameIDs in a playlist, in the playlist's order. SQL playlists run their
@@ -508,6 +562,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn playlists_hidden_with_their_parents() {
+        let pl = |id: i64, parent: i64| Playlist { id, name: format!("p{id}"), sql: None, logo: None, parent: Some(parent) };
+        let rows = vec![
+            (pl(0, -1), true),  // Popper's Home
+            (pl(1, 0), true),   // top level
+            (pl(2, 0), false),  // hidden
+            (pl(3, 2), true),   // inside a hidden one
+            (pl(4, 1), true),   // inside a visible one
+            (pl(5, 4), true),   // two deep
+            (pl(6, 99), true),  // parent missing: top level
+            (pl(7, 8), true),   // a loop
+            (pl(8, 7), true),
+        ];
+        let shown: Vec<(i64, Option<i64>)> = shown_playlists(rows).iter().map(|p| (p.id, p.parent)).collect();
+        assert_eq!(shown, [(1, None), (4, Some(1)), (5, Some(4)), (6, None)]);
+    }
+
+    #[test]
+    fn visible_flags_as_popper_stores_them() {
+        use rusqlite::types::Value::*;
+        let on = |v| is_on(v);
+        assert!(on(Integer(1)) && on(Integer(-1)) && on(Text("1".into())) && on(Text(" True ".into())) && on(Real(1.0)));
+        assert!(!on(Integer(0)) && !on(Null) && !on(Text("0".into())) && !on(Text("False".into())) && !on(Text("".into())));
+    }
+
     fn popper_like_db(dir: &Path) -> PathBuf {
         let live = dir.join("PUPDatabase.db");
         let conn = Connection::open(&live).unwrap();
@@ -528,6 +608,9 @@ mod tests {
              INSERT INTO PlayLists VALUES (1, 'Home', 0, NULL, NULL, 1, -1, 0);
              INSERT INTO PlayLists VALUES (2, 'Nineties', 1, 'SELECT * FROM Games WHERE GameYear >= 1990', 'pl_90', 1, 1, 1);
              INSERT INTO PlayLists VALUES (3, 'Manual', 0, NULL, NULL, 1, 1, 2);
+             INSERT INTO PlayLists VALUES (4, 'Hidden', 0, NULL, NULL, 0, 1, 3);
+             INSERT INTO PlayLists VALUES (5, 'In hidden', 0, NULL, NULL, 1, 4, 4);
+             INSERT INTO PlayLists VALUES (6, 'In manual', 0, NULL, NULL, 'True', 3, 5);
              CREATE TABLE PlayListDetails (UniqueID INTEGER PRIMARY KEY, PlayListID INTEGER, GameID INTEGER, Visible INTEGER, DisplayOrder INTEGER);
              INSERT INTO PlayListDetails (PlayListID, GameID, DisplayOrder) VALUES (3, 2, 1), (3, NULL, 2), (3, 1, 3);",
         )
@@ -586,7 +669,8 @@ mod tests {
         assert_eq!(games[1].tags, ["VR", "nFozzy"]);
 
         let pls = db.playlists().unwrap();
-        assert_eq!(pls.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Nineties", "Manual"]);
+        assert_eq!(pls.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Nineties", "Manual", "In manual"]);
+        assert_eq!(pls.iter().map(|p| p.parent).collect::<Vec<_>>(), [None, None, Some(3)]);
         assert_eq!(db.playlist_games(&pls[0]).unwrap(), vec![1]);
         assert_eq!(db.playlist_games(&pls[1]).unwrap(), vec![2, 1]);
 
