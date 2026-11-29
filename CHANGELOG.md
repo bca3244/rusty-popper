@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.2.62] - 2026-11-29
+
+### Changed
+- Popper's stock **All Tables** playlist (every game, the one Popper's menu opens in) no longer shows as well as All games. When there's a top-level playlist by that name, the all-games wheel takes its name and logo, and it's left out of the playlist wheels and the Default Playlist choices. A default saved as All Tables keeps working.
+
 ## [0.2.61] - 2026-11-29
 
 ### Added

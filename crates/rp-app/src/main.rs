@@ -387,7 +387,8 @@ fn run() -> Result<()> {
     };
     // The default playlist (Options), unless a game was asked for: the wheel
     // starts there, on its first entry. One that's gone or empty: All games.
-    let default_playlist = settings.playlists.default.clone();
+    // One saved as "All Tables" is the all-games wheel now (see library::fold_all_tables).
+    let default_playlist = settings.playlists.default.clone().filter(|name| !lib.is_all_name(name));
     let start_playlist = match (&args.game, &default_playlist) {
         (None, Some(name)) => {
             let n = lib.playlist_named(name);

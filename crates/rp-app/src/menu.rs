@@ -140,7 +140,7 @@ impl App {
             "Sound \u{203a}".to_string(),
             "DOF \u{203a}".to_string(),
             match &self.default_playlist {
-                None => "Default Playlist: All Games".to_string(),
+                None => format!("Default Playlist: {}", self.lib.all_label()),
                 Some(name) if self.lib.playlist_named(name) == 0 => format!("Default Playlist: {name} (Not Found)"),
                 // Startup then falls back to All games.
                 Some(name) if !self.lib.has_games(self.lib.playlist_named(name)) => format!("Default Playlist: {name} (Empty)"),
@@ -441,7 +441,7 @@ impl App {
                     .playlist_choices()
                     .into_iter()
                     .map(|c| match c {
-                        None => remote::Choice { value: "all".into(), label: "All Games".into() },
+                        None => remote::Choice { value: "all".into(), label: self.lib.all_label() },
                         Some(name) => remote::Choice { value: self.lib.playlists[self.lib.playlist_named(&name) - 1].id.to_string(), label: name },
                     })
                     .collect();

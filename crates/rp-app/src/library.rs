@@ -136,6 +136,9 @@ pub struct Library {
     pub items: Vec<Item>,
     pub game_count: usize,
     pub playlists: Vec<db::Playlist>,
+    /// The all-games wheel's name: "All games", or Popper's "All Tables"
+    /// when that playlist was folded into it (see `fold_all_tables`).
+    pub all_name: String,
     /// `views[n]`: item indices of playlist `n` (0 = all games) in wheel order.
     pub views: Vec<Vec<usize>>,
     pub emulator_count: usize,
@@ -174,6 +177,20 @@ fn view_for(n: usize, games: Vec<usize>, items: &[Item], game_count: usize, play
         view.extend((game_count..items.len()).filter(|&i| entry(i) == Some(0)));
     }
     view
+}
+
+/// Popper's stock "All Tables" playlist is its list of every game, the one
+/// its menu opens in, so it would only repeat our all-games wheel. A
+/// top-level playlist by that name is taken out of the playlists (any inside
+/// it move up a level) and handed back, for the all-games wheel to take its
+/// name and logo.
+fn fold_all_tables(playlists: &mut Vec<db::Playlist>) -> Option<db::Playlist> {
+    let i = playlists.iter().position(|p| p.parent.is_none() && p.name.trim().eq_ignore_ascii_case("all tables"))?;
+    let all = playlists.remove(i);
+    for p in playlists.iter_mut().filter(|p| p.parent == Some(all.id)) {
+        p.parent = None;
+    }
+    Some(all)
 }
 
 impl Library {
@@ -245,17 +262,20 @@ impl Library {
             bail!("no visible games");
         }
         let game_count = items.len();
-        let playlists = db.playlists().unwrap_or_else(|e| {
+        let mut playlists = db.playlists().unwrap_or_else(|e| {
             log::warn!("Couldn't read playlists: {e:#}");
             Vec::new()
         });
+        let all_tables = fold_all_tables(&mut playlists);
+        let all_name = all_tables.as_ref().map_or("All games".to_string(), |p| p.name.trim().to_string());
+        let all_logo = all_tables.and_then(|p| p.logo).unwrap_or_else(|| "goback".to_string());
 
         // Playlists ride on the wheel too, after the games: "All games"
         // (Popper's go-back wheel) and each playlist with its Popper wheel and videos.
         let default_files = files(&default_media);
         for n in 0..=playlists.len() {
             let (title, logo) = match n {
-                0 => ("All games".to_string(), "goback".to_string()),
+                0 => (all_name.clone(), all_logo.clone()),
                 n => (playlists[n - 1].name.clone(), playlists[n - 1].logo.clone().unwrap_or_default()),
             };
             items.push(Item {
@@ -291,6 +311,7 @@ impl Library {
             }),
             menu_rotation: db.menu_rotation().ok(),
             playlists,
+            all_name,
         })
     }
 
@@ -302,8 +323,20 @@ impl Library {
     pub fn playlist_name(&self, n: usize) -> &str {
         match n.checked_sub(1).and_then(|i| self.playlists.get(i)) {
             Some(p) => &p.name,
-            None => "All games",
+            None => &self.all_name,
         }
+    }
+
+    /// The all-games wheel's name for menus, in title case ("All Games",
+    /// or Popper's "All Tables").
+    pub fn all_label(&self) -> String {
+        if self.all_name == "All games" { "All Games".to_string() } else { self.all_name.clone() }
+    }
+
+    /// Whether `name` is the all-games wheel's (a default playlist saved as
+    /// "All Tables" before it was folded in).
+    pub fn is_all_name(&self, name: &str) -> bool {
+        name.trim().eq_ignore_ascii_case(&self.all_name)
     }
 
     /// The playlist with this name (0 = all games when there is none).
@@ -459,6 +492,17 @@ mod tests {
     }
 
     #[test]
+    fn all_tables_folds_into_all_games() {
+        let pl = |id: i64, name: &str, parent: Option<i64>| db::Playlist { id, name: name.into(), sql: None, logo: Some(format!("pl_{id}")), parent };
+        let mut pls = vec![pl(26, "All Tables", None), pl(40, "Music", None), pl(41, "In all", Some(26)), pl(42, "all tables", Some(40))];
+        let all = fold_all_tables(&mut pls).unwrap();
+        assert_eq!((all.id, all.logo.as_deref()), (26, Some("pl_26")));
+        // Its sub-playlist moves up; one by that name lower down stays.
+        assert_eq!(pls.iter().map(|p| (p.id, p.parent)).collect::<Vec<_>>(), [(40, None), (41, None), (42, Some(40))]);
+        assert!(fold_all_tables(&mut pls).is_none());
+    }
+
+    #[test]
     fn change_log_names_what_changed() {
         let item = |k| Item { title: String::new(), media_name: String::new(), media_dir: PathBuf::new(), wheel_png: None, kind: k, media_files: MediaFiles::default() };
         let pl = |id: i64, name: &str| db::Playlist { id, name: name.into(), sql: None, logo: None, parent: None };
@@ -470,6 +514,7 @@ mod tests {
             emulator_count: 1,
             functions: Vec::new(),
             menu_rotation: None,
+            all_name: "All games".into(),
         };
         let old = lib();
         let mut new = lib();
