@@ -406,6 +406,12 @@ impl App {
             dof: self.dof.enabled,
             dof_rate_cap: self.dof.rate_cap_ms,
             rate_cap_choices: dof::RATE_CAP_CHOICES,
+            default_playlist: self
+                .default_playlist
+                .as_deref()
+                .and_then(|name| self.lib.playlists.iter().find(|p| p.name == name))
+                .map_or_else(|| "all".to_string(), |p| p.id.to_string()),
+            playlist_choices: self.playlist_choices(),
             update: update_label_for(&status),
             update_state: match &status {
                 Off => "idle",
@@ -421,6 +427,28 @@ impl App {
                 _ => "check",
             },
         }
+    }
+
+    /// The Default Playlist choices: All games, then each playlist Popper
+    /// shows, a playlist inside another named after it ("Music > 80s").
+    fn playlist_choices(&self) -> Vec<remote::Choice> {
+        let pls = &self.lib.playlists;
+        let label = |p: &db::Playlist| {
+            let mut parts = vec![p.name.as_str()];
+            let mut up = p.parent;
+            while let Some(parent) = up.and_then(|id| pls.iter().find(|q| q.id == id)) {
+                if parts.len() > 8 {
+                    break;
+                }
+                parts.push(&parent.name);
+                up = parent.parent;
+            }
+            parts.reverse();
+            parts.join(" \u{203a} ")
+        };
+        std::iter::once(remote::Choice { value: "all".into(), label: "All games".into() })
+            .chain(pls.iter().map(|p| remote::Choice { value: p.id.to_string(), label: label(p) }))
+            .collect()
     }
 
     /// Changes one setting from the phone remote (`key` as in SettingsView),
@@ -466,6 +494,16 @@ impl App {
                 self.dof_shown = None;
             }
             "dof_rate_cap" => self.dof.rate_cap_ms = choice(dof::RATE_CAP_CHOICES)?,
+            // A playlist's PlayListID, or "all"; saved by name, for the next start.
+            "default_playlist" => {
+                self.default_playlist = match value {
+                    "all" => None,
+                    id => {
+                        let id = id.parse::<i64>().map_err(|_| bad())?;
+                        Some(self.lib.playlists.iter().find(|p| p.id == id).ok_or_else(bad)?.name.clone())
+                    }
+                }
+            }
             // Installs only when the menu is up (never mid-game), as from Options.
             "update" => {
                 match (value, self.updater.status()) {
@@ -499,6 +537,7 @@ impl App {
             game_audio_volume: self.game_audio.volume,
             dof: self.dof.enabled,
             dof_rate_cap_ms: self.dof.rate_cap_ms,
+            default_playlist: self.default_playlist.clone(),
             remote: self.remote_cfg.enabled,
         };
         if let Err(e) = settings::save(&exe_dir().join("rusty-popper.toml"), &v) {

@@ -2,6 +2,17 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.2.60] - 2026-11-28
+
+### Added
+- **Default Playlist** on the phone remote's Settings page: All games or any of Popper's playlists. The menu opens in it from the next start. Saved by name as `default` under `[playlists]`.
+- **Memory** on the *Real-time Performance* page: how much RAM is in use (of how much), and how much of it Rusty Popper uses.
+
+### Changed
+- Playlists follow Popper's visibility: a playlist shows only if it's marked visible in Popper and so is every playlist above it. A Visible flag stored as text ("True") or as -1 now counts too.
+- Inside a playlist, the other top-level playlists no longer show. You see its games, the playlists inside it, then the way back: the playlist it sits in (if any) and All games. All games shows the top-level playlists only.
+- `Enable-RustyPopperStartup.ps1` (also run by the installer's start-at-boot option) now also checks your Startup folder and the All Users one: a Pinup Popper shortcut there is moved into a *Disabled by Rusty Popper* folder inside it, so Popper doesn't start as well. `Disable-RustyPopperStartup.ps1` puts it back.
+
 ## [0.2.59] - 2026-11-28
 
 ### Added

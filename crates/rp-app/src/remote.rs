@@ -136,6 +136,9 @@ pub struct SettingsView {
     /// DOF's Rate Cap (ms between wheel pulses) and its choices.
     pub dof_rate_cap: u64,
     pub rate_cap_choices: &'static [u64],
+    /// The playlist the menu opens in: a PlayListID, or "all" (All games).
+    pub default_playlist: String,
+    pub playlist_choices: Vec<Choice>,
     /// Where updates stand, as Options words it.
     pub update: String,
     /// What the update button does now: "install", "check" or "" (busy).
@@ -143,6 +146,13 @@ pub struct SettingsView {
     /// Where updates stand: "idle", "checking", "none" (no new update),
     /// "available", "busy" (downloading or installing) or "failed".
     pub update_state: &'static str,
+}
+
+/// One entry of a drop-down: what's sent back, and what's shown.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct Choice {
+    pub value: String,
+    pub label: String,
 }
 
 /// A command from the page, and where to say whether it was taken.

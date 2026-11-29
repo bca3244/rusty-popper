@@ -179,6 +179,23 @@ fn parse_args() -> Result<Args> {
     Ok(a)
 }
 
+/// Playlist `name`'s number in `lib`, or 0 (All games) when there's no
+/// name, no such playlist, or it has no games.
+fn start_playlist(lib: &Library, name: Option<&str>) -> usize {
+    let Some(name) = name.filter(|n| !n.trim().is_empty()) else { return 0 };
+    match lib.playlist_named(name) {
+        0 => {
+            log::warn!("Default playlist {name:?} isn't one Popper shows; opening All games");
+            0
+        }
+        n if !lib.has_games(n) => {
+            log::warn!("Default playlist {name:?} is empty; opening All games");
+            0
+        }
+        n => n,
+    }
+}
+
 fn exe_dir() -> PathBuf {
     std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)).unwrap_or_default()
 }
@@ -429,6 +446,9 @@ fn run() -> Result<()> {
     let waker = Arc::new(Waker { proxy: std::sync::Mutex::new(event_loop.create_proxy()), pending: AtomicBool::new(false), frames: AtomicBool::new(true) });
     let now = Instant::now();
     let game_audio = gameaudio::GameAudio::new(&mpv, settings.sound.game_audio, settings.sound.game_audio_volume);
+    // The menu opens in the default playlist, unless --game picks a game
+    // from all of them.
+    let start_playlist = if args.game.is_some() { 0 } else { start_playlist(&lib, settings.playlists.default.as_deref()) };
     let mut app = App {
         waker,
         game_audio,
@@ -467,6 +487,8 @@ fn run() -> Result<()> {
         popper_dir: popper.clone(),
         playing: None,
         playlist: 0,
+        start_playlist,
+        default_playlist: settings.playlists.default.clone(),
         view: Vec::new(),
         attract: settings.attract,
         volume,
@@ -1070,6 +1092,10 @@ struct App {
     quiet_until: Instant,
     /// The phone remote's web server, while it's on.
     remote: Option<remote::Remote>,
+    /// The playlist the menu opens in (`[playlists] default`, by name; None = All games).
+    default_playlist: Option<String>,
+    /// That playlist's number in `lib` at startup (0 = All games).
+    start_playlist: usize,
     /// `[remote]` from rusty-popper.toml (`enabled` follows Options).
     remote_cfg: settings::RemoteSettings,
     /// Why the phone remote couldn't start, for Options.
