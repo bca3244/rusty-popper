@@ -11,11 +11,11 @@ The first public release. Everything below comes from a last full review before 
 - Updates replace only the files that changed, so the big `libmpv-2.dll` isn't copied again (and into `rollback\`) when it hasn't changed.
 
 ### Added
-- Popper's **Global Config** startup and close scripts now run when Rusty Popper starts and quits, as they do with Popper's own menu.
+- Popper's **Global Config** startup and close scripts now run when Rusty Popper starts and quits (the close script before a Restart or Shut Down Cabinet too), as they do with Popper's own menu.
 - The `[GAMEPATH]` launch-script token (the game file's folder).
 - Rusty Popper won't start while PinUP Popper's own menu (`PinUpMenu.exe`) is running, and says so on screen, so the two menus can't fight over the screens and buttons. Setup doesn't offer "Start Rusty Popper now" while it runs either.
 - Setup says so when setting up start at boot didn't work (the administrator prompt was declined, say), instead of finishing as if all were well.
-- Game titles in Chinese, Japanese or Korean use the Windows fonts for them instead of empty boxes, and accented titles (É, Ü, Ø...) are grouped under their plain letter for the letter jump.
+- Game titles in Chinese, Japanese or Korean use the Windows fonts for them instead of empty boxes, and a title starting with an accented letter (É, Ü, Ø...) shows its plain letter in the letter jump instead of `#` (the order stays Popper's).
 
 ### Fixed
 - `[GAMEEXT]` now includes its dot (`.vpx`), as in Popper, so `"[GAMENAME][GAMEEXT]"` gives the table's file name.
@@ -29,7 +29,7 @@ The first public release. Everything below comes from a last full review before 
 - Clearer message when Popper has no games yet.
 
 ### Phone remote
-- Requests from other web sites open on a phone or PC on your network are refused, and the page's answers can't be used by other sites.
+- Other web sites open on a phone or PC on your network can't use the page's answers (not even the wheel image) or send it commands.
 - Wrong PINs lock out only the device that typed them, so a guest can't lock your phone out (a shared limit still stops many devices guessing).
 - Works with `<computer-name>.fritz.box`, other `.internal` / Tailscale (`.ts.net`) names, and Tailscale addresses (`100.64.0.0/10`).
 - The README says plainly what the remote can do when it's on without a PIN.

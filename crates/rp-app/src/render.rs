@@ -168,7 +168,7 @@ impl App {
         if let Some(id) = ["seguisym.ttf"].iter().find_map(|f| canvas.add_font(font_dir.join(f)).ok()) {
             fallback.push(id);
         }
-        if self.lib.items.iter().any(|it| it.title.chars().any(is_cjk)) {
+        if self.lib.items.iter().any(|it| it.title.chars().any(is_cjk)) || self.lib.playlists.iter().any(|p| p.name.chars().any(is_cjk)) {
             fallback.extend(["msyh.ttc", "msgothic.ttc", "malgun.ttf"].iter().filter_map(|f| canvas.add_font(font_dir.join(f)).ok()));
         }
         wheel::set_fallback_fonts(fallback);

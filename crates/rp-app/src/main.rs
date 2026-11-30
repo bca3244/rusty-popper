@@ -374,7 +374,7 @@ fn run() -> Result<()> {
     // Popper's Global Config startup script, as Popper's menu runs it (not
     // again when the menu restarts itself).
     let run_global = ui_run && args.restarted == 0 && !args.dry_run;
-    let lib_scripts = lib.global_scripts.clone();
+    let startup_script = lib.global_scripts.0.clone();
 
     if args.list {
         for it in &lib.items[..lib.game_count] {
@@ -525,15 +525,17 @@ fn run() -> Result<()> {
         app.set_remote(true, if replacing { Duration::from_secs(4) } else { Duration::ZERO });
     }
     if run_global {
-        rp_launch::run_global_script(&popper, "startup", &lib_scripts.0, None);
+        rp_launch::run_global_script(&popper, "startup", &startup_script, None);
     }
     MENU_UP.store(true, Ordering::Relaxed);
     MENU_RAN.store(true, Ordering::Relaxed);
     let ran = event_loop.run_app(&mut app);
     MENU_UP.store(false, Ordering::Relaxed);
-    // Popper's close script, unless the menu is about to start again.
-    if !app.restart {
-        rp_launch::run_global_script(&popper, "close", &lib_scripts.1, Some(Duration::from_secs(15)));
+    // Popper's close script, unless the menu is about to start again. The
+    // windows go first, so nothing sits frozen on screen while it runs.
+    if !app.restart && !app.lib.global_scripts.1.trim().is_empty() {
+        drop(app.gfx.take());
+        rp_launch::run_global_script(&popper, "close", &app.lib.global_scripts.1, Some(CLOSE_SCRIPT_LIMIT));
     }
     ran?;
     if app.restart {
@@ -550,6 +552,9 @@ fn run() -> Result<()> {
 fn popper_menu_running() -> bool {
     rp_launch::processes_named(&["pinupmenu"]).iter().any(|p| p.name.eq_ignore_ascii_case("PinUpMenu.exe"))
 }
+
+/// The longest Popper's Global Config close script may run.
+pub(crate) const CLOSE_SCRIPT_LIMIT: Duration = Duration::from_secs(15);
 
 /// `rusty-popper.exe --error-screen <title> <text>`: only shows the error screen.
 const ERROR_SCREEN_ARG: &str = "--error-screen";

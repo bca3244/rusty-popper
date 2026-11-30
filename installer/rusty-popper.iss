@@ -351,6 +351,8 @@ begin
   if (CurPageID = wpFinished) and PopperMenuRunning then
     WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 +
       'PinUP Popper''s menu (PinUpMenu.exe) is running. Close it before you start Rusty Popper, so the two menus don''t fight over the screens.';
+  if CurPageID = wpFinished then
+    WizardForm.AdjustLabelHeight(WizardForm.FinishedLabel);
 end;
 
 { S as a TOML basic string ("..." with \ and " escaped), so any folder name
