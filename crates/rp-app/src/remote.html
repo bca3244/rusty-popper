@@ -177,6 +177,8 @@
 const pin = new URLSearchParams(location.search).get("pin");
 const q = pin ? "?pin=" + encodeURIComponent(pin) : "";
 const $ = (id) => document.getElementById(id);
+// AbortSignal.timeout is missing before Safari 16; those just wait longer.
+const within = (ms) => AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined;
 const labels = { menu: "On the wheel", launching: "Launching", playing: "Playing", exiting: "Exiting", other: "A table is running" };
 let imageShown = -1, offline = false;
 
@@ -288,9 +290,17 @@ function updateText(st) {
   if (st.update_state === "none") return "No New Updates (v" + $("ver").textContent.slice(1) + ")";
   return st.update;
 }
-// The Settings view replaces the main one; the phone's Back button returns.
+// Settings, Real-time Performance and Pinball Processes each replace the
+// main view. Each one gets its own history entry (#/settings and so on) so
+// the browser's Back returns to the main view, and the page's own Back only
+// steps back through history when the entry before is this page's main view;
+// otherwise (opened straight on a sub-page, after a reload) it just shows the
+// main view, so it can never leave the page. The "#/" keeps the address from
+// naming an element, which made Safari jump to it and fight the scroll reset.
+const views = ["settings", "procs", "perf"];
+function view() { const v = location.hash.replace(/^#\/?/, ""); return views.includes(v) ? v : ""; }
 function route() {
-  const settings = location.hash === "#settings" && haveSettings, procs = location.hash === "#procs", perf = location.hash === "#perf";
+  const v = view(), settings = v === "settings" && haveSettings, procs = v === "procs", perf = v === "perf";
   $("settings").hidden = !settings;
   $("procs").hidden = !procs;
   $("perf").hidden = !perf;
@@ -299,17 +309,40 @@ function route() {
   if (perf) pollPerf();
   window.scrollTo(0, 0);
 }
-window.addEventListener("hashchange", route);
-$("open-settings").addEventListener("click", () => { location.hash = "settings"; });
-$("open-procs").addEventListener("click", () => { location.hash = "procs"; });
-$("open-perf").addEventListener("click", () => { location.hash = "perf"; });
-for (const b of document.querySelectorAll("button.back")) b.addEventListener("click", () => { history.length > 1 ? history.back() : (location.hash = ""); });
+const home = () => location.pathname + location.search;
+function openView(v) {
+  if (view() === v) return;
+  history.pushState({ rp: v }, "", "#/" + v);
+  route();
+}
+let backing = 0;
+function back() {
+  if (backing) return; // a second tap before the first lands would leave the page
+  if (history.state && history.state.rp) {
+    history.back();
+    // If the browser didn't step back, show the main view anyway.
+    backing = setTimeout(() => { backing = 0; if (view()) { history.replaceState(null, "", home()); route(); } }, 700);
+  } else {
+    history.replaceState(null, "", home());
+    route();
+  }
+}
+function navigated() { clearTimeout(backing); backing = 0; route(); }
+window.addEventListener("popstate", navigated);
+window.addEventListener("hashchange", navigated);
+// Safari keeps pages in its back/forward cache and brings them back frozen:
+// show the view the address names and read the cabinet straight away.
+window.addEventListener("pageshow", (e) => { if (e.persisted) { navigated(); poll(); } });
+$("open-settings").addEventListener("click", () => openView("settings"));
+$("open-procs").addEventListener("click", () => openView("procs"));
+$("open-perf").addEventListener("click", () => openView("perf"));
+for (const b of document.querySelectorAll("button.back")) b.addEventListener("click", back);
 
 // Pinball processes: read while that view is open; each Kill needs a second tap.
 let procsTimer = 0, procsArmed = null;
 async function pollProcs() {
   clearTimeout(procsTimer);
-  if (location.hash !== "#procs") return;
+  if (view() !== "procs") return;
   try {
     const r = await fetch("/api/procs" + q, { cache: "no-store" });
     if (r.ok) showProcs(await r.json());
@@ -364,9 +397,9 @@ let perfTimer = 0, perfGen = 0;
 async function pollPerf() {
   clearTimeout(perfTimer);
   const gen = ++perfGen; // a newer call takes over this loop
-  if (location.hash !== "#perf" || document.hidden) return;
+  if (view() !== "perf" || document.hidden) return;
   try {
-    const r = await fetch("/api/perf" + q, { cache: "no-store", signal: AbortSignal.timeout(4000) });
+    const r = await fetch("/api/perf" + q, { cache: "no-store", signal: within(4000) });
     if (gen !== perfGen) return;
     if (r.ok) showPerf(await r.json());
     else $("perf-note").textContent = await r.text();
@@ -457,10 +490,13 @@ $("update").addEventListener("click", () => {
 async function poll1() {
   try { const r = await fetch("/api/status" + q, { cache: "no-store" }); if (r.ok) show(await r.json()); } catch (e) {}
 }
-let denied = false;
+let denied = false, pollTimer = 0, pollGen = 0;
 async function poll() {
+  clearTimeout(pollTimer);
+  const gen = ++pollGen; // a newer call takes over this loop
   try {
-    const r = await fetch("/api/status" + q, { cache: "no-store", signal: AbortSignal.timeout(4000) });
+    const r = await fetch("/api/status" + q, { cache: "no-store", signal: within(4000) });
+    if (gen !== pollGen) return;
     // Wrong PIN or locked out: say why, and ask far less often, so an old
     // tab doesn't keep the cabinet locked for everyone.
     if (r.status === 403 || r.status === 429) { offline = true; denied = true; $("state").textContent = await r.text(); $("state").className = "state"; }
@@ -471,11 +507,12 @@ async function poll() {
       if (offline) { offline = false; say(""); }
     }
   } catch (e) {
+    if (gen !== pollGen) return;
     offline = true;
     $("state").textContent = "Cabinet not reachable";
     $("state").className = "state";
   }
-  setTimeout(poll, denied ? 30000 : document.hidden ? 10000 : 2000);
+  pollTimer = setTimeout(poll, denied ? 30000 : document.hidden ? 10000 : 2000);
 }
 
 function say(text, err) { $("msg").textContent = text; $("msg").className = err ? "err" : ""; }
@@ -509,6 +546,7 @@ for (const b of document.querySelectorAll("button[data-cmd]")) {
     } catch (e) { say("Couldn't reach the cabinet.", true); }
   });
 }
+route();
 poll();
 </script>
 </body>
