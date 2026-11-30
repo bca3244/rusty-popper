@@ -254,10 +254,12 @@ jobs:
           [ -f dist/RustyPopper-Setup.exe ] || { echo 'missing RustyPopper-Setup.exe'; exit 1; }
           # Run by hand, the tag may not exist yet: it is made on this run's
           # commit. An existing tag must already point there.
-          tagged=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null || true)
-          if [ -n "$tagged" ]; then
-            if [ "$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tagged" --jq .object.sha 2>/dev/null || echo "$tagged")" != "$GITHUB_SHA" ]; then
-              echo "tag $TAG doesn't point at $GITHUB_SHA (the commit that was built)"; exit 1
+          # (gh api prints a 404's body on stdout, so go by its exit status.)
+          if tagged=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null); then
+            # An annotated tag points at a tag object; follow it to the commit.
+            if commit=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tagged" --jq .object.sha 2>/dev/null); then tagged=$commit; fi
+            if [ "$tagged" != "$GITHUB_SHA" ]; then
+              echo "tag $TAG points at $tagged, not $GITHUB_SHA (the commit that was built)"; exit 1
             fi
           fi
           if draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2>/dev/null); then
