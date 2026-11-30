@@ -41,7 +41,6 @@ env:
   # licenses/LIBMPV-SOURCE.txt (version and source links) to match.
   LIBMPV_ZIPS: >-
     https://github.com/bca3244/rusty-popper/releases/download/v0.3.0/rusty-popper-v0.3.0-windows-x64.zip
-    https://github.com/bca3244/rusty-popper/releases/download/v0.2.71/rusty-popper-v0.2.71-windows-x64.zip
   LIBMPV_SHA256: 4bfa16db7f7bf8c18d1e35603035d98c9c0852cf19ec3705082f0665ff884da4
   CARGO_ABOUT_VERSION: 0.9.3
 

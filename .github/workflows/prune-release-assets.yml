@@ -1,0 +1,46 @@
+name: Prune old release assets
+
+# Deletes the downloadable files (zip, installer) of every release except the
+# one named, keeping the releases themselves and their notes. Run by hand only.
+# release.yml takes libmpv-2.dll from the zips in its LIBMPV_ZIPS, so keep the
+# release those point at (or point them at the kept one first).
+
+on:
+  workflow_dispatch:
+    inputs:
+      keep:
+        description: 'Tag whose files to keep (e.g. v0.3.0)'
+        required: true
+      confirm:
+        description: 'Type DELETE to confirm'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  prune:
+    if: inputs.confirm == 'DELETE'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      KEEP: ${{ inputs.keep }}
+    steps:
+      - name: Delete assets
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$KEEP" --jq .id >/dev/null || { echo "no release $KEEP"; exit 1; }
+          n=0
+          for page in $(seq 1 10); do
+            rows=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100&page=$page" \
+              --jq '.[] | select(.tag_name != env.KEEP) | .tag_name as $t | .assets[] | "\(.id)\t\($t)\t\(.name)"')
+            [ -n "$rows" ] || break
+            while IFS=$'\t' read -r id tag name; do
+              echo "deleting $tag/$name"
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$id"
+              n=$((n + 1))
+            done <<< "$rows"
+          done
+          echo "deleted $n assets; kept $KEEP"
