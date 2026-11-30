@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.2.71] - 2026-11-30
+
+### Fixed
+- Phone remote, **Back** (on the page and in the browser) now works reliably in Safari on macOS and iOS. Settings, Real-time Performance and Pinball Processes each get a proper history entry, so the browser's Back always returns to the main page, and the page's own Back button can no longer leave the remote page (for example when a sub-page was opened directly, after a reload, or with a quick double tap). The page also catches up straight away when Safari brings it back from its back/forward cache, and older Safari versions (before 16) no longer show "Cabinet not reachable" all the time.
+
 ## [0.2.70] - 2026-11-30
 
 ### Added
