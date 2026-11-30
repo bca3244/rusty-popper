@@ -502,23 +502,29 @@ impl Default for ProcessSampler {
 
 impl ProcessSampler {
     /// The processes (not this one) whose names start with one of `prefixes`
-    /// (lowercase). Reading their use opens each process, which needs no
-    /// admin for the user's own programs.
-    pub fn sample(&mut self, prefixes: &[&str]) -> Vec<ProcessUse> {
-        let Some(sys) = self.sys.as_mut() else { return Vec::new() };
+    /// (lowercase), and this process's own use. Reading their use opens each
+    /// process, which needs no admin for the user's own programs.
+    pub fn sample(&mut self, prefixes: &[&str]) -> ProcessSample {
+        let Some(sys) = self.sys.as_mut() else { return ProcessSample::default() };
         sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
-        let pids: Vec<Pid> = sys.processes().iter().filter(|(pid, p)| pid.as_u32() != std::process::id() && named_like(&p.name().to_string_lossy(), prefixes)).map(|(pid, _)| *pid).collect();
-        if pids.is_empty() {
-            return Vec::new();
-        }
+        let me = Pid::from_u32(std::process::id());
+        let mut pids: Vec<Pid> = sys.processes().iter().filter(|(pid, p)| **pid != me && named_like(&p.name().to_string_lossy(), prefixes)).map(|(pid, _)| *pid).collect();
+        pids.push(me);
         sys.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), false, ProcessRefreshKind::nothing().with_memory().with_cpu());
         // sysinfo counts one busy core as 100%.
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
-        pids.iter()
-            .filter_map(|pid| sys.process(*pid))
-            .map(|p| ProcessUse { name: p.name().to_string_lossy().into_owned(), ram: p.memory(), cpu: (p.cpu_usage() as f64 / cores).clamp(0.0, 100.0) })
-            .collect()
+        let use_of = |p: &sysinfo::Process| ProcessUse { name: p.name().to_string_lossy().into_owned(), ram: p.memory(), cpu: (p.cpu_usage() as f64 / cores).clamp(0.0, 100.0) };
+        let own = sys.process(me).map(use_of);
+        let others = pids.iter().filter(|pid| **pid != me).filter_map(|pid| sys.process(*pid)).map(use_of).collect();
+        ProcessSample { own, others }
     }
+}
+
+/// One [`ProcessSampler::sample`]: this process's use and the matching others'.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ProcessSample {
+    pub own: Option<ProcessUse>,
+    pub others: Vec<ProcessUse>,
 }
 
 /// Force-ends process `pid` (or, with `None`, all of them) and what it
