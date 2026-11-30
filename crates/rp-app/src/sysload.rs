@@ -28,6 +28,8 @@ pub struct Stats {
     pub available: bool,
     /// All cores together.
     pub cpu: Option<f64>,
+    /// Rusty Popper's own share of all cores (as Task Manager's CPU column).
+    pub app_cpu: Option<f64>,
     /// Each logical core, in Windows' order.
     pub cores: Vec<f64>,
     /// The running pinball programs' share of all cores, by name, busiest
@@ -140,7 +142,8 @@ impl Load {
             None => Stats::default(),
         };
         self.last.memory = memory();
-        let procs = self.procs.get_or_insert_with(Default::default).sample(apps);
+        let rp_launch::ProcessSample { own, others: procs } = self.procs.get_or_insert_with(Default::default).sample(apps);
+        self.last.app_cpu = own.map(|o| tidy(pct(o.cpu)));
         if let Some(m) = self.last.memory.as_mut() {
             m.apps = by_app(procs.iter().map(|p| (p.name.clone(), p.ram as f64))).into_iter().map(|(name, bytes)| AppMemory { name, bytes }).collect();
         }
@@ -477,6 +480,7 @@ mod tests {
         assert_eq!(s.available, cfg!(windows));
         assert_eq!(!s.cores.is_empty(), cfg!(windows));
         assert_eq!(s.memory.is_some(), cfg!(windows));
+        assert!(s.app_cpu.is_some(), "this process is always sampled");
         assert_eq!(load.read(&[]), s, "a second read straight away reuses the first");
         load.asked_at = Instant::now().checked_sub(IDLE);
         load.idle();
