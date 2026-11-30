@@ -82,7 +82,7 @@ jobs:
         run: |
           # A fixed version, so a new Inno Setup can't change the installer
           # unnoticed. Raise it on purpose now and then.
-          choco install innosetup --version=6.4.3 -y --no-progress
+          choco install innosetup --version=6.7.1 --allow-downgrade -y --no-progress
           if ($LASTEXITCODE -ne 0) { throw "choco failed ($LASTEXITCODE)" }
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { throw "ISCC not found at $iscc" }
