@@ -482,6 +482,7 @@ fn run() -> Result<()> {
         video_sound: settings.audio.enabled,
         last_input: now,
         attract_on: false,
+        attract_return: None,
         next_attract: now,
         rng: (SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1)) | 1,
         letter: None,
@@ -880,6 +881,7 @@ enum AttractRow {
     Toggle,
     StartsAfter,
     TimePerGame,
+    Playlist,
     Back,
 }
 
@@ -1048,6 +1050,9 @@ struct App {
     video_sound: bool,
     last_input: Instant,
     attract_on: bool,
+    /// While attract mode shows another playlist: the playlist and wheel
+    /// position to go back to when it ends.
+    attract_return: Option<(usize, usize)>,
     next_attract: Instant,
     rng: u64,
     /// Letter shown after a jump-by-letter, and when.

@@ -67,6 +67,11 @@ impl App {
     /// Swaps in a freshly read library, staying on the same playlist and game
     /// where they still exist.
     pub(crate) fn apply_library(&mut self, lib: Library) {
+        // Positions in the old library mean nothing in the new one: attract
+        // mode first gives back the playlist it borrowed (and starts again).
+        if self.attract_return.is_some() {
+            self.end_attract();
+        }
         let current = self.gfx.as_ref().and_then(|g| self.view.get(g.wheel.selected())).map(|&i| &self.lib.items[i]);
         let cur_game = current.and_then(Item::game_id);
         let cur_title = current.map(|it| it.title.clone());
@@ -200,7 +205,7 @@ impl App {
                 g.load_logos(&self.lib.items);
             }
             self.last_input = now;
-            self.attract_on = false;
+            self.end_attract();
             // Don't grab the focus straight back: VPin Studio's recorder may be
             // about to start the next table, which needs to come to the front.
             self.quiet_until = now + Duration::from_secs(6);
