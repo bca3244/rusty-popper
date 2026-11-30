@@ -126,6 +126,10 @@ pub struct SettingsView {
     pub attract_interval: u64,
     pub idle_choices: &'static [u64],
     pub interval_choices: &'static [u64],
+    /// The playlist attract mode shows ("current", or a PlayListID) and
+    /// the choices, as (value, name) pairs with "current" first.
+    pub attract_playlist: String,
+    pub attract_playlists: Vec<(String, String)>,
     pub video_sound: bool,
     pub volume: i32,
     pub sfx: bool,

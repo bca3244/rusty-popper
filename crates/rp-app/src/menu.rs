@@ -220,7 +220,7 @@ impl App {
     pub(crate) fn attract_rows(&self) -> Vec<AttractRow> {
         use AttractRow::*;
         if self.attract.enabled {
-            vec![Toggle, StartsAfter, TimePerGame, Back]
+            vec![Toggle, StartsAfter, TimePerGame, Playlist, Back]
         } else {
             vec![Toggle, Back]
         }
@@ -235,6 +235,7 @@ impl App {
                 AttractRow::Toggle => format!("Attract Mode: {}", onoff(self.attract.enabled)),
                 AttractRow::StartsAfter => format!("Starts After: {}", mins(self.attract.idle_secs)),
                 AttractRow::TimePerGame => format!("Time per Game: {} s", self.attract.interval_secs),
+                AttractRow::Playlist => format!("Playlist: {}", self.attract_target().map_or("Current", |n| self.lib.playlist_name(n))),
                 AttractRow::Back => "Back".to_string(),
             })
             .collect()
@@ -368,9 +369,50 @@ impl App {
             AttractRow::Toggle => self.attract.enabled = !self.attract.enabled,
             AttractRow::StartsAfter => self.attract.idle_secs = next_choice(ATTRACT_IDLE_CHOICES, self.attract.idle_secs),
             AttractRow::TimePerGame => self.attract.interval_secs = next_choice(ATTRACT_INTERVAL_CHOICES, self.attract.interval_secs),
+            // Current, then each playlist in turn, then Current again.
+            AttractRow::Playlist => {
+                let names = self.attract_playlist_names();
+                let at = self.attract_target().and_then(|n| names.iter().position(|s| s == self.lib.playlist_name(n))).map_or(0, |i| i + 1);
+                self.attract.playlist = names.get(at).cloned();
+            }
             AttractRow::Back => return,
         }
         self.save_settings();
+    }
+
+    /// The playlists attract mode can show: Home and every playlist on the
+    /// wheels (hidden ones aren't in the library) with at least two games,
+    /// each name once, in Popper's order.
+    pub(crate) fn attract_choices(&self) -> Vec<usize> {
+        let mut seen = std::collections::HashSet::new();
+        (0..self.lib.playlists.len())
+            .filter(|&n| self.lib.view(n).iter().take_while(|&&i| i < self.lib.game_count).count() >= 2)
+            .filter(|&n| seen.insert(self.lib.playlist_name(n)))
+            .collect()
+    }
+
+    fn attract_playlist_names(&self) -> Vec<String> {
+        self.attract_choices().into_iter().map(|n| self.lib.playlist_name(n).to_string()).collect()
+    }
+
+    /// The playlist picked for attract mode, if one is and it's still there
+    /// (otherwise attract mode shows the playlist the wheel is in).
+    pub(crate) fn attract_target(&self) -> Option<usize> {
+        let name = self.attract.playlist.as_deref()?;
+        self.attract_choices().into_iter().find(|&n| self.lib.playlist_name(n) == name)
+    }
+
+    /// Ends attract mode. If it was showing another playlist, the wheel goes
+    /// back to the playlist and game it was on before (returns true).
+    pub(crate) fn end_attract(&mut self) -> bool {
+        self.attract_on = false;
+        match self.attract_return.take() {
+            Some((n, pos)) => {
+                self.show_playlist(n, pos);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Cycles the value on Options → Sound row `row`, applies it, and saves it.
@@ -414,6 +456,10 @@ impl App {
             attract_interval: self.attract.interval_secs,
             idle_choices: ATTRACT_IDLE_CHOICES,
             interval_choices: ATTRACT_INTERVAL_CHOICES,
+            attract_playlist: self.attract_target().map_or_else(|| "current".into(), |n| self.lib.playlists[n].id.to_string()),
+            attract_playlists: std::iter::once(("current".to_string(), "Current".to_string()))
+                .chain(self.attract_choices().into_iter().map(|n| (self.lib.playlists[n].id.to_string(), self.lib.playlist_name(n).to_string())))
+                .collect(),
             video_sound: self.video_sound,
             volume: self.volume,
             sfx: self.sounds.enabled,
@@ -451,6 +497,11 @@ impl App {
         };
         let percent = || value.parse::<i32>().ok().filter(|v| (0..=100).contains(v)).ok_or_else(bad);
         let choice = |choices: &[u64]| value.parse::<u64>().ok().filter(|v| choices.contains(v)).ok_or_else(bad);
+        // A changed attract setting takes effect from the start: attract mode
+        // (if on) leaves the playlist it borrowed and starts again.
+        if key.starts_with("attract") && self.attract_return.is_some() {
+            self.end_attract();
+        }
         match key {
             // Picking a template resets the layout to it, as on the cabinet.
             "style" => {
@@ -466,6 +517,17 @@ impl App {
             "attract" => self.attract.enabled = on()?,
             "attract_idle" => self.attract.idle_secs = choice(ATTRACT_IDLE_CHOICES)?,
             "attract_interval" => self.attract.interval_secs = choice(ATTRACT_INTERVAL_CHOICES)?,
+            // By PlayListID (names can hold anything; the page sends words).
+            "attract_playlist" => {
+                self.attract.playlist = match value {
+                    "current" => None,
+                    id => {
+                        let id = id.parse::<i64>().map_err(|_| bad())?;
+                        let n = self.attract_choices().into_iter().find(|&n| self.lib.playlists[n].id == id).ok_or_else(bad)?;
+                        Some(self.lib.playlist_name(n).to_string())
+                    }
+                }
+            }
             "video_sound" => {
                 self.video_sound = on()?;
                 self.apply_video_volume();
@@ -508,6 +570,7 @@ impl App {
             attract_enabled: self.attract.enabled,
             attract_idle_secs: self.attract.idle_secs,
             attract_interval_secs: self.attract.interval_secs,
+            attract_playlist: self.attract.playlist.clone(),
             video_sound: self.video_sound,
             volume: self.volume,
             sound_enabled: self.sounds.enabled,
@@ -545,12 +608,11 @@ impl App {
         // Leaving attract mode: a browsing button (flippers, magna-saves)
         // moves the wheel on from the game it's showing straight away.
         // Anything else (Start, Exit, Info...) only wakes the menu, so
-        // a stray press never launches a game nobody picked.
-        if self.attract_on {
-            self.attract_on = false;
-            if !matches!(action, Prev | Next | PagePrev | PageNext | LetterPrev | LetterNext) {
-                return;
-            }
+        // a stray press never launches a game nobody picked. If attract mode
+        // was showing its own playlist, any button only brings the wheel
+        // back to where it was.
+        if self.attract_on && (self.end_attract() || !matches!(action, Prev | Next | PagePrev | PageNext | LetterPrev | LetterNext)) {
+            return;
         }
         if self.gfx.is_none() {
             return;
@@ -738,9 +800,10 @@ impl App {
     }
 
     /// Attract mode: after a while with no input, hop to a random game every
-    /// few seconds until any button is pressed.
+    /// few seconds until any button is pressed, in the playlist picked for
+    /// it (if any) or the one the wheel is in.
     pub(crate) fn attract_tick(&mut self) {
-        if !self.attract.enabled || self.menu.is_some() || self.card.is_some() || self.playing.is_some() || self.view.len() < 2 {
+        if !self.attract.enabled || self.menu.is_some() || self.card.is_some() || self.playing.is_some() || (!self.attract_on && self.view.len() < 2 && self.attract_target().is_none()) {
             return;
         }
         let now = Instant::now();
@@ -749,6 +812,11 @@ impl App {
                 log::info!("Attract mode on");
                 self.attract_on = true;
                 self.next_attract = now;
+                if let Some(n) = self.attract_target().filter(|&n| n != self.playlist) {
+                    let pos = self.gfx.as_ref().map_or(0, |g| g.wheel.selected());
+                    self.attract_return = Some((self.playlist, pos));
+                    self.open_playlist(n);
+                }
             } else {
                 return;
             }
