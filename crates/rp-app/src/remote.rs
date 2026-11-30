@@ -49,6 +49,10 @@ const MAX_HEAD: usize = 8 << 10;
 const MAX_CONNECTIONS: usize = 16;
 /// Wrong PINs before requests are refused for `PIN_LOCKOUT`.
 const PIN_TRIES: u32 = 5;
+/// Wrong PINs from all devices together before every request is refused.
+const PIN_TRIES_ALL: u32 = 25;
+/// Devices tracked by the throttle at once.
+const MAX_PIN_GUARDS: usize = 256;
 const PIN_LOCKOUT: Duration = Duration::from_secs(30);
 /// The longest lockout (after several in a row).
 const PIN_LOCKOUT_MAX: Duration = Duration::from_secs(30 * 60);
@@ -201,7 +205,7 @@ struct Shared {
     stop: AtomicBool,
     /// Requests being answered right now.
     connections: AtomicUsize,
-    pin_guard: Mutex<PinGuard>,
+    pin_guard: Mutex<PinGuards>,
     pin: Option<String>,
     /// `[remote] address`, also accepted as a Host name.
     address: Option<String>,
@@ -248,7 +252,7 @@ impl Remote {
             url_version: AtomicU64::new(1),
             stop: AtomicBool::new(false),
             connections: AtomicUsize::new(0),
-            pin_guard: Mutex::new(PinGuard::default()),
+            pin_guard: Mutex::new(PinGuards::default()),
             pin,
             address,
             load: Mutex::new(crate::sysload::Load::default()),
@@ -344,17 +348,47 @@ impl Drop for Slot {
     }
 }
 
-/// Wrong-PIN throttle: after `PIN_TRIES` wrong PINs, every request is
-/// refused for `PIN_LOCKOUT`, doubling with each lockout in a row. One
-/// counter for everyone (a phone that scanned the QR code never gets it
-/// wrong), and a right PIN doesn't reset it, so guesses can't hide among a
-/// phone's polls. It's forgotten after `PIN_FORGET` with no wrong PIN.
+/// Wrong-PIN throttle, per device: after `PIN_TRIES` wrong PINs from one
+/// address, it is refused for `PIN_LOCKOUT`, doubling with each lockout in
+/// a row, so a guest's device can't lock the real phone out. A right PIN
+/// doesn't reset it (guesses can't hide among a phone's polls). A shared
+/// counter with a higher limit (`PIN_TRIES_ALL`) backs it up against many
+/// addresses guessing. Each is forgotten after `PIN_FORGET` with no wrong PIN.
+#[derive(Default)]
+struct PinGuards {
+    by_ip: std::collections::HashMap<IpAddr, PinGuard>,
+    all: PinGuard,
+}
+
 #[derive(Default)]
 struct PinGuard {
     wrong: u32,
     lockouts: u32,
     last_wrong: Option<std::time::Instant>,
     locked_until: Option<std::time::Instant>,
+}
+
+impl PinGuard {
+    fn locked(&self, now: std::time::Instant) -> bool {
+        self.locked_until.is_some_and(|t| now < t)
+    }
+
+    /// Counts a wrong PIN; the lockout in seconds if it starts one.
+    fn wrong_pin(&mut self, now: std::time::Instant, tries: u32) -> Option<u64> {
+        if self.last_wrong.is_some_and(|t| now.duration_since(t) >= PIN_FORGET) {
+            *self = PinGuard::default();
+        }
+        self.wrong += 1;
+        self.last_wrong = Some(now);
+        if self.wrong < tries {
+            return None;
+        }
+        let lockout = PIN_LOCKOUT.saturating_mul(1 << self.lockouts.min(6)).min(PIN_LOCKOUT_MAX);
+        self.wrong = 0;
+        self.lockouts += 1;
+        self.locked_until = Some(now + lockout);
+        Some(lockout.as_secs())
+    }
 }
 
 /// The server thread: accepts connections until told to stop, answering
@@ -397,7 +431,7 @@ fn serve(listener: TcpListener, shared: Arc<Shared>, tx: Sender<Queued>, port: u
                 let slot = Slot(shared.clone());
                 let tx = tx.clone();
                 let spawned = std::thread::Builder::new().name("remote-request".into()).spawn(move || {
-                    connection(stream, &slot.0, &tx);
+                    connection(stream, peer.ip(), &slot.0, &tx);
                     drop(slot);
                 });
                 if spawned.is_err() {
@@ -424,6 +458,12 @@ struct Req {
     query: String,
     host: String,
     has_command_header: bool,
+    /// The Origin header, if sent.
+    origin: Option<String>,
+    /// `Sec-Fetch-Site: cross-site`: another website's page asked.
+    cross_site: bool,
+    /// Who asked (filled in after parsing).
+    peer: Option<IpAddr>,
 }
 
 /// Why a request couldn't be read.
@@ -477,6 +517,10 @@ fn read_request(stream: &mut impl Read) -> Result<Req, BadRequest> {
             req.host = value.to_string();
         } else if name.eq_ignore_ascii_case(COMMAND_HEADER) {
             req.has_command_header = true;
+        } else if name.eq_ignore_ascii_case("Origin") {
+            req.origin = Some(value.to_string());
+        } else if name.eq_ignore_ascii_case("Sec-Fetch-Site") {
+            req.cross_site = value.eq_ignore_ascii_case("cross-site");
         } else if name.eq_ignore_ascii_case("Transfer-Encoding") || (name.eq_ignore_ascii_case("Content-Length") && value != "0") {
             return Err(BadRequest::Status(413, "No request body accepted"));
         }
@@ -509,13 +553,16 @@ impl Read for Deadline<'_> {
 }
 
 /// Answers one connection: one request, then close.
-fn connection(mut stream: TcpStream, shared: &Shared, tx: &Sender<Queued>) {
+fn connection(mut stream: TcpStream, peer: IpAddr, shared: &Shared, tx: &Sender<Queued>) {
     // Accepted sockets may inherit the listener's non-blocking mode.
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
     let response = match read_request(&mut Deadline::new(&stream, HEAD_DEADLINE)) {
-        Ok(req) => handle(&req, shared, tx),
+        Ok(mut req) => {
+            req.peer = Some(peer);
+            handle(&req, shared, tx)
+        }
         Err(BadRequest::Gone) => return,
         Err(BadRequest::Status(code, why)) => text(code, why),
     };
@@ -530,11 +577,16 @@ fn handle(req: &Req, shared: &Shared, tx: &Sender<Queued>) -> Response {
     if !host_ok(&req.host, shared.address.as_deref()) {
         return text(403, "Forbidden");
     }
+    // Another website open on a phone or PC here gets nothing (not even an
+    // image of the wheel). The page's own requests are same-origin.
+    if req.cross_site || req.origin.as_deref().is_some_and(|o| !same_origin(o, &req.host)) {
+        return text(403, "Forbidden");
+    }
     if get && (path == "/icon.png" || path == "/favicon.ico" || path == "/apple-touch-icon.png") {
         // The icon needs no PIN: browsers fetch it without the page's query.
         return respond(200, "image/png", crate::ICON_PNG.to_vec()).with_header("Cache-Control", "max-age=86400");
     }
-    if let Some(refusal) = check_pin(shared, query_value(&req.query, "pin")) {
+    if let Some(refusal) = check_pin(shared, req.peer, query_value(&req.query, "pin")) {
         return refusal;
     }
     let has_header = req.has_command_header;
@@ -561,29 +613,34 @@ fn handle(req: &Req, shared: &Shared, tx: &Sender<Queued>) -> Response {
     }
 }
 
+/// Whether an Origin header ("http://host:port") names the host asked for.
+fn same_origin(origin: &str, host: &str) -> bool {
+    origin.strip_prefix("http://").is_some_and(|o| o.eq_ignore_ascii_case(host))
+}
+
 /// None if the PIN (if one is set) is right; otherwise the refusal. Wrong
 /// PINs count towards the lockout; a missing one (an old bookmark) doesn't.
-fn check_pin(shared: &Shared, given: Option<&str>) -> Option<Response> {
+fn check_pin(shared: &Shared, peer: Option<IpAddr>, given: Option<&str>) -> Option<Response> {
     let pin = shared.pin.as_deref()?;
-    let mut guard = shared.pin_guard.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guards = shared.pin_guard.lock().unwrap_or_else(|e| e.into_inner());
     let now = std::time::Instant::now();
-    if guard.locked_until.is_some_and(|t| now < t) {
+    let peer = peer.unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    if guards.all.locked(now) || guards.by_ip.get(&peer).is_some_and(|g| g.locked(now)) {
         return Some(text(429, "Too many wrong PINs: try again later"));
-    }
-    if guard.last_wrong.is_some_and(|t| now.duration_since(t) >= PIN_FORGET) {
-        *guard = PinGuard::default();
     }
     match given {
         Some(g) if g == pin => None,
         Some(_) => {
-            guard.wrong += 1;
-            guard.last_wrong = Some(now);
-            if guard.wrong >= PIN_TRIES {
-                let lockout = PIN_LOCKOUT.saturating_mul(1 << guard.lockouts.min(6)).min(PIN_LOCKOUT_MAX);
-                log::warn!("Phone remote: {} wrong PINs; refusing requests for {} s", guard.wrong, lockout.as_secs());
-                guard.wrong = 0;
-                guard.lockouts += 1;
-                guard.locked_until = Some(now + lockout);
+            if guards.by_ip.len() >= MAX_PIN_GUARDS && !guards.by_ip.contains_key(&peer) {
+                // Many devices guessing: forget the oldest ones (the shared
+                // counter still has them).
+                guards.by_ip.retain(|_, g| g.last_wrong.is_some_and(|t| now.duration_since(t) < PIN_LOCKOUT));
+            }
+            if let Some(secs) = guards.by_ip.entry(peer).or_default().wrong_pin(now, PIN_TRIES) {
+                log::warn!("Phone remote: {PIN_TRIES} wrong PINs from {peer}; refusing it for {secs} s");
+            }
+            if let Some(secs) = guards.all.wrong_pin(now, PIN_TRIES_ALL) {
+                log::warn!("Phone remote: {PIN_TRIES_ALL} wrong PINs in all; refusing every request for {secs} s");
             }
             Some(text(403, "Wrong PIN: scan the QR code on the cabinet again"))
         }
@@ -640,6 +697,8 @@ fn respond(code: u16, content_type: &str, body: Vec<u8>) -> Response {
         // another site's page show this one inside a frame.
         .with_header("Referrer-Policy", "no-referrer")
         .with_header("X-Frame-Options", "DENY")
+        // No other site may use our answers (the wheel image, say) in its page.
+        .with_header("Cross-Origin-Resource-Policy", "same-origin")
 }
 
 fn text(code: u16, body: &str) -> Response {
@@ -736,7 +795,8 @@ fn query_value<'a>(query: &'a str, key: &str) -> Option<&'a str> {
 /// Whether a request comes from this network (or this machine).
 fn is_local(ip: IpAddr) -> bool {
     match ip {
-        IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local(),
+        // 100.64.0.0/10: carrier-grade NAT, which Tailscale uses for its own addresses.
+        IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local() || (v4.octets()[0] == 100 && (v4.octets()[1] & 0xC0) == 64),
         IpAddr::V6(v6) => {
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return is_local(IpAddr::V4(v4));
@@ -768,7 +828,10 @@ fn host_ok_for(host: &str, computer: &str, address: Option<&str>) -> bool {
         return true;
     }
     let (first, domain) = name.split_once('.').unwrap_or((name, ""));
-    let home_domain = ["", "local", "lan", "home", "home.arpa", "localdomain"].iter().any(|d| domain.eq_ignore_ascii_case(d));
+    // Home-network domains: the usual ones, Fritz!Box routers' and Tailscale's
+    // (<name>.<tailnet>.ts.net). Others can be set as `address`.
+    let home_domain = ["", "local", "lan", "home", "home.arpa", "localdomain", "internal", "fritz.box"].iter().any(|d| domain.eq_ignore_ascii_case(d))
+        || domain.to_ascii_lowercase().ends_with(".ts.net");
     !computer.is_empty() && first.eq_ignore_ascii_case(computer) && home_domain
 }
 
@@ -999,6 +1062,9 @@ mod tests {
         assert!(host_ok_for("localhost:8642", "GAMING", None));
         assert!(host_ok_for("gaming:8642", "GAMING", None));
         assert!(host_ok_for("gaming.lan", "GAMING", None));
+        assert!(host_ok_for("gaming.fritz.box:8642", "GAMING", None));
+        assert!(host_ok_for("gaming.tail1234.ts.net:8642", "GAMING", None));
+        assert!(!host_ok_for("gaming.ts.net.evil.com", "GAMING", None));
         assert!(host_ok_for("[fe80::1]:8642", "GAMING", None));
         assert!(host_ok_for("pinball.lan:8642", "DESKTOP-XYZ", Some("pinball.lan")));
         assert!(!host_ok_for("gaming.evil.com:8642", "GAMING", None));
@@ -1134,7 +1200,14 @@ mod tests {
         let _stalled = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         let ok = get("GET /api/status?pin=42 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
         assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
-        // Wrong PINs lock everyone out for a while, the right one too.
+        // Another website's page gets nothing.
+        let xs = get("GET /api/status?pin=42 HTTP/1.1\r\nHost: 127.0.0.1\r\nSec-Fetch-Site: cross-site\r\n\r\n");
+        assert!(xs.starts_with("HTTP/1.1 403"), "{xs}");
+        let xo = get("GET /api/status?pin=42 HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://evil.example\r\n\r\n");
+        assert!(xo.starts_with("HTTP/1.1 403"), "{xo}");
+        let so = get("GET /api/status?pin=42 HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1\r\nSec-Fetch-Site: same-origin\r\n\r\n");
+        assert!(so.starts_with("HTTP/1.1 200") && so.contains("Cross-Origin-Resource-Policy: same-origin"), "{so}");
+        // Wrong PINs lock that device out for a while, the right PIN too.
         for _ in 0..PIN_TRIES {
             assert!(get("GET /api/status?pin=0 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").starts_with("HTTP/1.1 403"));
         }
@@ -1145,6 +1218,25 @@ mod tests {
         drop(remote);
         assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
         std::net::TcpListener::bind(("0.0.0.0", port)).expect("port free after stop");
+    }
+
+    #[test]
+    fn pin_lockouts_double_and_are_forgotten() {
+        let t0 = std::time::Instant::now();
+        let mut g = PinGuard::default();
+        for _ in 1..PIN_TRIES {
+            assert_eq!(g.wrong_pin(t0, PIN_TRIES), None);
+        }
+        assert_eq!(g.wrong_pin(t0, PIN_TRIES), Some(PIN_LOCKOUT.as_secs()));
+        assert!(g.locked(t0) && !g.locked(t0 + PIN_LOCKOUT));
+        for _ in 1..PIN_TRIES {
+            g.wrong_pin(t0, PIN_TRIES);
+        }
+        assert_eq!(g.wrong_pin(t0, PIN_TRIES), Some(2 * PIN_LOCKOUT.as_secs()));
+        // An hour later it starts over.
+        assert_eq!(g.wrong_pin(t0 + PIN_FORGET, PIN_TRIES), None);
+        assert_eq!(g.lockouts, 0);
+        assert!(same_origin("http://192.168.1.5:8642", "192.168.1.5:8642") && !same_origin("http://evil:8642", "192.168.1.5:8642") && !same_origin("null", "x"));
     }
 
     #[test]

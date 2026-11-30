@@ -3,3 +3,6 @@ contact_links:
   - name: README and troubleshooting
     url: https://github.com/bca3244/rusty-popper#troubleshooting
     about: Installation, controls, settings, and fixes for common problems.
+  - name: Report a security problem
+    url: https://github.com/bca3244/rusty-popper/security/advisories/new
+    about: Please report security problems privately, not as a public issue.

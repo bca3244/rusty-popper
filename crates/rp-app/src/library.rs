@@ -146,6 +146,8 @@ pub struct Library {
     pub functions: Vec<db::Function>,
     /// Popper's ThumbRotate, if it could be read.
     pub menu_rotation: Option<i32>,
+    /// Popper's Global Config startup and close scripts.
+    pub global_scripts: (String, String),
 }
 
 fn find_wheel(files: &MediaFiles, media_dir: &Path, name: &str) -> Option<PathBuf> {
@@ -240,7 +242,7 @@ impl Library {
             })
             .collect();
         if items.is_empty() {
-            bail!("no visible games");
+            bail!("PinUP Popper has no visible games yet. Add your tables in PinUP Popper Setup first, then start Rusty Popper again.");
         }
         let game_count = items.len();
         // Home first, always (made up if the database has no playlists).
@@ -302,6 +304,7 @@ impl Library {
                 Vec::new()
             }),
             menu_rotation: db.menu_rotation().ok(),
+            global_scripts: db.global_scripts(),
             playlists,
         })
     }
@@ -366,10 +369,39 @@ impl Library {
 
 /// Group a title by its first letter; digits and symbols share '#'.
 pub fn letter_of(title: &str) -> char {
-    match title.trim_start().chars().next() {
+    match title.trim_start().chars().next().map(base_letter) {
         Some(c) if c.is_ascii_alphabetic() => c.to_ascii_uppercase(),
         _ => '#',
     }
+}
+
+/// An accented Latin letter's plain letter (É → E), so "Éclipse" sits in E.
+fn base_letter(c: char) -> char {
+    const FOLD: &[(&str, char)] = &[
+        ("ÀÁÂÃÄÅàáâãäåĀāĂăĄą", 'A'),
+        ("ÇçĆćĈĉĊċČč", 'C'),
+        ("ĎďĐđ", 'D'),
+        ("ÈÉÊËèéêëĒēĔĕĖėĘęĚě", 'E'),
+        ("ĜĝĞğĠġĢģ", 'G'),
+        ("ĤĥĦħ", 'H'),
+        ("ÌÍÎÏìíîïĨĩĪīĬĭĮįİı", 'I'),
+        ("Ĵĵ", 'J'),
+        ("Ķķ", 'K'),
+        ("ĹĺĻļĽľĿŀŁł", 'L'),
+        ("ÑñŃńŅņŇň", 'N'),
+        ("ÒÓÔÕÖØòóôõöøŌōŎŏŐő", 'O'),
+        ("ŔŕŖŗŘř", 'R'),
+        ("ŚśŜŝŞşŠšß", 'S'),
+        ("ŢţŤťŦŧ", 'T'),
+        ("ÙÚÛÜùúûüŨũŪūŬŭŮůŰűŲų", 'U'),
+        ("Ŵŵ", 'W'),
+        ("ÝýÿŶŷŸ", 'Y'),
+        ("ŹźŻżŽž", 'Z'),
+    ];
+    if c.is_ascii() {
+        return c;
+    }
+    FOLD.iter().find(|(set, _)| set.contains(c)).map_or(c, |(_, b)| *b)
 }
 
 /// Where a jump-by-letter lands: the first entry of the next (`dir` > 0) or
@@ -433,6 +465,7 @@ mod tests {
     #[test]
     fn letters_group_digits_and_symbols() {
         assert_eq!(["attack", " Zed", "24", "'Round", ""].map(letter_of), ['A', 'Z', '#', '#', '#']);
+        assert_eq!(["Éclipse", "über", "Ørsted", "Ж"].map(letter_of), ['E', 'U', 'O', '#']);
     }
 
     #[test]
@@ -485,6 +518,7 @@ mod tests {
             emulator_count: 1,
             functions: Vec::new(),
             menu_rotation: None,
+            global_scripts: Default::default(),
         };
         let old = lib();
         let mut new = lib();
@@ -511,6 +545,7 @@ mod tests {
             emulator_count: 1,
             functions: Vec::new(),
             menu_rotation: None,
+            global_scripts: Default::default(),
         };
         // No games: on the first playlist, not Go Back. With games: the first.
         assert_eq!((lib.entry_pos(0), lib.entry_pos(1), lib.entry_pos(2)), (0, 1, 0));

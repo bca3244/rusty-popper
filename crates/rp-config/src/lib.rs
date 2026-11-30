@@ -135,6 +135,8 @@ pub struct Screen {
     /// Degrees clockwise: 0, 90, 180 or 270.
     pub rotation: i32,
     pub volume: i32,
+    /// Switched off in Popper's screen setup (`hidestopped=3`, "Off").
+    pub off: bool,
 }
 
 pub fn read_screens(ini_path: &Path) -> Result<Vec<Screen>> {
@@ -175,6 +177,7 @@ fn screens_from_ini(text: &str) -> Vec<Screen> {
             height,
             rotation: rotation_degrees(get("ScreenRotation").unwrap_or(0)),
             volume: get("volume").unwrap_or(100),
+            off: get("hidestopped") == Some(3),
         });
     }
     screens
@@ -217,15 +220,15 @@ fn parse_ini(text: &str) -> HashMap<String, HashMap<String, String>> {
 mod tests {
     use super::*;
 
-    const INI: &str = "[INFO]\r\nScreenXPos=0\r\nScreenYPos=0\r\nScreenWidth=1920\r\nScreenHeight=1080\r\n\r\n; comment\r\n[info3]\r\nscreenxpos = -1080\r\nSCREENYPOS=0\r\nScreenWidth=1080\r\nScreenHeight=1920\r\nScreenRotation=3\r\nvolume=40\r\n[INFO5]\r\nScreenXPos=x\r\n";
+    const INI: &str = "[INFO]\r\nScreenXPos=0\r\nScreenYPos=0\r\nScreenWidth=1920\r\nScreenHeight=1080\r\nhidestopped=3\r\n\r\n; comment\r\n[info3]\r\nscreenxpos = -1080\r\nSCREENYPOS=0\r\nScreenWidth=1080\r\nScreenHeight=1920\r\nScreenRotation=3\r\nvolume=40\r\n[INFO5]\r\nScreenXPos=x\r\n";
 
     fn check(screens: &[Screen]) {
         assert_eq!(screens.len(), 2); // INFO5 has no usable rectangle
         assert_eq!(screens[0].slot, Slot::Topper);
-        assert_eq!((screens[0].rotation, screens[0].volume), (0, 100));
+        assert_eq!((screens[0].rotation, screens[0].volume, screens[0].off), (0, 100, true));
         let pf = &screens[1];
         assert_eq!(pf.slot, Slot::PlayField);
-        assert_eq!((pf.x, pf.width, pf.height, pf.rotation, pf.volume), (-1080, 1080, 1920, 270, 40));
+        assert_eq!((pf.x, pf.width, pf.height, pf.rotation, pf.volume, pf.off), (-1080, 1080, 1920, 270, 40, false));
     }
 
     #[test]

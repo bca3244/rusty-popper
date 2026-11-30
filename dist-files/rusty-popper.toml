@@ -1,0 +1,13 @@
+# Rusty Popper settings for this cabinet.
+# Buttons come from Pinup Popper's controller setup; most options can be
+# changed in the app (Exit -> Options).
+[wheel]
+style = "arc"
+
+[attract]
+enabled = true
+idle_secs = 180
+interval_secs = 12
+
+[audio]
+volume = 50

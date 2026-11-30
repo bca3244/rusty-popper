@@ -47,6 +47,7 @@ style = "arc"          # layout template: "arc", "flow", "minimal" or "vertical"
 # enabled = true
 # idle_secs = 180      # idle time before attract mode starts
 # interval_secs = 12   # time on each game in attract mode
+# playlist = 'Gold Standard'  # Popper playlist to show; leave out for the current one
 
 [audio]
 # enabled = true       # playfield video sound on or off (off keeps the volume)
@@ -74,10 +75,15 @@ style = "arc"          # layout template: "arc", "flow", "minimal" or "vertical"
 # rate_cap_ms = 100
 
 [remote]
-# Phone remote: a small web page on your home network (what's playing; exit,
-# restart, shut down). A QR code in the corner of the wheel links to it.
-# Off by default. Also in the app: Exit -> Options. Run
+# Phone remote: a small web page on your home network. It shows what's
+# playing, changes every Option, checks for and installs updates, shows
+# CPU/GPU/disk load, ends hung pinball processes, and exits Rusty Popper or
+# restarts / shuts down the cabinet. A QR code in the corner of the wheel
+# links to it. Off by default. Also in the app: Exit -> Options. Run
 # Allow-RustyPopperRemote.ps1 once to let it through Windows Firewall.
+# Without a PIN, anyone on your network can do all of that: set one on
+# shared or guest networks. The PIN keeps guests out; it isn't encryption.
+# Never forward this port from your router.
 # enabled = false
 # port = 8642
 # pin = '1234'            # optional; the QR code includes it

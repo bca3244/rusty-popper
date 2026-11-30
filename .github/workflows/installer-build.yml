@@ -1,0 +1,204 @@
+name: Installer build
+
+# Builds RustyPopper-Setup.exe from a windows-x64 release zip, checks that it
+# installs, upgrades and uninstalls cleanly and that the startup scripts work,
+# and keeps it as the run's "RustyPopper-Setup" artifact.
+#
+# Called by release.yml (zip from that run's "release-zip" artifact) and by
+# installer.yml (zip from an existing release, to test installer changes).
+
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        description: 'Name of this run''s artifact holding the zip (empty: download from a release instead)'
+        type: string
+        default: ''
+      tag:
+        description: 'Release tag: the version for the installer, and where to get the zip when no artifact is given (empty: the latest release)'
+        type: string
+        default: ''
+      ref:
+        description: 'Git ref to take the installer script and startup scripts from (empty: the run''s own ref)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ARTIFACT: ${{ inputs.artifact }}
+      INPUT_TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Get the zip from this run
+        if: inputs.artifact != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ inputs.artifact }}
+          path: dist
+
+      - name: Get the zip from a release
+        if: inputs.artifact == ''
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = $env:GITHUB_REPOSITORY
+          $tag = $env:INPUT_TAG
+          if (-not $tag) { $tag = gh release view --repo $repo --json tagName -q .tagName }
+          if (-not $tag) { throw 'no release tag' }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          gh release download $tag --repo $repo --pattern '*-windows-x64.zip' --dir dist --clobber
+          if ($LASTEXITCODE -ne 0) { throw "release $tag has no windows-x64 zip" }
+          "INPUT_TAG=$tag" >> $env:GITHUB_ENV
+
+      - name: Unpack the zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:INPUT_TAG
+          if (-not $tag) { throw 'no release tag given' }
+          $zip = Get-ChildItem dist -Filter '*-windows-x64.zip' | Select-Object -First 1
+          if (-not $zip) { throw 'no windows-x64 zip' }
+          Expand-Archive $zip.FullName -DestinationPath dist\zip
+          $exe = Get-ChildItem dist\zip -Recurse -Filter rusty-popper.exe | Select-Object -First 1
+          if (-not $exe) { throw 'the zip has no rusty-popper.exe' }
+          foreach ($f in 'libmpv-2.dll', 'rusty-popper.toml') {
+            if (-not (Test-Path (Join-Path $exe.DirectoryName $f))) { throw "the zip has no $f" }
+          }
+          "VERSION=$($tag.TrimStart('v'))" >> $env:GITHUB_ENV
+          "PAYLOAD=$($exe.DirectoryName)" >> $env:GITHUB_ENV
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          # A fixed version, so a new Inno Setup can't change the installer
+          # unnoticed. Raise it on purpose now and then.
+          choco install innosetup --version=6.4.3 -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "choco failed ($LASTEXITCODE)" }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "ISCC not found at $iscc" }
+          "ISCC=$iscc" >> $env:GITHUB_ENV
+
+      - name: Build RustyPopper-Setup.exe
+        shell: pwsh
+        run: |
+          & $env:ISCC "/DAppVersion=$env:VERSION" "/DSourceDir=$env:PAYLOAD" "/DOutputDir=$PWD\dist\out" installer\rusty-popper.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
+          Get-Item dist\out\RustyPopper-Setup.exe | Format-List Name, Length
+
+      - name: Test install, upgrade and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = "$PWD\dist\out\RustyPopper-Setup.exe"
+          $popper = 'C:\RpTest\PinUPSystem'
+          $app = 'C:\RpTest\RustyPopper'
+          New-Item -ItemType Directory -Force $popper | Out-Null
+          New-Item -ItemType File -Force "$popper\PUPDatabase.db" | Out-Null
+          function Run-Setup($exe, [string[]]$argv, $log) {
+            $p = Start-Process $exe -ArgumentList ($argv + "/LOG=$PWD\dist\$log") -Wait -PassThru
+            if ($p.ExitCode -ne 0) { Get-Content "$PWD\dist\$log" -ErrorAction SilentlyContinue | Select-Object -Last 40; throw "$exe exited with $($p.ExitCode)" }
+          }
+          function Check($ok, $what) { if (-not $ok) { throw "FAILED: $what" }; Write-Host "ok: $what" }
+          $quiet = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          $desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Rusty Popper.lnk'
+
+          # 1. Fresh install: the folder goes beside PinUPSystem, found from /POPPER.
+          Run-Setup $setup ($quiet + "/POPPER=$popper") install1.log
+          foreach ($f in 'rusty-popper.exe', 'libmpv-2.dll', 'rusty-popper.toml', 'Enable-RustyPopperStartup.ps1', 'unins000.exe') {
+            Check (Test-Path "$app\$f") "fresh install has $f"
+          }
+          # Saved as a TOML basic string ("..." with doubled backslashes), in UTF-8.
+          $saved = 'popper_dir = "' + $popper.Replace('\', '\\') + '"'
+          Check (Select-String -Path "$app\rusty-popper.toml" -SimpleMatch $saved -Quiet) 'non-default Popper folder saved to the toml'
+          $bytes = [IO.File]::ReadAllBytes("$app\rusty-popper.toml")
+          Check (-not ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)) 'toml has no UTF-8 BOM'
+          Check (Test-Path $desktop) 'desktop shortcut'
+
+          # 2. Upgrade over it: settings kept, old update leftovers cleared.
+          Add-Content "$app\rusty-popper.toml" '# my own setting'
+          Set-Content "$app\update-pending.json" '{}'
+          New-Item -ItemType Directory -Force "$app\rollback" | Out-Null
+          Set-Content "$app\rusty-popper.exe" 'old'
+          Run-Setup $setup $quiet install2.log
+          Check (Select-String -Path "$app\rusty-popper.toml" -SimpleMatch '# my own setting' -Quiet) 'upgrade keeps rusty-popper.toml'
+          Check ((Get-Item "$app\rusty-popper.exe").Length -gt 1MB) 'upgrade replaces rusty-popper.exe'
+          Check (-not (Test-Path "$app\update-pending.json")) 'upgrade clears update-pending.json'
+          Check (-not (Test-Path "$app\rollback")) 'upgrade clears rollback'
+
+          # 3. Uninstall: program files and shortcut go, settings stay.
+          New-Item -ItemType Directory -Force "$app\cache\logos" | Out-Null
+          Run-Setup "$app\unins000.exe" $quiet uninstall.log
+          for ($i = 0; $i -lt 60 -and (Test-Path "$app\rusty-popper.exe"); $i++) { Start-Sleep -Seconds 1 }
+          Check (-not (Test-Path "$app\rusty-popper.exe")) 'uninstall removes rusty-popper.exe'
+          Check (-not (Test-Path "$app\cache")) 'uninstall removes cache'
+          Check (-not (Test-Path $desktop)) 'uninstall removes the desktop shortcut'
+          Check (Test-Path "$app\rusty-popper.toml") 'uninstall keeps rusty-popper.toml'
+
+      - name: Test the startup scripts with Popper Startup folder shortcuts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Check($ok, $what) { if (-not $ok) { throw "FAILED: $what" }; Write-Host "ok: $what" }
+          # The scripts from this checkout, beside a stand-in exe.
+          $dir = 'C:\RpTest\Scripts'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item scripts\*Startup.ps1 $dir
+          Set-Content "$dir\rusty-popper.exe" 'stand-in'
+          $user = [Environment]::GetFolderPath('Startup')
+          $common = [Environment]::GetFolderPath('CommonStartup')
+          New-Item -ItemType Directory -Force $user, $common | Out-Null
+          $sh = New-Object -ComObject WScript.Shell
+          function Make-Link($path, $target) { $l = $sh.CreateShortcut($path); $l.TargetPath = $target; $l.Save() }
+          Make-Link "$user\Launch Frontend.lnk" 'C:\vPinball\PinUPSystem\PinUpMenu.exe'
+          Make-Link "$common\PinUP Popper.lnk" 'C:\vPinball\PinUPSystem\PinUpMenu.exe'
+          Make-Link "$user\PinVol.lnk" 'C:\PinVol\PinVol.exe'
+          # Where v0.2.60 kept a moved shortcut: a folder inside the Startup folder.
+          New-Item -ItemType Directory -Force "$user\Disabled by Rusty Popper" | Out-Null
+          Make-Link "$user\Disabled by Rusty Popper\Old Popper.lnk" 'C:\vPinball\PinUPSystem\PinUpMenu.exe'
+          $task = 'RP CI Test'
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$dir\Enable-RustyPopperStartup.ps1" -TaskName $task
+          if ($LASTEXITCODE -ne 0) { throw "enable script failed ($LASTEXITCODE)" }
+          Check (-not (Test-Path "$user\Launch Frontend.lnk")) 'user Startup shortcut to PinUpMenu.exe moved aside'
+          Check (-not (Test-Path "$common\PinUP Popper.lnk")) 'all-users Startup shortcut moved aside'
+          Check (Test-Path "$user\PinVol.lnk") 'other Startup shortcuts left alone'
+          Check (-not (Test-Path "$user\Disabled by Rusty Popper")) 'v0.2.60 folder in the Startup folder cleared'
+          Check (Test-Path "$dir\disabled-startup\startup-items.json") 'list of moved shortcuts written'
+          Check ((Get-ScheduledTask -TaskName $task).State -ne 'Disabled') 'logon task enabled'
+          # Running it again changes nothing.
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$dir\Enable-RustyPopperStartup.ps1" -TaskName $task
+          if ($LASTEXITCODE -ne 0) { throw "second enable failed ($LASTEXITCODE)" }
+          Check (@((Get-Content "$dir\disabled-startup\startup-items.json" -Raw | ConvertFrom-Json)).Count -eq 3) 'a second run keeps the list'
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$dir\Disable-RustyPopperStartup.ps1" -TaskName $task
+          if ($LASTEXITCODE -ne 0) { throw "disable script failed ($LASTEXITCODE)" }
+          Check (Test-Path "$user\Launch Frontend.lnk") 'user Startup shortcut put back'
+          Check (Test-Path "$common\PinUP Popper.lnk") 'all-users Startup shortcut put back'
+          Check (Test-Path "$user\Old Popper.lnk") 'shortcut from the v0.2.60 folder put back'
+          Check (-not (Test-Path "$dir\disabled-startup")) 'backup folder removed once empty'
+          Check ((Get-ScheduledTask -TaskName $task).State -eq 'Disabled') 'logon task disabled'
+          Unregister-ScheduledTask -TaskName $task -Confirm:$false
+          Remove-Item "$user\Launch Frontend.lnk", "$common\PinUP Popper.lnk", "$user\PinVol.lnk", "$user\Old Popper.lnk"
+
+      - name: Upload the install logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: installer-logs
+          path: dist/*.log
+          if-no-files-found: ignore
+
+      - name: Keep the installer
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: RustyPopper-Setup
+          path: dist/out/RustyPopper-Setup.exe
+          if-no-files-found: error

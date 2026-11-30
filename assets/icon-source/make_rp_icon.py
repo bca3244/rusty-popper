@@ -1,4 +1,4 @@
-"""Builds the RP monogram icon on Brian's Wheel_1000x1000 template:
+"""Builds the RP monogram icon on the Wheel_1000x1000 template:
 template ring layer (Chrome / Copper / ...) over an ember disc cut to the
 template's Background shape, with chrome "RP" letters between them so the
 ring's glass highlights sit on top, like a real wheel image."""

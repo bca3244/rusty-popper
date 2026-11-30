@@ -1,0 +1,34 @@
+libmpv-2.dll: licence and source
+================================
+
+Rusty Popper's own code (rusty-popper.exe) is licensed under MIT OR
+Apache-2.0. Its releases also bundle libmpv-2.dll, the mpv video player
+library, which Rusty Popper loads at run time to play table videos.
+
+The bundled libmpv-2.dll is:
+
+  mpv v0.42.0-200-g7f505de18 (64-bit, the mpv-dev-x86_64 build)
+  built by zhongfly/mpv-winbuild with mpv-winbuild-cmake
+  SHA-256 4bfa16db7f7bf8c18d1e35603035d98c9c0852cf19ec3705082f0665ff884da4
+
+It is a GPL build of mpv: it includes FFmpeg, x264, x265, rubberband and
+other libraries under GPL-compatible licences. libmpv-2.dll is therefore
+distributed under the GNU General Public License, version 2 or (at your
+option) any later version. The full licence text is in COPYING-GPL-2.0.txt.
+Where libmpv-2.dll is concerned, the Rusty Popper download as a whole is
+distributed under those GPL terms.
+
+Corresponding source
+--------------------
+
+- mpv at the exact commit:
+  https://github.com/mpv-player/mpv/commit/7f505de18
+- The build that produced this DLL (build scripts and release archives):
+  https://github.com/zhongfly/mpv-winbuild
+- The build system with every bundled library and its version:
+  https://github.com/shinchiro/mpv-winbuild-cmake
+
+Written offer: for at least three years after the last Rusty Popper release
+that includes this libmpv-2.dll, anyone may get a complete copy of its
+corresponding source code, for no more than the cost of providing it, by
+opening an issue at https://github.com/bca3244/rusty-popper/issues

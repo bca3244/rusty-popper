@@ -185,7 +185,7 @@ fn picture_scale(t: &Transform2D) -> f32 {
 }
 
 fn text_paint(font: FontId, size: f32, color: Color, align: Align, baseline: Baseline) -> Paint {
-    Paint::color(color).with_font(&[font]).with_font_size(size).with_text_align(align).with_text_baseline(baseline)
+    Paint::color(color).with_font(&crate::wheel::font_chain(font)).with_font_size(size).with_text_align(align).with_text_baseline(baseline)
 }
 
 fn faded(c: Color, alpha: f32) -> Color {

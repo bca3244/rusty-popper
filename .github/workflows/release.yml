@@ -1,0 +1,248 @@
+name: Release
+
+# Builds and publishes a release when a version tag (v0.3.0, ...) is pushed:
+#
+# 1. notices    THIRD-PARTY-NOTICES.html for the crates in the exe (cargo-about)
+# 2. build      rusty-popper.exe from the tag, on a clean runner with build paths
+#               remapped (no runner or user folders end up in the exe), and the
+#               rusty-popper-vX.Y.Z-windows-x64.zip
+# 3. installer  RustyPopper-Setup.exe from that zip, tested (installer-build.yml)
+# 4. publish    a draft release with both files and the CHANGELOG section,
+#               published only once everything is attached (so it works with
+#               immutable releases)
+#
+# Only the publish job can write to the repository. Run it by hand with a tag
+# to retry a release that failed before it was published.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to build and publish (e.g. v0.3.0)'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  # The libmpv-2.dll that ships with every release: taken from LIBMPV_ZIP and
+  # checked against this SHA-256. To move to a newer libmpv, attach the new
+  # DLL's zip somewhere fixed (a release of this repo works), point
+  # LIBMPV_ZIP at it, update the hash, and update licenses/LIBMPV-SOURCE.txt
+  # (version and source links) to match.
+  LIBMPV_ZIP: https://github.com/bca3244/rusty-popper/releases/download/v0.2.71/rusty-popper-v0.2.71-windows-x64.zip
+  LIBMPV_SHA256: 4bfa16db7f7bf8c18d1e35603035d98c9c0852cf19ec3705082f0665ff884da4
+  CARGO_ABOUT_VERSION: 0.9.3
+
+jobs:
+  notices:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.100.0
+      - name: Install cargo-about
+        run: cargo install cargo-about --locked --version "$CARGO_ABOUT_VERSION" --features cli
+      - name: Generate THIRD-PARTY-NOTICES.html
+        run: cargo about generate --locked --workspace --fail about.hbs -o THIRD-PARTY-NOTICES.html
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: notices
+          path: THIRD-PARTY-NOTICES.html
+          if-no-files-found: error
+
+  build:
+    needs: notices
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+
+      - name: Check the tag matches the version
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:TAG -notmatch '^v\d+\.\d+\.\d+$') { throw "tag $env:TAG isn't vX.Y.Z" }
+          $version = $env:TAG.Substring(1)
+          $m = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $m) { throw 'no version in Cargo.toml' }
+          $cargo = $m.Matches[0].Groups[1].Value
+          if ($cargo -ne $version) { throw "tag $env:TAG doesn't match Cargo.toml version $cargo" }
+          if (-not (Select-String -Path CHANGELOG.md -SimpleMatch "## [$version]" -Quiet)) { throw "CHANGELOG.md has no ## [$version] section" }
+          "VERSION=$version" >> $env:GITHUB_ENV
+
+      # A fixed toolchain, as in ci.yml. No build cache: a release is built
+      # from scratch.
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.100.0
+
+      - name: Build rusty-popper.exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+          $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE '.rustup' }
+          # Panic messages carry source paths; keep the build machine's out of
+          # the exe. (Paths here have no spaces, which RUSTFLAGS can't hold.)
+          $env:RUSTFLAGS = "--remap-path-prefix=$cargoHome=cargo --remap-path-prefix=$rustupHome=rustup --remap-path-prefix=$($env:GITHUB_WORKSPACE)=rusty-popper"
+          Write-Host "RUSTFLAGS=$env:RUSTFLAGS"
+          cargo build --release --locked -p rusty-popper
+          if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
+          "CARGO_HOME_DIR=$cargoHome" >> $env:GITHUB_ENV
+          "RUSTUP_HOME_DIR=$rustupHome" >> $env:GITHUB_ENV
+
+      - name: Check the exe has no build-machine paths
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bytes = [IO.File]::ReadAllBytes("$PWD\target\release\rusty-popper.exe")
+          $text = [Text.Encoding]::ASCII.GetString($bytes)
+          $bad = @($env:GITHUB_WORKSPACE, $env:CARGO_HOME_DIR, $env:RUSTUP_HOME_DIR, $env:USERPROFILE, 'C:\Users\', '\.cargo\registry', 'runneradmin') | Where-Object { $_ }
+          $found = $false
+          foreach ($needle in $bad) {
+            $i = $text.IndexOf($needle, [StringComparison]::OrdinalIgnoreCase)
+            if ($i -ge 0) {
+              $found = $true
+              $start = [Math]::Max(0, $i - 40)
+              Write-Host "found '$needle': ...$($text.Substring($start, [Math]::Min(160, $text.Length - $start)))..."
+            }
+          }
+          if ($found) { throw 'rusty-popper.exe contains build-machine paths' }
+          Write-Host 'ok: no build-machine paths in rusty-popper.exe'
+
+      - name: Get libmpv-2.dll
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force dist\libmpv | Out-Null
+          Invoke-WebRequest -Uri $env:LIBMPV_ZIP -OutFile dist\libmpv\src.zip
+          Expand-Archive dist\libmpv\src.zip -DestinationPath dist\libmpv\src
+          $dll = Get-ChildItem dist\libmpv\src -Recurse -Filter libmpv-2.dll | Select-Object -First 1
+          if (-not $dll) { throw 'no libmpv-2.dll in LIBMPV_ZIP' }
+          $hash = (Get-FileHash $dll.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $env:LIBMPV_SHA256) { throw "libmpv-2.dll SHA-256 is $hash, expected $env:LIBMPV_SHA256" }
+          Copy-Item $dll.FullName dist\libmpv-2.dll
+          Write-Host "ok: libmpv-2.dll $hash"
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: notices
+          path: dist\notices
+
+      - name: Make the zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = "$PWD\dist\pkg\rusty-popper"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $files = @(
+            'target\release\rusty-popper.exe',
+            'dist\libmpv-2.dll',
+            'dist-files\rusty-popper.toml',
+            'rusty-popper.example.toml',
+            'README.md',
+            'CHANGELOG.md',
+            'LICENSE-MIT',
+            'LICENSE-APACHE',
+            'licenses\COPYING-GPL-2.0.txt',
+            'licenses\LIBMPV-SOURCE.txt',
+            'dist\notices\THIRD-PARTY-NOTICES.html',
+            'scripts\Enable-RustyPopperStartup.ps1',
+            'scripts\Disable-RustyPopperStartup.ps1',
+            'scripts\Allow-RustyPopperRemote.ps1'
+          )
+          # One flat folder: the in-app updater installs the zip's top-level
+          # files only.
+          foreach ($f in $files) {
+            if (-not (Test-Path $f)) { throw "missing $f" }
+            Copy-Item $f $dir
+          }
+          $zip = "$PWD\dist\rusty-popper-v$env:VERSION-windows-x64.zip"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::CreateFromDirectory("$PWD\dist\pkg", $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
+          $z = [IO.Compression.ZipFile]::OpenRead($zip)
+          try { $z.Entries | ForEach-Object { '{0,12}  {1}' -f $_.Length, $_.FullName } } finally { $z.Dispose() }
+          Get-FileHash $zip -Algorithm SHA256 | Format-List Algorithm, Hash
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-zip
+          path: dist/rusty-popper-v*-windows-x64.zip
+          if-no-files-found: error
+
+  installer:
+    needs: build
+    uses: ./.github/workflows/installer-build.yml
+    with:
+      artifact: release-zip
+      tag: ${{ inputs.tag || github.ref_name }}
+      ref: ${{ inputs.tag || github.ref_name }}
+
+  publish:
+    needs: [build, installer]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-zip
+          path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: RustyPopper-Setup
+          path: dist
+
+      - name: Release notes from CHANGELOG.md
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          # The lines after "## [version]" up to the next "## [" heading.
+          awk -v h="## [$version]" '
+            index($0, h) == 1 { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then echo "no CHANGELOG.md notes for $version"; exit 1; fi
+          cat notes.md
+
+      - name: Publish the release
+        run: |
+          set -euo pipefail
+          zip=(dist/rusty-popper-"$TAG"-windows-x64.zip)
+          [ -f "${zip[0]}" ] || { echo "missing ${zip[0]}"; exit 1; }
+          [ -f dist/RustyPopper-Setup.exe ] || { echo 'missing RustyPopper-Setup.exe'; exit 1; }
+          if draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2>/dev/null); then
+            if [ "$draft" != "true" ]; then
+              echo "release $TAG is already published"; exit 1
+            fi
+            # A draft left by an earlier, failed run: refresh it.
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes-file notes.md
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "${zip[0]}" dist/RustyPopper-Setup.exe
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$TAG" --notes-file notes.md \
+              "${zip[0]}" dist/RustyPopper-Setup.exe
+          fi
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets -q '.url, (.assets[] | "\(.name)  \(.size)  \(.digest)")'

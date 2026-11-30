@@ -1,8 +1,8 @@
 ; Rusty Popper installer (Inno Setup 6.3 or newer).
 ;
-; Built by .github/workflows/installer.yml from a release's
-; rusty-popper-vX-windows-x64.zip, so it installs exactly the files the zip
-; (and the in-app updater) ships. To build it by hand, unzip a release and run:
+; Built by .github/workflows/installer-build.yml (called by release.yml for
+; each release) from the release's rusty-popper-vX-windows-x64.zip, so it
+; installs exactly the files the zip (and the in-app updater) ships. To build it by hand, unzip a release and run:
 ;
 ;   ISCC /DAppVersion=0.2.59 /DSourceDir=C:\path\to\rusty-popper /DOutputDir=C:\out installer\rusty-popper.iss
 ;
@@ -14,6 +14,8 @@
 ; - upgrades in place: program files are replaced, rusty-popper.toml is kept
 ; - closes a running Rusty Popper first
 ; - optional: desktop shortcut (on), start at boot instead of Popper (off)
+;   (says so if setting up start at boot didn't work)
+; - doesn't offer to start Rusty Popper while Popper's own menu is running
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -82,8 +84,9 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{ap
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\Enable-RustyPopperStartup.ps1"" -ExePath ""{app}\{#AppExe}"""; WorkingDir: "{app}"; Tasks: startup; Flags: runhidden waituntilterminated; StatusMsg: "Setting Rusty Popper to start at boot..."
-Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Description: "Start Rusty Popper now"; Flags: postinstall nowait skipifsilent
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\Enable-RustyPopperStartup.ps1"" -ExePath ""{app}\{#AppExe}"""; WorkingDir: "{app}"; Tasks: startup; Flags: runhidden waituntilterminated; StatusMsg: "Setting Rusty Popper to start at boot..."; AfterInstall: CheckStartupTask
+; Not offered while PinUP Popper's own menu is running: two front ends would fight over the screens.
+Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Description: "Start Rusty Popper now"; Flags: postinstall nowait skipifsilent; Check: CanStartNow
 
 [UninstallDelete]
 ; What the app makes next to itself. rusty-popper.toml and backups\ stay.
@@ -104,6 +107,7 @@ var
   PopperPage: TInputDirWizardPage;
   PopperDir: String;
   TomlExisted: Boolean;
+  MenuChecked, MenuRunning: Boolean;
 
 function HasDb(const Dir: String): Boolean;
 begin
@@ -302,10 +306,67 @@ begin
   end;
 end;
 
+{ True when the "Run Rusty Popper" logon task exists and is enabled. }
+function StartupTaskEnabled: Boolean;
+var
+  Code: Integer;
+begin
+  Result := Exec('powershell.exe',
+    '-NoProfile -Command "if ((Get-ScheduledTask -TaskName ''' + StartupTask + ''' -ErrorAction SilentlyContinue).State -in ''Ready'',''Running'') { exit 0 } else { exit 1 }"',
+    '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+end;
+
+{ After the [Run] step that sets up start at boot: say so if it didn't work
+  (the administrator prompt was declined, say), instead of finishing as if
+  all were well. }
+procedure CheckStartupTask;
+begin
+  if not StartupTaskEnabled then
+    SuppressibleMsgBox('Rusty Popper couldn''t be set to start at boot (was the administrator prompt declined?).' + #13#10#13#10 +
+      'PinUP Popper still starts at boot. To try again, right-click Enable-RustyPopperStartup.ps1 in ' +
+      ExpandConstant('{app}') + ' and choose Run with PowerShell.', mbError, MB_OK, IDOK);
+end;
+
+{ True while PinUP Popper's own menu (PinUpMenu.exe) is running. }
+function PopperMenuRunning: Boolean;
+var
+  Code: Integer;
+begin
+  if not MenuChecked then begin
+    MenuRunning := Exec('powershell.exe',
+      '-NoProfile -Command "if (Get-Process -Name PinUpMenu -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }"',
+      '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+    MenuChecked := True;
+  end;
+  Result := MenuRunning;
+end;
+
+function CanStartNow: Boolean;
+begin
+  Result := not PopperMenuRunning;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpFinished) and PopperMenuRunning then
+    WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 +
+      'PinUP Popper''s menu (PinUpMenu.exe) is running. Close it before you start Rusty Popper, so the two menus don''t fight over the screens.';
+end;
+
+{ S as a TOML basic string ("..." with \ and " escaped), so any folder name
+  can be written, including one with a ' in it. }
+function TomlString(S: String): String;
+begin
+  StringChangeEx(S, '\', '\\', True);
+  StringChangeEx(S, '"', '\"', True);
+  Result := '"' + S + '"';
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  Toml, Text: String;
+  Toml: String;
   Existing: AnsiString;
+  Lines: TArrayOfString;
 begin
   Toml := ExpandConstant('{app}\rusty-popper.toml');
   if CurStep = ssInstall then
@@ -317,19 +378,15 @@ begin
       Exit;
     if LoadStringFromFile(Toml, Existing) and (Pos('[paths]', String(Existing)) > 0) then
       Exit;
-    Text := #13#10 + '[paths]' + #13#10 + 'popper_dir = ''' + PopperDir + '''' + #13#10;
-    SaveStringToFile(Toml, Text, True);
+    { UTF-8, as the app reads it: a folder name with letters outside the
+      ANSI code page (or any accented letter) would otherwise make the whole
+      file unreadable. }
+    SetArrayLength(Lines, 3);
+    Lines[0] := '';
+    Lines[1] := '[paths]';
+    Lines[2] := 'popper_dir = ' + TomlString(PopperDir);
+    SaveStringsToUTF8FileWithoutBOM(Toml, Lines, True);
   end;
-end;
-
-{ True when the "Run Rusty Popper" logon task exists and is enabled. }
-function StartupTaskEnabled: Boolean;
-var
-  Code: Integer;
-begin
-  Result := Exec('powershell.exe',
-    '-NoProfile -Command "if ((Get-ScheduledTask -TaskName ''' + StartupTask + ''' -ErrorAction SilentlyContinue).State -in ''Ready'',''Running'') { exit 0 } else { exit 1 }"',
-    '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

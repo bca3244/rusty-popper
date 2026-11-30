@@ -161,6 +161,17 @@ impl App {
             mono: font(&mut canvas, &["consola.ttf", "cour.ttf"])?,
             text: Default::default(),
         };
+        // Characters Bahnschrift and Consolas lack fall back to Segoe UI
+        // (Greek, Cyrillic, more Latin) and, only when a title needs them
+        // (they are big), to the Chinese, Japanese and Korean system fonts.
+        let mut fallback = vec![fonts.body];
+        if let Some(id) = ["seguisym.ttf"].iter().find_map(|f| canvas.add_font(font_dir.join(f)).ok()) {
+            fallback.push(id);
+        }
+        if self.lib.items.iter().any(|it| it.title.chars().any(is_cjk)) {
+            fallback.extend(["msyh.ttc", "msgothic.ttc", "malgun.ttf"].iter().filter_map(|f| canvas.add_font(font_dir.join(f)).ok()));
+        }
+        wheel::set_fallback_fonts(fallback);
 
         // Offscreen video targets (one context, so textures work on every surface).
         let gl = unsafe { glow::Context::from_loader_function_cstr(|s| display.get_proc_address(s)) };
@@ -644,6 +655,11 @@ pub(crate) fn face_player(canvas: &mut Canvas<OpenGl>, w: i32, h: i32, rot: i32)
         canvas.translate(-lw / 2.0, -lh / 2.0);
     }
     (lw, lh)
+}
+
+/// Chinese, Japanese or Korean script (which needs one of the big CJK fonts).
+fn is_cjk(c: char) -> bool {
+    matches!(c as u32, 0x1100..=0x11FF | 0x2E80..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF)
 }
 
 #[cfg(test)]
