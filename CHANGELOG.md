@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.2.69] - 2026-11-30
+
+### Added
+- **Attract mode playlist**: Exit → Options → Attract Mode has a new **Playlist** row that picks which Popper playlist attract mode shows: **Current** (the playlist the wheel is in, as before, and the default) or Home or any playlist on the wheels with at least two games. Hidden playlists, and playlists inside hidden ones, aren't offered. While attract mode shows another playlist, any button brings the wheel back to the playlist and game it was on. The phone remote's Settings has the same choice. Saved as `playlist` under `[attract]` in rusty-popper.toml.
+
 ## [0.2.68] - 2026-11-29
 
 ### Added

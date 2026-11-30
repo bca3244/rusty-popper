@@ -37,6 +37,7 @@
 //! enabled = true
 //! idle_secs = 180
 //! interval_secs = 12
+//! # playlist = 'Gold Standard'   # games to show (Options); unset = the current playlist
 //!
 //! [sound]
 //! enabled = true    # menu sound effects (Popper's PinUpMenu sounds)
@@ -359,6 +360,10 @@ pub struct AttractSettings {
     /// Seconds between games while in attract mode.
     #[serde(default = "default_interval")]
     pub interval_secs: u64,
+    /// The Popper playlist (by name) whose games attract mode shows; none
+    /// (or one that's gone) = the playlist the wheel is in.
+    #[serde(default)]
+    pub playlist: Option<String>,
 }
 
 fn yes() -> bool {
@@ -373,7 +378,7 @@ fn default_interval() -> u64 {
 
 impl Default for AttractSettings {
     fn default() -> Self {
-        AttractSettings { enabled: true, idle_secs: default_idle(), interval_secs: default_interval() }
+        AttractSettings { enabled: true, idle_secs: default_idle(), interval_secs: default_interval(), playlist: None }
     }
 }
 
@@ -605,12 +610,14 @@ impl Default for AudioSettings {
 }
 
 /// Values the in-menu Options screen can change.
+#[derive(Clone)]
 pub struct Editable {
     pub style: WheelStyle,
     pub layout: Layout,
     pub attract_enabled: bool,
     pub attract_idle_secs: u64,
     pub attract_interval_secs: u64,
+    pub attract_playlist: Option<String>,
     pub video_sound: bool,
     pub volume: i32,
     pub sound_enabled: bool,
@@ -648,6 +655,14 @@ fn updated(text: &str, v: &Editable) -> anyhow::Result<String> {
     set("dof", "enabled", v.dof.into());
     set("dof", "rate_cap_ms", (v.dof_rate_cap_ms as i64).into());
     set("remote", "enabled", v.remote.into());
+    match &v.attract_playlist {
+        Some(name) => doc["attract"]["playlist"] = value(name.as_str()),
+        None => {
+            if let Some(t) = doc.get_mut("attract").and_then(|t| t.as_table_like_mut()) {
+                t.remove("playlist");
+            }
+        }
+    }
     // Gone since 0.2.66 (the wheel always starts in Popper's Home): an old
     // `[playlists] default` is taken out, and the table with it if empty.
     let emptied = doc.get_mut("playlists").and_then(|t| t.as_table_like_mut()).is_some_and(|t| {
@@ -739,6 +754,7 @@ mod tests {
         assert_eq!(Settings::parse("[remote]\npin = 1234\n").remote.pin.as_deref(), Some("1234"));
         assert_eq!(Settings::parse("[remote]\npin = 'ab12'\n").remote.pin.as_deref(), Some("ab12"));
         assert_eq!((s.attract.idle_secs, s.attract.interval_secs), (180, 12));
+        assert!(s.attract.playlist.is_none(), "attract mode shows the current playlist by default");
         assert!(s.launch.ignore_processes.is_empty() && s.paths.popper_dir.is_none());
         assert!(!Settings::parse("[wheel\nstyle=").problems.is_empty());
     }
@@ -787,7 +803,7 @@ mod tests {
     #[test]
     fn save_keeps_comments_and_other_keys() {
         let before = "# my notes\n[playfield]\nui_rotation = 270 # turned\n\n[wheel]\nstyle = \"arc\"\n";
-        let v = Editable { style: WheelStyle::Flow, layout: Layout { size: 60, position: WheelPosition::Left, side_wheels: 4, spacing: 70, arc: true }, attract_enabled: false, attract_idle_secs: 60, attract_interval_secs: 6, video_sound: false, volume: 40, sound_enabled: false, sound_volume: 30, game_audio: false, game_audio_volume: 50, dof: true, dof_rate_cap_ms: 350, remote: true };
+        let v = Editable { style: WheelStyle::Flow, layout: Layout { size: 60, position: WheelPosition::Left, side_wheels: 4, spacing: 70, arc: true }, attract_enabled: false, attract_idle_secs: 60, attract_interval_secs: 6, attract_playlist: Some("Gold Standard".into()), video_sound: false, volume: 40, sound_enabled: false, sound_volume: 30, game_audio: false, game_audio_volume: 50, dof: true, dof_rate_cap_ms: 350, remote: true };
         let after = updated(before, &v).unwrap();
         assert!(after.contains("# my notes") && after.contains("ui_rotation = 270 # turned"));
         let s = Settings::parse(&after);
@@ -796,6 +812,10 @@ mod tests {
         assert_eq!(s.playfield.ui_rotation, Some(270));
         assert!(!s.attract.enabled);
         assert_eq!((s.attract.idle_secs, s.attract.interval_secs, s.audio.volume), (60, 6, Some(40)));
+        assert_eq!(s.attract.playlist.as_deref(), Some("Gold Standard"));
+        // Back to the current playlist: the key goes.
+        let current = updated(&after, &Editable { attract_playlist: None, ..v.clone() }).unwrap();
+        assert!(!current.contains("Gold Standard") && Settings::parse(&current).attract.playlist.is_none(), "{current}");
         assert!(s.dof.enabled);
         assert_eq!(s.dof.rate_cap_ms, 350);
         assert!(s.remote.enabled);
@@ -815,6 +835,7 @@ mod tests {
             attract_enabled: true,
             attract_idle_secs: 180,
             attract_interval_secs: 12,
+            attract_playlist: None,
             volume: 50,
             sound_enabled: true,
             sound_volume: 30,
@@ -835,7 +856,7 @@ mod tests {
         let mut style = WheelStyle::Arc;
         for _ in 0..4 {
             assert_eq!(WheelStyle::parse(style.key()), Some(style));
-            let v = Editable { style, layout: style.template(), attract_enabled: true, attract_idle_secs: 180, attract_interval_secs: 12, video_sound: true, volume: 50, sound_enabled: true, sound_volume: 30, game_audio: true, game_audio_volume: 50, dof: false, dof_rate_cap_ms: 200, remote: false };
+            let v = Editable { style, layout: style.template(), attract_enabled: true, attract_idle_secs: 180, attract_interval_secs: 12, attract_playlist: None, video_sound: true, volume: 50, sound_enabled: true, sound_volume: 30, game_audio: true, game_audio_volume: 50, dof: false, dof_rate_cap_ms: 200, remote: false };
             let s = Settings::parse(&updated("[wheel]\nstyle = \"arc\"\n", &v).unwrap());
             assert_eq!(s.wheel.style, style);
             assert_eq!(s.wheel.layout(), style.template());
@@ -859,7 +880,7 @@ mod tests {
         assert_eq!(s.wheel.layout(), WheelStyle::Minimal.template());
         assert!(s.dof.enabled);
         // Only changes from the template are saved: editing `style` later brings its layout.
-        let mut v = Editable { style: WheelStyle::Arc, layout: WheelStyle::Arc.template(), attract_enabled: true, attract_idle_secs: 180, attract_interval_secs: 12, video_sound: true, volume: 50, sound_enabled: true, sound_volume: 30, game_audio: true, game_audio_volume: 50, dof: false, dof_rate_cap_ms: 200, remote: false };
+        let mut v = Editable { style: WheelStyle::Arc, layout: WheelStyle::Arc.template(), attract_enabled: true, attract_idle_secs: 180, attract_interval_secs: 12, attract_playlist: None, video_sound: true, volume: 50, sound_enabled: true, sound_volume: 30, game_audio: true, game_audio_volume: 50, dof: false, dof_rate_cap_ms: 200, remote: false };
         let text = updated("[wheel]\nstyle = \"arc\"\nsize = 60\n", &v).unwrap();
         assert!(!text.contains("size") && !text.contains("position") && !text.contains("arc ="), "{text}");
         v.layout.position = WheelPosition::Left;

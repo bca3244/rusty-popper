@@ -112,6 +112,7 @@
       <div class="row"><label for="attract">Attract Mode</label><input type="checkbox" id="attract" data-key="attract"></div>
       <div class="row" data-parent="attract"><label for="attract_idle">Starts After</label><select id="attract_idle" data-key="attract_idle"></select></div>
       <div class="row" data-parent="attract"><label for="attract_interval">Time per Game</label><select id="attract_interval" data-key="attract_interval"></select></div>
+      <div class="row" data-parent="attract"><label for="attract_playlist">Playlist</label><select id="attract_playlist" data-key="attract_playlist"></select></div>
     </div>
     <div class="card group">
       <h2>Sound</h2>
@@ -240,7 +241,7 @@ function show(s) {
 const touched = {};
 const mins = (sec) => sec % 60 === 0 ? (sec / 60) + " min" : sec + " s";
 function fillChoices(sel, values, label) {
-  const want = values.join(",");
+  const want = JSON.stringify(values.map((v) => [v, label(v)]));
   if (sel.dataset.choices === want) return;
   sel.dataset.choices = want;
   sel.replaceChildren(...values.map((v) => { const o = document.createElement("option"); o.value = v; o.textContent = label(v); return o; }));
@@ -250,6 +251,8 @@ function showSettings(st) {
   $("open-settings").hidden = false;
   fillChoices($("attract_idle"), st.idle_choices, mins);
   fillChoices($("attract_interval"), st.interval_choices, (v) => v + " s");
+  const pls = new Map(st.attract_playlists);
+  fillChoices($("attract_playlist"), [...pls.keys()], (v) => pls.get(v));
   fillChoices($("size"), st.size_choices, (v) => v + "%");
   fillChoices($("spacing"), st.spacing_choices, (v) => v + "%");
   fillChoices($("dof_rate_cap"), st.rate_cap_choices, (v) => v === 0 ? "Off" : v + " ms");
