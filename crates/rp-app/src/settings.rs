@@ -575,7 +575,7 @@ impl Settings {
         if !path.is_file() {
             return Settings::default();
         }
-        match std::fs::read_to_string(path) {
+        match read_text(path) {
             Ok(t) => Self::parse(&t),
             Err(e) => {
                 log::warn!("Ignoring {} (using defaults): {e}", path.display());
@@ -696,10 +696,36 @@ fn updated(text: &str, v: &Editable) -> anyhow::Result<String> {
     Ok(doc.to_string())
 }
 
+/// A text file as UTF-8 (a BOM is dropped). A file that isn't valid UTF-8
+/// was most likely written in the Windows ANSI code page (Notepad's
+/// "ANSI", older installers), so it is read as Windows-1252 rather than
+/// refused: one accented folder name mustn't cost the whole file. The next
+/// save writes it back as UTF-8.
+pub fn read_text(path: &Path) -> std::io::Result<String> {
+    let bytes = std::fs::read(path)?;
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+    match std::str::from_utf8(bytes) {
+        Ok(t) => Ok(t.to_string()),
+        Err(_) => {
+            log::warn!("{} isn't UTF-8; reading it as Windows-1252", path.display());
+            Ok(cp1252(bytes))
+        }
+    }
+}
+
+/// Windows-1252 to a string.
+fn cp1252(bytes: &[u8]) -> String {
+    // 0x80..0x9F; the five unused codes map to themselves, as Windows does.
+    const HIGH: [char; 32] = [
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8D}', 'Ž', '\u{8F}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9D}', 'ž', 'Ÿ',
+    ];
+    bytes.iter().map(|&b| if (0x80..0xA0).contains(&b) { HIGH[(b - 0x80) as usize] } else { b as char }).collect()
+}
+
 /// The file's text, or empty if there's no file yet. Any other read error is
 /// passed on, so a file we can't read is never overwritten.
 fn read_existing(path: &Path) -> anyhow::Result<String> {
-    match std::fs::read_to_string(path) {
+    match read_text(path) {
         Ok(t) => Ok(t),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
         Err(e) => Err(e.into()),
@@ -738,6 +764,21 @@ pub fn save_popper_dir(path: &Path, dir: &Path) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_ansi_and_bom_files() {
+        let dir = std::env::temp_dir().join(format!("rp-settings-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.toml");
+        // What an ANSI installer wrote: "Spiele für alle" in Windows-1252.
+        std::fs::write(&f, b"[paths]\r\npopper_dir = 'D:\\Spiele f\xfcr alle \x80'\r\n").unwrap();
+        let s = Settings::load(&f);
+        assert!(s.problems.is_empty(), "{:?}", s.problems);
+        assert_eq!(s.paths.popper_dir.as_deref(), Some(Path::new("D:\\Spiele für alle €")));
+        std::fs::write(&f, b"\xEF\xBB\xBF[paths]\npopper_dir = \"C:\\\\P\"\n").unwrap();
+        assert_eq!(Settings::load(&f).paths.popper_dir.as_deref(), Some(Path::new("C:\\P")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn defaults_apply_to_missing_keys() {

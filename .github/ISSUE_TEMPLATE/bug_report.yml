@@ -52,6 +52,9 @@ body:
         - Info / Help cards
         - Sounds
         - Options / settings
+        - Phone remote
+        - DOF (lights, flashers, toys)
+        - Installer / start at boot
         - Updating
         - Something else
     validations:
@@ -81,6 +84,8 @@ body:
     id: extra
     attributes:
       label: Anything else?
-      description: Screenshots, photos of the screen, or your rusty-popper.toml if you changed settings.
+      description: |
+        Screenshots, photos of the screen, or your rusty-popper.toml if you changed settings.
+        If you attach rusty-popper.toml, remove the `pin =` line under `[remote]` first.
     validations:
       required: false

@@ -271,6 +271,10 @@ impl App {
     /// Restarts (`/r`) or shuts down (`/s`) the cabinet and exits, or, if
     /// Windows wouldn't take the request, says so on the wheel and stays.
     pub(crate) fn power_off(&mut self, el: &ActiveEventLoop, flag: &str) -> Result<(), String> {
+        // Popper's close script runs before Windows starts closing programs
+        // (and only once: not again as the menu exits).
+        let close = std::mem::take(&mut self.lib.global_scripts.1);
+        rp_launch::run_global_script(&self.popper_dir, "close", &close, Some(crate::CLOSE_SCRIPT_LIMIT));
         match power(flag) {
             Ok(()) => {
                 el.exit();

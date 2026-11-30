@@ -30,6 +30,21 @@ pub struct Fonts {
     pub text: RefCell<TextCache>,
 }
 
+/// Fonts tried after a text's own one for characters it lacks (CJK titles,
+/// symbols). Set once the fonts are loaded.
+static FALLBACK_FONTS: std::sync::OnceLock<Vec<FontId>> = std::sync::OnceLock::new();
+
+pub fn set_fallback_fonts(fonts: Vec<FontId>) {
+    let _ = FALLBACK_FONTS.set(fonts);
+}
+
+/// `font`, then the fallbacks, for `Paint::with_font`.
+pub fn font_chain(font: FontId) -> Vec<FontId> {
+    let mut v = vec![font];
+    v.extend(FALLBACK_FONTS.get().into_iter().flatten().filter(|f| **f != font));
+    v
+}
+
 pub struct LogoTex {
     pub img: ImageId,
     pub glow: ImageId,
@@ -204,7 +219,7 @@ fn draw_letter(cv: &mut Cv, vw: f32, dh: f32, letter: char, t: f32, fonts: &Font
     cv.fill_path(&p, &Paint::color(Color::rgbaf(0.03, 0.04, 0.07, 0.75 * a)));
     cv.stroke_path(&p, &Paint::color(Color::rgbaf(0.325, 0.827, 1.0, 0.8 * a)).with_line_width(4.0));
     let paint = Paint::color(Color::rgbaf(0.96, 0.97, 0.99, a))
-        .with_font(&[fonts.display])
+        .with_font(&font_chain(fonts.display))
         .with_font_size(220.0 * sc)
         .with_text_align(Align::Center)
         .with_text_baseline(Baseline::Middle);

@@ -2,6 +2,43 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.3.0] - 2026-11-30
+
+The first public release. Everything below comes from a last full review before it.
+
+### Highlights
+- Releases are now built by GitHub Actions straight from the source, with no build-machine paths in the exe, and ship with the licences of everything bundled: `COPYING-GPL-2.0.txt` and `LIBMPV-SOURCE.txt` for the bundled libmpv (a GPL build) and `THIRD-PARTY-NOTICES.html` for the Rust crates.
+- Updates replace only the files that changed, so the big `libmpv-2.dll` isn't copied again (and into `rollback\`) when it hasn't changed.
+
+### Added
+- Popper's **Global Config** startup and close scripts now run when Rusty Popper starts and quits (the close script before a Restart or Shut Down Cabinet too), as they do with Popper's own menu.
+- The `[GAMEPATH]` launch-script token (the game file's folder).
+- Rusty Popper won't start while PinUP Popper's own menu (`PinUpMenu.exe`) is running, and says so on screen, so the two menus can't fight over the screens and buttons. Setup doesn't offer "Start Rusty Popper now" while it runs either.
+- Setup says so when setting up start at boot didn't work (the administrator prompt was declined, say), instead of finishing as if all were well.
+- Game titles in Chinese, Japanese or Korean use the Windows fonts for them instead of empty boxes, and a title starting with an accented letter (É, Ü, Ø...) shows its plain letter in the letter jump instead of `#` (the order stays Popper's).
+
+### Fixed
+- `[GAMEEXT]` now includes its dot (`.vpx`), as in Popper, so `"[GAMENAME][GAMEEXT]"` gives the table's file name.
+- Screens switched off in Popper's screen setup no longer get a window (a two-screen cabinet's leftover Topper or DMD rectangle could cover another screen).
+- Keyboard keys follow the keyboard layout: on AZERTY, QWERTZ and other layouts, Popper's key bindings (and Q, W, P, I, H) are the keys with those labels. Numpad, Page Up/Down, Home/End, Insert/Delete, Alt and F13–F24 bindings now work too, and a key Rusty Popper doesn't know is named in the log.
+- A Popper folder with an accented letter no longer makes `rusty-popper.toml` unreadable: Setup writes the file as UTF-8, and a file saved in the Windows ANSI code page is read anyway (and saved back as UTF-8).
+- One odd row in Popper's playlists no longer hides every playlist.
+- Launch scripts work when the Windows user name (so the temp folder) contains `&`, `^` or `(`.
+- System programs (cmd, taskkill, shutdown) are always run from Windows' own folder.
+- When an emulator runs as administrator and can't be ended, the log says why.
+- Clearer message when Popper has no games yet.
+
+### Phone remote
+- Other web sites open on a phone or PC on your network can't use the page's answers (not even the wheel image) or send it commands.
+- Wrong PINs lock out only the device that typed them, so a guest can't lock your phone out (a shared limit still stops many devices guessing).
+- Works with `<computer-name>.fritz.box`, other `.internal` / Tailscale (`.ts.net`) names, and Tailscale addresses (`100.64.0.0/10`).
+- The README says plainly what the remote can do when it's on without a PIN.
+
+### Other
+- The updater only downloads from this repository's own releases and caps how much an update may unpack.
+- README: first-run notes, what it was tested with, known limitations, bundled software and licences. New SECURITY.md and CONTRIBUTING.md; the bug report form has Phone remote, DOF and Installer areas.
+- The phone remote's Pinball Processes list and the check for tables other programs start do less work.
+
 ## [0.2.71] - 2026-11-30
 
 ### Fixed

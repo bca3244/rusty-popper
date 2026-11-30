@@ -83,8 +83,10 @@ impl Bindings {
             if let Some(vk) = f.key.filter(|vk| f.name == EXIT_EMULATORS && (1..255).contains(vk)) {
                 exit_keys.push(vk as i32);
             }
-            if let Some(code) = f.key.and_then(vk_to_keycode) {
-                keys.push((code, action));
+            match f.key.map(|vk| (vk, vk_to_keycode(vk))) {
+                Some((_, Some(code))) => keys.push((code, action)),
+                Some((vk, None)) => log::warn!("Popper binds {:?} to key code {vk:#04x}, which Rusty Popper doesn't know; that key does nothing", f.name),
+                None => {}
             }
             if let Some(b) = f.joy_button.filter(|b| (0..32).contains(b)) {
                 joy.push((b as u32, action));
@@ -107,13 +109,13 @@ impl Bindings {
             (KeyCode::NumpadEnter, Action::Start),
             (KeyCode::Escape, Action::Menu),
             (KeyCode::Backspace, Action::Back),
-            (KeyCode::KeyP, Action::Playlists),
-            (KeyCode::KeyW, Action::ToggleStyle),
-            (KeyCode::KeyI, Action::Info),
-            (KeyCode::KeyH, Action::Help),
+            (letter('P'), Action::Playlists),
+            (letter('W'), Action::ToggleStyle),
+            (letter('I'), Action::Info),
+            (letter('H'), Action::Help),
         ]);
         if keyboard_quit {
-            keys.push((KeyCode::KeyQ, Action::Quit));
+            keys.push((letter('Q'), Action::Quit));
         }
         for &(b, action) in joy_overrides.iter().filter(|(b, _)| *b < 32) {
             joy.retain(|(jb, _)| *jb != b);
@@ -153,41 +155,116 @@ impl Bindings {
     }
 }
 
-/// Maps the Windows virtual-key codes Popper stores to winit key codes.
+/// Maps a Windows virtual-key code (what Popper stores) to the key it is on
+/// this keyboard. Letters, digits and punctuation depend on the layout (on
+/// AZERTY the key labelled A is where US keyboards have Q), so those go
+/// through Windows' own layout; the rest are the same on every layout.
 fn vk_to_keycode(vk: i64) -> Option<KeyCode> {
+    #[cfg(windows)]
+    if layout_dependent(vk) {
+        use winit::keyboard::PhysicalKey;
+        use winit::platform::scancode::PhysicalKeyExtScancode;
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MapVirtualKeyW, MAPVK_VK_TO_VSC_EX};
+        let sc = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC_EX) };
+        if sc != 0 {
+            if let PhysicalKey::Code(code) = KeyCode::from_scancode(sc) {
+                return Some(code);
+            }
+        }
+    }
+    us_keycode(vk)
+}
+
+/// The virtual-key code of the key at `code` on this keyboard (the reverse
+/// of [`vk_to_keycode`]), or 0 if unknown.
+fn keycode_to_vk(code: KeyCode) -> i32 {
+    #[cfg(windows)]
+    {
+        use winit::platform::scancode::PhysicalKeyExtScancode;
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MapVirtualKeyW, MAPVK_VSC_TO_VK_EX};
+        if let Some(sc) = code.to_scancode() {
+            let vk = unsafe { MapVirtualKeyW(sc, MAPVK_VSC_TO_VK_EX) } as i64;
+            if layout_dependent(vk) {
+                return vk as i32;
+            }
+        }
+    }
+    // The most specific code for it (the left/right Shift, not plain Shift).
+    (0..=0xFF).rev().find(|&vk| us_keycode(vk) == Some(code)).unwrap_or(0) as i32
+}
+
+/// Keys whose place on the keyboard depends on the layout.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn layout_dependent(vk: i64) -> bool {
+    matches!(vk, 0x30..=0x39 | 0x41..=0x5A | 0xBA..=0xC0 | 0xDB..=0xDF | 0xE2)
+}
+
+/// The built-in letter keys (P, W, I, H, Q) by their label on this keyboard.
+fn letter(c: char) -> KeyCode {
+    vk_to_keycode(c as i64).unwrap_or(KeyCode::KeyQ)
+}
+
+/// Virtual-key codes on a US keyboard.
+fn us_keycode(vk: i64) -> Option<KeyCode> {
     use KeyCode::*;
     const LETTERS: [KeyCode; 26] = [
         KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO, KeyP,
         KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ,
     ];
     const DIGITS: [KeyCode; 10] = [Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9];
+    const NUMPAD: [KeyCode; 10] = [Numpad0, Numpad1, Numpad2, Numpad3, Numpad4, Numpad5, Numpad6, Numpad7, Numpad8, Numpad9];
     Some(match vk {
         0x41..=0x5A => LETTERS[(vk - 0x41) as usize],
         0x30..=0x39 => DIGITS[(vk - 0x30) as usize],
+        0x60..=0x69 => NUMPAD[(vk - 0x60) as usize],
         0x08 => Backspace,
         0x09 => Tab,
         0x0D => Enter,
+        0x13 => Pause,
+        0x14 => CapsLock,
         0x1B => Escape,
         0x20 => Space,
+        0x21 => PageUp,
+        0x22 => PageDown,
+        0x23 => End,
+        0x24 => Home,
         0x25 => ArrowLeft,
         0x26 => ArrowUp,
         0x27 => ArrowRight,
         0x28 => ArrowDown,
+        0x2C => PrintScreen,
+        0x2D => Insert,
+        0x2E => Delete,
         0x10 | 0xA0 => ShiftLeft,
         0xA1 => ShiftRight,
         0x11 | 0xA2 => ControlLeft,
         0xA3 => ControlRight,
+        0x12 | 0xA4 => AltLeft,
+        0xA5 => AltRight,
+        0x5B => SuperLeft,
+        0x5C => SuperRight,
+        0x5D => ContextMenu,
+        0x6A => NumpadMultiply,
+        0x6B => NumpadAdd,
+        0x6D => NumpadSubtract,
+        0x6E => NumpadDecimal,
+        0x6F => NumpadDivide,
+        0x90 => NumLock,
+        0x91 => ScrollLock,
         0x70..=0x7B => [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12][(vk - 0x70) as usize],
+        0x7C..=0x87 => [F13, F14, F15, F16, F17, F18, F19, F20, F21, F22, F23, F24][(vk - 0x7C) as usize],
         0xBA => Semicolon,
         0xBB => Equal,
         0xBC => Comma,
         0xBD => Minus,
         0xBE => Period,
         0xBF => Slash,
+        0xC0 => Backquote,
         0xDB => BracketLeft,
         0xDC => Backslash,
         0xDD => BracketRight,
         0xDE => Quote,
+        0xE2 => IntlBackslash,
         _ => return None,
     })
 }
@@ -258,8 +335,8 @@ impl KeyRepeat {
         if !action.repeats() || self.held.iter().any(|h| h.0 == code) {
             return;
         }
-        // The most specific Windows key code for it, to check it's still down.
-        let vk = (0..=0xFF).rev().find(|&vk| vk_to_keycode(vk) == Some(code)).unwrap_or(0) as i32;
+        // Its Windows key code, to check it's still down.
+        let vk = keycode_to_vk(code);
         let now = Instant::now();
         self.held.push((code, vk, action, now, now));
     }

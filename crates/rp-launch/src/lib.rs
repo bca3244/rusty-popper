@@ -320,25 +320,49 @@ impl Drop for ExitWatch {
     }
 }
 
+/// A Windows program by its full path in System32, so a same-named file in
+/// the current or exe folder is never picked up instead. Falls back to the
+/// bare name (found on PATH).
+pub fn system_exe(name: &str) -> PathBuf {
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        let p = PathBuf::from(root).join("System32").join(name);
+        if p.is_file() {
+            return p;
+        }
+    }
+    PathBuf::from(name)
+}
+
 /// Force-ends processes and everything they started. All are ended at once,
 /// with no console window flashing up.
 fn taskkill(pids: &[u32]) {
-    let children: Vec<Child> = pids
+    let children: Vec<(u32, Child)> = pids
         .iter()
         .filter_map(|pid| {
-            let mut cmd = Command::new("taskkill.exe");
+            let mut cmd = Command::new(system_exe("taskkill.exe"));
             cmd.args(["/F", "/T", "/PID"]).arg(pid.to_string());
-            cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
             #[cfg(windows)]
             {
                 use std::os::windows::process::CommandExt;
                 cmd.creation_flags(CREATE_NO_WINDOW);
             }
-            cmd.spawn().map_err(|e| log::warn!("taskkill: {e}")).ok()
+            cmd.spawn().map_err(|e| log::warn!("taskkill: {e}")).ok().map(|c| (*pid, c))
         })
         .collect();
-    for mut c in children {
-        let _ = c.wait();
+    for (pid, c) in children {
+        let Ok(out) = c.wait_with_output() else { continue };
+        if !out.status.success() {
+            let msg = String::from_utf8_lossy(&out.stderr);
+            let msg = msg.trim();
+            // "not found" just means it had already gone.
+            if !msg.is_empty() && !msg.to_lowercase().contains("not found") {
+                log::warn!("taskkill {pid}: {msg}");
+                if msg.to_lowercase().contains("denied") {
+                    log::warn!("Process {pid} runs as administrator, so Rusty Popper (a normal user program) can't end it. Set the emulator not to run as administrator.");
+                }
+            }
+        }
     }
 }
 
@@ -411,7 +435,13 @@ impl Matcher {
 /// media recorder, say), so the menu can step out of the way.
 pub struct OtherLaunches {
     sys: Option<System>,
+    /// Matchers for the last emulator list seen, with what they were built
+    /// from (building one looks at the disk).
+    matchers: Option<(Vec<EmulatorKey>, Vec<String>, Vec<Matcher>)>,
 }
+
+/// What a [`Matcher`] is built from: an emulator's folder and process name.
+type EmulatorKey = (Option<PathBuf>, Option<String>);
 
 impl Default for OtherLaunches {
     fn default() -> Self {
@@ -421,7 +451,7 @@ impl Default for OtherLaunches {
 
 impl OtherLaunches {
     pub fn new() -> Self {
-        OtherLaunches { sys: System::new().map_err(|e| log::warn!("can't list processes: {e}")).ok() }
+        OtherLaunches { sys: System::new().map_err(|e| log::warn!("can't list processes: {e}")).ok(), matchers: None }
     }
 
     /// The program name of process `pid` if it belongs to one of `emulators`
@@ -433,7 +463,13 @@ impl OtherLaunches {
         let proc = sys.process(p)?;
         let exe = proc.exe().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
         let name = proc.name().to_string_lossy().into_owned();
-        emulators.iter().any(|e| Matcher::new(e, extra_ignored).matches(&exe, &name)).then_some(name)
+        let key: Vec<EmulatorKey> = emulators.iter().map(|e| (e.launch_dir.clone(), e.process_name.clone())).collect();
+        if !self.matchers.as_ref().is_some_and(|(k, x, _)| *k == key && x == extra_ignored) {
+            let built = emulators.iter().map(|e| Matcher::new(e, extra_ignored)).collect();
+            self.matchers = Some((key, extra_ignored.to_vec(), built));
+        }
+        let matchers = &self.matchers.as_ref()?.2;
+        matchers.iter().any(|m| m.matches(&exe, &name)).then_some(name)
     }
 
     /// Whether process `pid` is still running.
@@ -463,7 +499,13 @@ fn named_like(name: &str, prefixes: &[&str]) -> bool {
 /// Running processes whose name starts with one of `prefixes` (lowercase),
 /// oldest first. Never this process itself.
 pub fn processes_named(prefixes: &[&str]) -> Vec<RunningProcess> {
-    let Ok(mut sys) = System::new() else { return Vec::new() };
+    // One process list kept between calls (the phone asks every 2 s).
+    static SYS: Mutex<Option<System>> = Mutex::new(None);
+    let mut guard = SYS.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.is_none() {
+        *guard = System::new().ok();
+    }
+    let Some(sys) = guard.as_mut() else { return Vec::new() };
     sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
     let now = now_secs();
     let mut list: Vec<RunningProcess> = sys
@@ -643,7 +685,11 @@ impl LaunchJob {
             ("DIRROM", s(&self.emulator.roms_dir)),
             ("GAMEFULLNAME", self.game_full_path().display().to_string()),
             ("GAMENAME", file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()),
-            ("GAMEEXT", file.extension().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()),
+            // With its dot, like Delphi's ExtractFileExt (Popper's own), so
+            // "[GAMENAME][GAMEEXT]" gives the file name back.
+            ("GAMEEXT", file.extension().map(|s| format!(".{}", s.to_string_lossy())).unwrap_or_default()),
+            // The folder the game file is in (no trailing backslash).
+            ("GAMEPATH", self.game_full_path().parent().map(|p| p.display().to_string()).unwrap_or_default()),
             ("GAMEFILE", self.game.file_name.clone()),
             ("ROM", o(&self.game.rom)),
             ("ALTEXE", o(&self.game.alt_exe)),
@@ -719,24 +765,8 @@ impl LaunchJob {
         if script.trim().is_empty() {
             return Ok(None);
         }
-        let seq = BAT_SEQ.fetch_add(1, Ordering::Relaxed);
-        let bat = std::env::temp_dir().join(format!("{}{label}-{}-{seq}.bat", rp_db::TEMP_PREFIX, std::process::id()));
-        std::fs::write(&bat, self.batch_body(label, script)).with_context(|| format!("writing {}", bat.display()))?;
         let cwd = self.emulator.launch_dir.clone().unwrap_or_else(|| self.popper_dir.clone());
-        let mut cmd = Command::new("cmd");
-        cmd.arg("/c").arg(&bat).current_dir(&cwd);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-        match cmd.spawn() {
-            Ok(child) => Ok(Some(Script { child, bat, label, started: Instant::now(), ran: None })),
-            Err(e) => {
-                let _ = std::fs::remove_file(&bat);
-                Err(e).with_context(|| format!("running {label} script in {}", cwd.display()))
-            }
-        }
+        start_bat(label, &self.batch_body(label, script), &cwd).map(Some)
     }
 
     /// Runs the post (close) script and waits for it.
@@ -889,6 +919,75 @@ impl LaunchJob {
     }
 }
 
+/// Writes `body` to a temp .bat and starts it hidden in `cwd`.
+fn start_bat(label: &'static str, body: &str, cwd: &Path) -> Result<Script> {
+    let seq = BAT_SEQ.fetch_add(1, Ordering::Relaxed);
+    let bat = std::env::temp_dir().join(format!("{}{label}-{}-{seq}.bat", rp_db::TEMP_PREFIX, std::process::id()));
+    std::fs::write(&bat, body).with_context(|| format!("writing {}", bat.display()))?;
+    let mut cmd = Command::new(system_exe("cmd.exe"));
+    cmd.current_dir(cwd);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Quoted for cmd itself: Rust only quotes paths with spaces, so a
+        // temp folder like C:\Users\R&D\... would otherwise split at the `&`.
+        cmd.raw_arg(format!("/s /c \"\"{}\"\"", bat.display()));
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    cmd.arg("/c").arg(&bat);
+    match cmd.spawn() {
+        Ok(child) => Ok(Script { child, bat, label, started: Instant::now(), ran: None }),
+        Err(e) => {
+            let _ = std::fs::remove_file(&bat);
+            Err(e).with_context(|| format!("running {label} script in {}", cwd.display()))
+        }
+    }
+}
+
+/// The .bat body for one of Popper's Global Config scripts: [STARTDIR]
+/// filled (the only token Popper's global scripts get), CRLF line endings,
+/// UTF-8 switched on when needed.
+fn global_batch_body(popper_dir: &Path, script: &str) -> String {
+    let mut start_dir = popper_dir.display().to_string();
+    if !start_dir.ends_with('\\') {
+        start_dir.push('\\');
+    }
+    let mut out = String::with_capacity(script.len());
+    let mut rest = script;
+    while let Some(at) = rest.to_ascii_lowercase().find("[startdir]") {
+        out.push_str(&rest[..at]);
+        out.push_str(&start_dir);
+        rest = &rest[at + "[startdir]".len()..];
+    }
+    out.push_str(rest);
+    let body = out.replace("\r\n", "\n").replace('\n', "\r\n");
+    if body.is_ascii() {
+        body
+    } else {
+        format!("@chcp 65001 >nul\r\n{body}")
+    }
+}
+
+/// Runs one of Popper's Global Config scripts (its "startup" or "close"
+/// batch) hidden, in Popper's folder, as Popper's menu does when it starts
+/// and closes. With `wait`, waits for it up to that long and then ends it;
+/// without, leaves it running and returns at once.
+pub fn run_global_script(popper_dir: &Path, label: &'static str, script: &str, wait: Option<Duration>) {
+    if script.trim().is_empty() {
+        return;
+    }
+    log::info!("Running Popper's {label} script");
+    match start_bat(label, &global_batch_body(popper_dir, script), popper_dir) {
+        Ok(mut s) => match wait {
+            Some(limit) => s.wait_up_to(limit, || false),
+            // Its .bat is deleted with the other temp files on a later start.
+            None => drop(s),
+        },
+        Err(e) => log::warn!("Popper's {label} script: {e:#}"),
+    }
+}
+
 fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
@@ -971,11 +1070,18 @@ mod tests {
         let j = job();
         let mut unknown = Vec::new();
         let out = j.fill_noting(r#"cd /d "[DIREMU]" & START "" x.exe "[gamename]" [GAMEEXT] [Rom] [ALTEXE]|[STARTDIR]x [NOPE] [a] [open"#, &mut unknown);
-        assert_eq!(out, r#"cd /d "C:\vPinball\VisualPinball" & START "" x.exe "Attack from Mars" vpx afm_113b |C:\vPinball\PinUPSystem\x [NOPE] [a] [open"#);
+        assert_eq!(out, r#"cd /d "C:\vPinball\VisualPinball" & START "" x.exe "Attack from Mars" .vpx afm_113b |C:\vPinball\PinUPSystem\x [NOPE] [a] [open"#);
         assert_eq!(unknown, ["NOPE"]);
+        assert_eq!(j.fill("[GAMENAME][GAMEEXT]"), "Attack from Mars.vpx");
         // The joined path uses the host separator, so only check its ends here.
         let full = j.fill("[GAMEFULLNAME]");
         assert!(full.starts_with(r"C:\vPinball\Tables") && full.ends_with("Attack from Mars.vpx"));
+    }
+
+    #[test]
+    fn global_scripts_get_startdir_in_any_case() {
+        let body = global_batch_body(Path::new(r"C:\vPinball\PinUPSystem"), "cd [STARTDIR]\n[startdir]x [ROM]");
+        assert_eq!(body, "cd C:\\vPinball\\PinUPSystem\\\r\nC:\\vPinball\\PinUPSystem\\x [ROM]");
     }
 
     #[test]

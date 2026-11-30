@@ -327,14 +327,16 @@ impl PopperDb {
     /// Popper's order: DisplayOrder, then PlayDisplay.
     pub fn playlists(&self) -> Result<Vec<Playlist>> {
         let display = if self.has_column("PlayLists", "PlayDisplay") { "PlayDisplay" } else { "NULL" };
+        let order = if self.has_column("PlayLists", "DisplayOrder") { "DisplayOrder, " } else { "" };
         let mut st = self.conn().prepare(&format!(
             "SELECT PlayListID, {display}, PlayName, PlayListType, PlayListSQL, Logo, Visible, PlayListParent FROM PlayLists
-             ORDER BY DisplayOrder, {display}"
+             ORDER BY {order}{display}"
         ))?;
         let rows = st.query_map([], |r| {
             Ok(PlaylistRow {
                 pl: Playlist {
-                    id: r.get(0)?,
+                    // A row without a usable id is dropped below, not the whole list.
+                    id: opt_int(r.get(0)?).unwrap_or(i64::MIN),
                     name: opt_text(r.get(1)?).or_else(|| opt_text(r.get(2).ok()?)).unwrap_or_else(|| "Playlist".into()),
                     sql: if opt_int(r.get(3)?) == Some(1) { opt_text(r.get(4)?) } else { None },
                     logo: opt_text(r.get(5)?),
@@ -344,7 +346,8 @@ impl PopperDb {
                 parent: opt_int(r.get(7)?),
             })
         })?;
-        Ok(shown_playlists(rows.collect::<rusqlite::Result<_>>()?))
+        let rows: Vec<PlaylistRow> = rows.collect::<rusqlite::Result<_>>()?;
+        Ok(shown_playlists(rows.into_iter().filter(|r| r.pl.id != i64::MIN).collect()))
     }
 
     /// GameIDs in a playlist, in Popper's order. SQL playlists run their
@@ -389,6 +392,23 @@ impl PopperDb {
     pub fn menu_rotation(&self) -> Result<i32> {
         let v: rusqlite::types::Value = self.conn().query_row("SELECT ThumbRotate FROM GlobalSettings LIMIT 1", [], |r| r.get(0))?;
         Ok(opt_int(v).unwrap_or(0) as i32)
+    }
+
+    /// Popper's Global Config scripts (GlobalSettings.StartupBatch and
+    /// CloseBatch): run when the menu starts and when it closes. Empty when
+    /// not set or not in this database.
+    pub fn global_scripts(&self) -> (String, String) {
+        let get = |col: &str| -> String {
+            if !self.has_column("GlobalSettings", col) {
+                return String::new();
+            }
+            self.conn()
+                .query_row(&format!("SELECT {col} FROM GlobalSettings LIMIT 1"), [], |r| r.get::<_, rusqlite::types::Value>(0))
+                .ok()
+                .and_then(opt_text)
+                .unwrap_or_default()
+        };
+        (get("StartupBatch"), get("CloseBatch"))
     }
 
     pub fn functions(&self) -> Result<Vec<Function>> {

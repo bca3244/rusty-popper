@@ -110,6 +110,9 @@ fn safe_version(v: &str) -> bool {
 
 /// Asks GitHub for the latest release of `repo` ("owner/name").
 pub fn latest_release(repo: &str) -> Result<Release> {
+    if !valid_repo(repo) {
+        bail!("[update] repo {repo:?} isn't \"owner/name\"");
+    }
     let url = format!("https://api.github.com/repos/{repo}/releases/latest");
     let text = agent()
         .get(&url)
@@ -119,7 +122,19 @@ pub fn latest_release(repo: &str) -> Result<Release> {
         .with_context(|| format!("asking GitHub for {repo}'s latest release"))?
         .body_mut()
         .read_to_string()?;
-    parse_release(&text)
+    let rel = parse_release(&text)?;
+    // Only ever download from this repository's own releases.
+    let from_repo = format!("https://github.com/{repo}/releases/download/").to_lowercase();
+    if !rel.zip_url.to_lowercase().starts_with(&from_repo) {
+        bail!("the release's zip isn't on {repo}'s release page");
+    }
+    Ok(rel)
+}
+
+/// A GitHub "owner/name".
+fn valid_repo(repo: &str) -> bool {
+    let ok = |s: &str| !s.is_empty() && s.len() <= 100 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    matches!(repo.split_once('/'), Some((owner, name)) if ok(owner) && ok(name) && name != "." && name != "..")
 }
 
 fn parse_release(json: &str) -> Result<Release> {
@@ -278,7 +293,10 @@ impl Updater {
 
 /// Unpacks the release zip into `dir`, dropping its top-level folder.
 fn unpack(zip_path: &Path, dir: &Path) -> Result<()> {
+    // Far more than a release unpacks to (about 140 MB).
+    const MAX_UNPACKED: u64 = 1024 * 1024 * 1024;
     let mut zip = zip::ZipArchive::new(std::fs::File::open(zip_path)?)?;
+    let mut total = 0u64;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i)?;
         let Some(name) = entry.enclosed_name() else { continue };
@@ -295,7 +313,10 @@ fn unpack(zip_path: &Path, dir: &Path) -> Result<()> {
             std::fs::create_dir_all(p)?;
         }
         let mut f = std::fs::File::create(&out)?;
-        std::io::copy(&mut entry, &mut f)?;
+        total += std::io::copy(&mut (&mut entry).take(MAX_UNPACKED + 1 - total), &mut f)?;
+        if total > MAX_UNPACKED {
+            bail!("the update unpacks to more than 1 GB");
+        }
     }
     Ok(())
 }
@@ -335,6 +356,18 @@ pub fn apply_and_restart(staged: &Path, exe_dir: &Path, to_version: &str) -> Res
     if !names.iter().any(|n| n.eq_ignore_ascii_case("rusty-popper.exe")) {
         bail!("the update doesn't contain rusty-popper.exe");
     }
+    // Files the update doesn't change (libmpv, mostly) stay where they are:
+    // no 120 MB copy into rollback\ and back. The exe is always swapped.
+    let names: Vec<String> = names
+        .into_iter()
+        .filter(|n| {
+            let same = !n.eq_ignore_ascii_case("rusty-popper.exe") && same_contents(&staged.join(n), &exe_dir.join(n));
+            if same {
+                log::info!("{n} is unchanged; keeping it");
+            }
+            !same
+        })
+        .collect();
     let rollback = exe_dir.join("rollback");
     // The previous update was confirmed (no marker), so its backup can go.
     if rollback.exists() {
@@ -394,6 +427,26 @@ pub fn apply_and_restart(staged: &Path, exe_dir: &Path, to_version: &str) -> Res
         log::error!("Couldn't start the new version: {e}");
     }
     Ok(())
+}
+
+/// Whether two files hold the same bytes (false if either can't be read).
+fn same_contents(a: &Path, b: &Path) -> bool {
+    let (Ok(ma), Ok(mb)) = (std::fs::metadata(a), std::fs::metadata(b)) else { return false };
+    if ma.len() != mb.len() {
+        return false;
+    }
+    let (Ok(fa), Ok(fb)) = (std::fs::File::open(a), std::fs::File::open(b)) else { return false };
+    let (mut ra, mut rb) = (std::io::BufReader::with_capacity(1 << 20, fa), std::io::BufReader::with_capacity(1 << 20, fb));
+    let (mut ba, mut bb) = (vec![0u8; 1 << 16], vec![0u8; 1 << 16]);
+    loop {
+        let Ok(n) = ra.read(&mut ba) else { return false };
+        if n == 0 {
+            return true;
+        }
+        if rb.read_exact(&mut bb[..n]).is_err() || ba[..n] != bb[..n] {
+            return false;
+        }
+    }
 }
 
 /// Puts the files from `rollback\` back and starts the old version. Whatever
@@ -584,6 +637,35 @@ mod tests {
         assert!(rollback(&app, "test").is_err());
         assert!(!on_probation(&app));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unchanged_files_stay_put() {
+        let root = std::env::temp_dir().join(format!("rp-same-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (app, staged) = (root.join("app"), root.join("staged"));
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::create_dir_all(&staged).unwrap();
+        for (d, v) in [(&app, "old"), (&staged, "new")] {
+            std::fs::write(d.join("rusty-popper.exe"), v).unwrap();
+            std::fs::write(d.join("libmpv-2.dll"), "same dll").unwrap();
+        }
+        apply_and_restart(&staged, &app, "9.9.9").unwrap();
+        assert_eq!(std::fs::read_to_string(app.join("rusty-popper.exe")).unwrap(), "new");
+        assert!(app.join("libmpv-2.dll").is_file() && !app.join("rollback").join("libmpv-2.dll").exists());
+        assert!(same_contents(&app.join("libmpv-2.dll"), &staged.join("libmpv-2.dll")));
+        assert!(!same_contents(&app.join("rusty-popper.exe"), &app.join("rollback").join("rusty-popper.exe")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn repo_names_are_checked() {
+        for ok in ["bca3244/rusty-popper", "a.b/c_d-e"] {
+            assert!(valid_repo(ok), "{ok}");
+        }
+        for bad in ["", "x", "a/b/c", "a/..", "/b", "a/", "a b/c", "a/b?x"] {
+            assert!(!valid_repo(bad), "{bad}");
+        }
     }
 
     #[test]

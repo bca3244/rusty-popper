@@ -10,7 +10,7 @@ https://github.com/user-attachments/assets/7c76ca01-8ae6-46bf-acdd-e52e88e5b851
 
 - **Adjustable wheel layout:** start from one of four templates (an arc wheel, a cover flow with sliding videos, minimal with one big logo and its neighbours peeking in at the edges, and vertical with a list of logos down the right edge), then change the wheel size, its position (bottom, left or right), how many wheels show each side and whether the row curves. All in Options → Layout.
 - **Every cabinet screen:** playfield, backglass, DMD, FullDMD and topper all follow the selected game, using Popper's own screen layout and playfield rotation.
-- **Launches through Popper's scripts:** VPX, Future Pinball and others start exactly as they do in Popper. "Launching" and "Exiting" screens mean the desktop never shows.
+- **Launches through Popper's scripts:** each emulator's launch and close scripts from Popper's setup run as they are, with Popper's tokens filled in (`[STARTDIR]`, `[DIREMU]`, `[DIRGAME]`, `[DIRROM]`, `[GAMEFULLNAME]`, `[GAMENAME]`, `[GAMEEXT]`, `[GAMEPATH]`, `[GAMEFILE]`, `[ROM]`, `[ALTEXE]`, `[ALTMODE]`, `[CUSTOM1]` to `[CUSTOM3]`, `[RECMODE]`; any other token is left as it is and noted in the log). Popper's Global Config startup and close scripts run when Rusty Popper starts and quits. "Launching" and "Exiting" screens mean the desktop never shows.
 - **Popper's playlists, exactly as Popper shows them:** it starts in your Home list, and playlists, Go Back and nesting work the same way.
 - **Jump by letter** on the magna-saves, **Game Info / Help cards**, **attract mode**, **menu sounds** from Popper's own sound set, and each game's **Audio media** once the wheel rests on it.
 - **DOF (optional):** cabinet lights, flashers and shakers react to the menu, using your existing DOF config for Popper's menu.
@@ -24,6 +24,22 @@ https://github.com/user-attachments/assets/7c76ca01-8ae6-46bf-acdd-e52e88e5b851
 - Windows 10 or 11, 64-bit
 - PinUP Popper installed and working (Rusty Popper reads its database and media)
 - A graphics card with OpenGL 3.3 or newer
+
+## First run
+
+- **Close PinUP Popper's menu first.** Rusty Popper won't start while `PinUpMenu.exe` is running (it says so on screen), because two menus would fight over the screens and buttons. Setup doesn't offer to start it while Popper's menu is open either.
+- **To leave**, press Esc (or your Exit button) and choose *Exit Rusty Popper*, or press Q to quit at once.
+- **On a desktop PC** rather than a cabinet, the menu takes the keyboard focus back whenever another window gets it, by design, so a cabinet never ends up stuck behind a window. Quit it to use the desktop.
+- **Windows may warn about it.** Rusty Popper isn't code-signed, and it updates itself, ends hung table processes and (if you turn the phone remote on) opens a network port, so SmartScreen or an antivirus may question the installer or the exe. The release files are built by GitHub Actions straight from this repository.
+
+### Tested with
+
+PinUP Popper on a three-screen cabinet (a rotated 4K playfield, plus a 1080p backglass and FullDMD) with Visual Pinball X and Future Pinball. Other screen layouts and emulators should work the same way, since Rusty Popper uses Popper's own setup for them; if something doesn't, please [report it](https://github.com/bca3244/rusty-popper/issues/new?template=bug_report.yml).
+
+### Known limitations
+
+- **Emulators set to run as administrator:** Rusty Popper runs as a normal user, so Windows won't let it end such a program or take the focus back from it. Set the emulator not to run as administrator if you need *Exit* to close a stuck table. The log says so when this happens.
+- **Fonts:** game titles in scripts other than Latin (Japanese, Chinese, Korean...) use the fonts Windows has installed for them.
 
 ## Installation
 
@@ -45,7 +61,7 @@ Setup also adds a Start menu entry and an uninstaller under *Settings → Apps*.
 1. **Download** the latest `rusty-popper-vX-windows-x64.zip` from the [Releases page](https://github.com/bca3244/rusty-popper/releases/latest).
 2. **Unzip** the `rusty-popper` folder somewhere permanent, for example `C:\vPinball\RustyPopper`. It contains:
    - `rusty-popper.exe`, the front end
-   - `libmpv-2.dll`, the video player library it needs (keep it next to the exe)
+   - `libmpv-2.dll`, the video player library it needs (keep it next to the exe), with its licence (`COPYING-GPL-2.0.txt`, `LIBMPV-SOURCE.txt`) and `THIRD-PARTY-NOTICES.html`
    - `rusty-popper.toml`, your settings, and `rusty-popper.example.toml`, which lists every option
    - `Enable-RustyPopperStartup.ps1` and `Disable-RustyPopperStartup.ps1`, for starting at boot
    - `Allow-RustyPopperRemote.ps1`, to let the phone remote through the Windows firewall
@@ -97,11 +113,12 @@ Rusty Popper uses the buttons you set up in **Popper's controller setup**, so yo
 
 **DOF (cabinet lights, flashers, shakers and other toys)** is optional and off until you turn it on in Options. Rusty Popper drives DOF the way Popper's menu does, using the **PinUP Menu** table (ROM `pinupmenu`) from the DOF Config Tool, so your existing config works as it is: flashes for wheel and page moves (`E800`, `E801`, `E804`, `E805`), a random effect (`E901` to `E990`) for each game the wheel stops on, DOF handed to the table while a game runs, and everything off when the menu exits. It uses Popper's DOF bridge (`PinUPDOF.DOFLink`) if it's there, otherwise DOF's own COM object (`DirectOutput.ComObject`, registered for 64-bit). If neither is installed, nothing happens. There's no lighting setup in Rusty Popper itself; change effects in the DOF Config Tool.
 
-**Phone remote** is optional and off until you turn it on in Options. It's a small web page on your home network that shows the game being played (or the one on the wheel) with its rating stars, details and play time, has a **Settings** card with everything in Options (except the phone remote's own switch) plus checking for and installing updates, and has *Exit Rusty Popper*, *Restart Cabinet* and *Shut Down Cabinet* buttons. Each button needs a second tap to confirm. A *Pinball Processes* page lists running VPinball, Future Pinball, PinMAME, PinUP Popper/PuP, dmdext, FlexDMD and B2S backglass processes, with a *Kill* button for each (and *Kill All*) for a table that hangs; Rusty Popper then goes back to the wheel. *Real-time Performance*, below the Settings button, shows how busy each CPU core, the GPU (with its 3D and video-decode engines) and each disk are, and how much memory (RAM) is in use, in all and by Rusty Popper, with the CPU and RAM used by each running program from the Pinball Processes list, refreshed every second, the same numbers as Task Manager. The cabinet only reads these while that page is open on a phone. *Exit* is greyed out while a game is running; *Restart* and *Shut down* close the game properly first (its close script and play statistics), then power off. A small QR code in the top-right corner of the wheel, beside the game counter, opens the page. The address is also shown in Options, on the *Phone Remote* row.
+**Phone remote** is optional and off until you turn it on in Options. **Once it's on, anyone on your network can use it unless you set a PIN**: they can exit games, restart or shut down the cabinet, end pinball processes, change settings and install updates. Set a PIN if your network is shared or has guests on it. It's a small web page on your home network that shows the game being played (or the one on the wheel) with its rating stars, details and play time, has a **Settings** card with everything in Options (except the phone remote's own switch) plus checking for and installing updates, and has *Exit Rusty Popper*, *Restart Cabinet* and *Shut Down Cabinet* buttons. Each button needs a second tap to confirm. A *Pinball Processes* page lists running VPinball, Future Pinball, PinMAME, PinUP Popper/PuP, dmdext, FlexDMD and B2S backglass processes, with a *Kill* button for each (and *Kill All*) for a table that hangs; Rusty Popper then goes back to the wheel. *Real-time Performance*, below the Settings button, shows how busy each CPU core, the GPU (with its 3D and video-decode engines) and each disk are, and how much memory (RAM) is in use, in all and by Rusty Popper, with the CPU and RAM used by each running program from the Pinball Processes list, refreshed every second, the same numbers as Task Manager. The cabinet only reads these while that page is open on a phone. *Exit* is greyed out while a game is running; *Restart* and *Shut down* close the game properly first (its close script and play statistics), then power off. A small QR code in the top-right corner of the wheel, beside the game counter, opens the page. The address is also shown in Options, on the *Phone Remote* row.
 
 - The address is `http://<cabinet's IP>:8642/`. The port stays the same (change it with `port` under `[remote]`). To keep the IP the same too, give the cabinet a fixed address (a DHCP reservation) in your router. Rusty Popper finds its own address, and you can set the one the QR code shows with `address`.
 - Run `Allow-RustyPopperRemote.ps1` once (right-click, *Run with PowerShell*) so Windows Firewall lets phones in. Otherwise Windows may ask the first time, and the question can be hidden behind the cabinet's screens.
-- Only devices on your local network get an answer. For a PIN as well, set `pin` (letters and digits) under `[remote]`; the QR code includes it.
+- Only devices on your local network get an answer, including Tailscale and other VPN addresses in `100.64.0.0/10`. Open it by the IP, by the cabinet's computer name (`http://<computer-name>:8642/`), or by that name with your router's domain (`<computer-name>.fritz.box`, `.lan`, `.home` and so on). Other web sites can't read its answers or send it commands.
+- For a PIN, set `pin` (letters and digits) under `[remote]`; the QR code includes it. The PIN keeps housemates and guests out. It isn't encryption: the page is plain HTTP on your home network and the PIN is in its address. **Never forward port 8642 from your router** to reach the remote from the internet.
 - If Options shows `localhost` as the address, Rusty Popper couldn't work out its address (a network with no internet route, say): set `address` under `[remote]`.
 
 ## Updating
@@ -112,7 +129,7 @@ To install it, go to **Exit → Options → Install Update vX**. Rusty Popper th
 
 1. downloads the release
 2. checks it against the SHA-256 checksum GitHub publishes for it, and refuses it if they don't match
-3. replaces its files all at once, keeping the old ones in `rollback\` (your `rusty-popper.toml` is never touched). If any file can't be replaced, nothing changes.
+3. replaces the files that changed, all at once, keeping the old ones in `rollback\` (your `rusty-popper.toml` is never touched). Files that are the same as before, like the big `libmpv-2.dll` most of the time, are left alone. If any file can't be replaced, nothing changes.
 4. restarts into the new version
 
 If the new version stops with an error during startup, or crashes three starts in a row, the old files are put back and the old version starts again (a start you end yourself, with Exit or a shutdown, doesn't count). Once the new version has run for a minute it counts as good, and the download is cleaned up. `rollback\` keeps the previous version until the next update, so you can also go back by hand by copying its files over. Updates never install during a game.
@@ -131,7 +148,7 @@ To turn the startup check off, set `check = false` under `[update]` in `rusty-po
 | `[launch]` | Extra helper programs to ignore when deciding whether a game is still running |
 | `[paths]` | `popper_dir` (found automatically) and `mpv_dll` |
 | `[attract]` | `enabled`, `idle_secs`, `interval_secs`, `playlist` |
-| `[audio]` | `volume` for the playfield video |
+| `[audio]` | `enabled` and `volume` for the playfield video's sound |
 | `[sound]` | Menu sound effects: `enabled`, `volume`, `dir`; game audio: `game_audio`, `game_audio_volume` |
 | `[dof]` | `enabled`: DOF for the menu, driving lights, flashers, shakers and other toys (default off); `rate_cap_ms`: Rate Cap, the fewest ms between wheel/page pulses (0 = off, up to 500; default 100) |
 | `[remote]` | The phone remote: `enabled` (default off), `port` (8642), and optional `pin` and `address` |
@@ -145,6 +162,9 @@ To turn the startup check off, set `check = false` under `[update]` in `rusty-po
   - `rusty-popper.toml`, when you change Options
   - `last-screen.txt` (where to show an error screen)
   - `update\` while an update downloads (removed once the new version is confirmed), and `rollback\`, which holds the previous version
+  - `cache\logos`, wheel logos ready to draw (up to 512 MB; safe to delete)
+  - `disabled-startup\`, made by `Enable-RustyPopperStartup.ps1` for the Popper Startup shortcuts it moved aside
+- **Windows temp folder:** the filled-in launch scripts (`.bat`) and a copy of the database while it's read. Leftovers from a run that didn't end cleanly are removed at the next start.
 
 Nothing else of Popper's is changed. Rusty Popper notices when the database changes (tables added in Popper's setup or VPin Studio, playlists edited) and picks the changes up without a restart.
 
@@ -154,16 +174,20 @@ Nothing else of Popper's is changed. Rusty Popper notices when the database chan
   - Popper isn't installed where it looked: set `popper_dir` under `[paths]`.
   - `libmpv-2.dll` isn't next to the exe.
 - **A game launches but Rusty Popper doesn't come back:** a helper program from the emulator's folder may still be running. Add it to `ignore_processes` under `[launch]`.
-- **Buttons do the wrong thing:** they come from Popper's controller setup, so fix them there (PinUP Popper Setup → Controller Setup).
+- **Buttons do the wrong thing:** they come from Popper's controller setup, so fix them there (PinUP Popper Setup → Controller Setup). Keyboard keys follow your keyboard layout (AZERTY, QWERTZ...); a key Rusty Popper doesn't know is named in the log.
+- **Exit doesn't close a stuck table:** if the emulator runs as administrator, Rusty Popper (a normal program) isn't allowed to end it. See [Known limitations](#known-limitations).
+- **The phone remote page doesn't open:** check that `Allow-RustyPopperRemote.ps1` was run, that the phone is on the same network (not a guest network), and, with a VPN on the cabinet, set `address` under `[remote]` to the cabinet's home-network IP.
 
 Still stuck? [Report a bug](https://github.com/bca3244/rusty-popper/issues/new?template=bug_report.yml) with your `rusty-popper.log`. What changed in each version is in the [changelog](CHANGELOG.md).
 
 ## Building from source
 
 ```
-cargo build --release
-cargo test
+cargo build --release -p rusty-popper
+cargo test --workspace
 ```
+
+Releases are built by the [Release workflow](.github/workflows/release.yml) when a version tag is pushed.
 
 The app is Windows-only and needs Rust stable with the MSVC toolchain. At run time it needs `libmpv-2.dll` from the `mpv-dev-x86_64` build of zhongfly/mpv-winbuild. The DLL is loaded at run time, so building needs no import library. You can point to it with `[paths] mpv_dll`, the `RUSTY_POPPER_MPV` environment variable, or `--mpv PATH`.
 
@@ -221,8 +245,17 @@ crates/
   rp-launch/  emulator launch/post scripts, process tracking
 ```
 
-Rusty Popper is not affiliated with or endorsed by nailbuster / PinUP Popper.
+Rusty Popper is not affiliated with or endorsed by nailbuster / PinUP Popper. It was written with a lot of help from an AI assistant (Claude).
+
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). To report a security problem privately, see [SECURITY.md](SECURITY.md).
 
 ## License
 
-Dual-licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+Rusty Popper's own code is dual-licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+
+### Bundled software
+
+The releases also include:
+
+- **`libmpv-2.dll`**, the [mpv](https://mpv.io/) video player library (mpv v0.42.0-200-g7f505de18, the `mpv-dev-x86_64` build from [zhongfly/mpv-winbuild](https://github.com/zhongfly/mpv-winbuild), made with [mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake)). It is a GPL build (it includes FFmpeg, x264, x265, rubberband and more), licensed under the [GNU GPL, version 2 or later](licenses/COPYING-GPL-2.0.txt). Where libmpv is concerned, the download as a whole is distributed under those GPL terms. Where to get its source, and a written offer for it, are in [`LIBMPV-SOURCE.txt`](licenses/LIBMPV-SOURCE.txt), which ships next to the DLL.
+- **The Rust crates** built into `rusty-popper.exe` (MIT, Apache-2.0, BSD, ISC, Zlib and similar licences) and SQLite (public domain). Their licence texts are in `THIRD-PARTY-NOTICES.html`, generated with [cargo-about](https://github.com/EmbarkStudios/cargo-about) for each release.

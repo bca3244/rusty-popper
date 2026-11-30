@@ -316,6 +316,11 @@ fn run() -> Result<()> {
             log::warn!("Rusty Popper is already running; this copy exits{}", if found { " (brought the running one forward)" } else { "" });
             return Ok(());
         }
+        // Two front ends would fight over the screens and buttons.
+        if popper_menu_running() {
+            win::release_instance();
+            bail!("PinUP Popper's menu (PinUpMenu.exe) is running. Close it first, or turn off its start at boot, then start Rusty Popper again.");
+        }
         match updater::start_probation(&exe_dir()) {
             updater::Probation::GiveUp => {
                 // The previous version starts now: let it take over.
@@ -366,6 +371,10 @@ fn run() -> Result<()> {
     log::info!("Playlists: {}", lib.playlists.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", "));
     log::info!("DB: {} visible emulators, {} games on the wheel", lib.emulator_count, lib.game_count);
     log::info!("Input: {}", bindings.describe());
+    // Popper's Global Config startup script, as Popper's menu runs it (not
+    // again when the menu restarts itself).
+    let run_global = ui_run && args.restarted == 0 && !args.dry_run;
+    let startup_script = lib.global_scripts.0.clone();
 
     if args.list {
         for it in &lib.items[..lib.game_count] {
@@ -398,7 +407,12 @@ fn run() -> Result<()> {
     // Where Popper shows the info / help cards (used to pick which of our screens draws them).
     let card_screen = |slot: Slot| all_screens.iter().find(|s| s.slot == slot && s.width > 0 && s.height > 0).cloned();
     let card_screens = (card_screen(Slot::GameInfo), card_screen(Slot::GameHelp));
-    let screens: Vec<Screen> = all_screens.into_iter().filter(|s| LIVE.contains(&s.slot) && s.width > 0 && s.height > 0).collect();
+    for s in all_screens.iter().filter(|s| s.off && s.slot != Slot::PlayField && LIVE.contains(&s.slot)) {
+        log::info!("  {:?} is switched off in Popper's screen setup; not shown", s.slot);
+    }
+    // Screens switched off in Popper get no window (a 2-screen cabinet's
+    // leftover Topper/DMD rectangles would otherwise cover the others).
+    let screens: Vec<Screen> = all_screens.into_iter().filter(|s| LIVE.contains(&s.slot) && s.width > 0 && s.height > 0 && (!s.off || s.slot == Slot::PlayField)).collect();
     if !screens.iter().any(|s| s.slot == Slot::PlayField) {
         bail!("PinUpPlayer.ini has no PlayField screen");
     }
@@ -510,10 +524,19 @@ fn run() -> Result<()> {
         let replacing = args.restarted > 0 || PROBATION_ACTIVE.load(Ordering::Relaxed);
         app.set_remote(true, if replacing { Duration::from_secs(4) } else { Duration::ZERO });
     }
+    if run_global {
+        rp_launch::run_global_script(&popper, "startup", &startup_script, None);
+    }
     MENU_UP.store(true, Ordering::Relaxed);
     MENU_RAN.store(true, Ordering::Relaxed);
     let ran = event_loop.run_app(&mut app);
     MENU_UP.store(false, Ordering::Relaxed);
+    // Popper's close script, unless the menu is about to start again. The
+    // windows go first, so nothing sits frozen on screen while it runs.
+    if !app.restart && !app.lib.global_scripts.1.trim().is_empty() {
+        drop(app.gfx.take());
+        rp_launch::run_global_script(&popper, "close", &app.lib.global_scripts.1, Some(CLOSE_SCRIPT_LIMIT));
+    }
     ran?;
     if app.restart {
         // Declined (too many in a row): the error screen says what went wrong.
@@ -524,6 +547,14 @@ fn run() -> Result<()> {
         None => Ok(()),
     }
 }
+
+/// Whether PinUP Popper's own menu is running.
+fn popper_menu_running() -> bool {
+    rp_launch::processes_named(&["pinupmenu"]).iter().any(|p| p.name.eq_ignore_ascii_case("PinUpMenu.exe"))
+}
+
+/// The longest Popper's Global Config close script may run.
+pub(crate) const CLOSE_SCRIPT_LIMIT: Duration = Duration::from_secs(15);
 
 /// `rusty-popper.exe --error-screen <title> <text>`: only shows the error screen.
 const ERROR_SCREEN_ARG: &str = "--error-screen";
@@ -981,7 +1012,7 @@ fn power(flag: &str) -> Result<()> {
     use std::os::windows::process::CommandExt;
     // No console window flashing up. shutdown.exe only hands the request
     // over, so waiting for it is quick.
-    let status = std::process::Command::new("shutdown")
+    let status = std::process::Command::new(rp_launch::system_exe("shutdown.exe"))
         .args([flag, "/f", "/t", "0"])
         .creation_flags(rp_launch::CREATE_NO_WINDOW)
         .status()
@@ -1219,7 +1250,7 @@ mod tests {
 
     #[test]
     fn a_second_copy_looks_for_the_playfield_title() {
-        let pf = Screen { slot: Slot::PlayField, x: 0, y: 0, width: 1920, height: 1080, rotation: 0, volume: 100 };
+        let pf = Screen { slot: Slot::PlayField, x: 0, y: 0, width: 1920, height: 1080, rotation: 0, volume: 100, off: false };
         assert_eq!(window_attrs(&pf).title, win::PLAYFIELD_TITLE);
     }
 
