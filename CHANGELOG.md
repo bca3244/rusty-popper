@@ -2,6 +2,12 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.3.2] - 2026-12-01
+
+### Changed
+- Updated Rust dependencies: `zip` 9.9.0 (stricter checks when reading a zip, used by the updater), `toml` 1.2.3 and `toml_edit` 0.25.21 (parser recursion limit now covers keys), and `anyhow` 1.0.105.
+- The build and release workflows use the current GitHub Actions (`actions/checkout` v7, `upload-artifact` v7, `download-artifact` v8).
+
 ## [0.3.1] - 2026-12-01
 
 ### Changed
