@@ -113,7 +113,7 @@ pub enum Command {
 /// The Options settings, for the page's Settings card.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct SettingsView {
-    /// The layout template, and the layout (Options → Layout).
+    /// The wheel style, and the layout (Options → Layout).
     pub style: &'static str,
     pub size: u32,
     pub size_choices: &'static [u32],
@@ -123,7 +123,7 @@ pub struct SettingsView {
     pub spacing: u32,
     pub spacing_choices: &'static [u32],
     pub arc: bool,
-    /// The layout differs from the template's.
+    /// The layout differs from the style's defaults.
     pub layout_changed: bool,
     pub attract: bool,
     pub attract_idle: u64,

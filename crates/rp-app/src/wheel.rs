@@ -1,4 +1,4 @@
-//! Game wheel state and drawing (arc, cover flow, minimal and vertical), drawn with
+//! Game wheel state and drawing (wheel and cover flow, in any layout), drawn with
 //! femtovg over the playfield video. Layout numbers are in a 1080-px-tall
 //! design space (matching the Wheel Style Lab mockup) and scaled to the screen.
 
@@ -142,7 +142,7 @@ impl Wheel {
 
 /// Everything the wheel needs to draw one frame.
 pub struct Frame<'a> {
-    /// The layout template (Cover flow draws turned covers, Minimal stays plain).
+    /// The wheel style (Cover Flow draws turned covers).
     pub style: WheelStyle,
     pub layout: Layout,
     pub wheel: &'a Wheel,
@@ -352,8 +352,6 @@ struct Track {
     pos: WheelPosition,
     /// Cover flow's turned covers rather than flat logos.
     covers: bool,
-    /// Minimal: no glow and a lighter shade, so more video shows.
-    plain: bool,
     arc: bool,
     /// The main wheel's box.
     bw: f32,
@@ -387,9 +385,8 @@ impl Track {
         // The wheels' size along the row. Along the bottom most wheel images
         // are round or a little wide, narrower than the box: space them for
         // that (a very wide one may overlap its neighbour a little). Covers
-        // and Minimal (neighbours at the screen edges) keep the box width.
-        let plain = style == WheelStyle::Minimal;
-        let e = if side_row { bh } else if covers || plain { bw } else { (bw + bh) / 2.0 };
+        // keep the box width.
+        let e = if side_row { bh } else if covers { bw } else { (bw + bh) / 2.0 };
         // Exactly as many wheels as asked for: more than fit overlap or run
         // off the screen, which is the owner's choice.
         let (first, next) = if covers {
@@ -417,7 +414,7 @@ impl Track {
             WheelPosition::Right => (vw - inset, (lo + hi) / 2.0),
             WheelPosition::Left => (inset, (lo + hi) / 2.0),
         };
-        Track { pos: layout.position, covers, plain, arc: layout.arc, bw, bh, cx, cy, first, next, side, half, vw, e }
+        Track { pos: layout.position, covers, arc: layout.arc, bw, bh, cx, cy, first, next, side, half, vw, e }
     }
 
     fn side_row(&self) -> bool {
@@ -473,7 +470,7 @@ impl Track {
 /// The darkening behind the row of wheels.
 fn draw_shade(cv: &mut Cv, vw: f32, dh: f32, t: &Track) {
     let c = |a: f32| Color::rgbaf(0.016, 0.024, 0.04, a);
-    let a = if t.plain { 0.45 } else { 0.6 };
+    let a = 0.6;
     let mut p = Path::new();
     match t.pos {
         WheelPosition::Bottom => {
@@ -523,9 +520,7 @@ fn draw_track(cv: &mut Cv, t: &Track, f: &Frame) {
     }
     let sel_aspect = sel.logo.as_ref().map_or(PLACEHOLDER_ASPECT, |l| l.aspect);
     let (sel_w, sel_h) = t.logo_size(sel_aspect, 0.0, t.cx);
-    if !t.plain {
-        slot_glow(cv, t.cx, t.cy, sel_w.max(t.bh) * 0.85, t.bh * 0.75, hue, 0.6 + 0.4 * near);
-    }
+    slot_glow(cv, t.cx, t.cy, sel_w.max(t.bh) * 0.85, t.bh * 0.75, hue, 0.6 + 0.4 * near);
     // A side row marks the selection with a thin accent bar on its inner side.
     if t.side_row() {
         let bx = if t.pos == WheelPosition::Right { t.cx - sel_w / 2.0 - 30.0 } else { t.cx + sel_w / 2.0 + 24.0 };
@@ -553,8 +548,8 @@ fn draw_track(cv: &mut Cv, t: &Track, f: &Frame) {
             let alpha = clamp(1.3 - a * 0.2, 0.0, 1.0) * fade;
             draw_cover(cv, e, w, h, d, alpha, t.side_row(), reflect, f.fonts);
         } else {
-            // Side wheels are dimmer, Minimal's more so (it keeps the video clear).
-            let dimmer = if t.plain { 0.3 } else { 0.8 };
+            // Side wheels are dimmer.
+            let dimmer = 0.8;
             let alpha = clamp(1.2 - a * 0.2, 0.0, 1.0) * (1.0 - (1.0 - dimmer) * a.min(1.0)) * fade;
             draw_logo(cv, e, w, h, alpha, (1.0 - a * 1.6).max(0.0), f.fonts);
         }
@@ -941,7 +936,7 @@ mod tests {
     fn every_layout_keeps_the_main_wheel_on_screen() {
         use crate::settings::{SIZE_CHOICES, SPACING_CHOICES, MAX_SIDE_WHEELS};
         for (vw, dh) in [(1080.0, 1920.0), (1920.0, 1080.0)] {
-            for style in [WheelStyle::Arc, WheelStyle::Flow, WheelStyle::Minimal, WheelStyle::Vertical] {
+            for style in [WheelStyle::Wheel, WheelStyle::Flow] {
                 for position in [WheelPosition::Bottom, WheelPosition::Left, WheelPosition::Right] {
                     for &size in SIZE_CHOICES {
                         for side_wheels in 0..=MAX_SIDE_WHEELS {
@@ -969,11 +964,11 @@ mod tests {
 
     #[test]
     fn arc_fits_two_wheels_each_side_on_the_cabinet() {
-        // Portrait playfield, Arc template at its own size and at 100%:
-        // the second wheel's centre is on screen.
-        for size in [WheelStyle::Arc.template().size, 100] {
-            let l = Layout { size, ..WheelStyle::Arc.template() };
-            let t = Track::new(1080.0, 1920.0, l, WheelStyle::Arc);
+        // Portrait playfield, the Wheel's defaults at its own size and at
+        // 100%: the second wheel's centre is on screen.
+        for size in [WheelStyle::Wheel.defaults().size, 100] {
+            let l = Layout { size, ..WheelStyle::Wheel.defaults() };
+            let t = Track::new(1080.0, 1920.0, l, WheelStyle::Wheel);
             let (x, _, _) = t.place(2.0);
             assert!(x <= 1080.0 - 40.0, "Arc at {size}%: second wheel at {x}");
         }

@@ -2,7 +2,7 @@
 # Buttons come from Pinup Popper's controller setup; most options can be
 # changed in the app (Exit -> Options).
 [wheel]
-style = "arc"
+style = "wheel"
 
 [attract]
 enabled = true

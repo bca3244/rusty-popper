@@ -3,7 +3,7 @@
 //!
 //! Usage:
 //!   rusty-popper [--popper DIR] [--mpv PATH\libmpv-2.dll] [--game TEXT]
-//!                [--wheel arc|flow|minimal|vertical] [--seconds N] [--list] [--dry-run]
+//!                [--wheel wheel|flow] [--seconds N] [--list] [--dry-run]
 //!                [--print-launch]
 //!
 //! Browse with Left/Right (or Popper's bound buttons), W switches wheel style,
@@ -166,7 +166,7 @@ fn parse_args() -> Result<Args> {
             "--game" => a.game = Some(val()?),
             "--wheel" => {
                 let v = val()?;
-                a.wheel = Some(WheelStyle::parse(&v).ok_or_else(|| anyhow!("--wheel must be arc, flow, minimal or vertical, not {v}"))?);
+                a.wheel = Some(WheelStyle::parse(&v).ok_or_else(|| anyhow!("--wheel must be wheel or flow, not {v}"))?);
             }
             "--seconds" => a.seconds = Some(val()?.parse()?),
             "--restarted" => a.restarted = val()?.parse()?,
@@ -339,9 +339,9 @@ fn run() -> Result<()> {
         }
     }
     let settings = Settings::load(&exe_dir().join("rusty-popper.toml"));
-    let style = args.wheel.unwrap_or(settings.wheel.style);
-    // --wheel picks a template, with its own layout (the saved one if it's the saved template).
-    let layout = if style == settings.wheel.style { settings.wheel.layout() } else { style.template() };
+    let style = args.wheel.unwrap_or(settings.wheel.style());
+    // --wheel picks a style, with its defaults (the saved layout if it's the saved style).
+    let layout = if style == settings.wheel.style() { settings.wheel.layout() } else { style.defaults() };
     let found = discover::find_popper(args.popper.clone(), settings.paths.popper_dir.clone())?;
     let popper = found.dir;
 
@@ -927,7 +927,7 @@ enum DofRow {
 /// The rows of Options → Layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LayoutRow {
-    Template,
+    Style,
     Size,
     Position,
     SideWheels,
@@ -936,7 +936,7 @@ enum LayoutRow {
     Reset,
     Back,
 }
-const LAYOUT_ROWS: &[LayoutRow] = &[LayoutRow::Template, LayoutRow::Size, LayoutRow::Position, LayoutRow::SideWheels, LayoutRow::Spacing, LayoutRow::Arc, LayoutRow::Reset, LayoutRow::Back];
+const LAYOUT_ROWS: &[LayoutRow] = &[LayoutRow::Style, LayoutRow::Size, LayoutRow::Position, LayoutRow::SideWheels, LayoutRow::Spacing, LayoutRow::Arc, LayoutRow::Reset, LayoutRow::Back];
 
 /// The rows of Options → Sound (see `App::sound_rows`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -993,7 +993,7 @@ enum MenuKind {
     Attract,
     /// Options → Sound: every volume and sound setting.
     Sound,
-    /// Options → Layout: the wheel's template, size, position, side wheels and arc.
+    /// Options → Layout: the wheel's style, size, position, side wheels and arc.
     Layout,
     /// Options → DOF: on/off and its Rate Cap.
     Dof,
@@ -1048,7 +1048,7 @@ struct App {
     keyboard_quit: bool,
     joy_needs_focus: bool,
     ignore_processes: Vec<String>,
-    /// The layout template, and the layout as changed from it.
+    /// The wheel style, and the layout as changed from its defaults.
     style: WheelStyle,
     layout: Layout,
     start: usize,

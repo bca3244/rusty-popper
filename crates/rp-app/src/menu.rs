@@ -175,30 +175,30 @@ impl App {
         LAYOUT_ROWS
             .iter()
             .map(|row| match row {
-                LayoutRow::Template if l != self.style.template() => format!("Template: {} (Changed)", self.style.label()),
-                LayoutRow::Template => format!("Template: {}", self.style.label()),
+                LayoutRow::Style if l != self.style.defaults() => format!("Style: {} (Changed)", self.style.label()),
+                LayoutRow::Style => format!("Style: {}", self.style.label()),
                 LayoutRow::Size => format!("Wheel Size: {}%", l.size),
                 LayoutRow::Position => format!("Position: {}", l.position.label()),
                 LayoutRow::SideWheels => format!("Wheels Each Side: {}", l.side_wheels),
                 LayoutRow::Spacing => format!("Wheel Spacing: {}%", l.spacing),
                 LayoutRow::Arc => format!("Arc: {}", if l.arc { "On" } else { "Off" }),
-                LayoutRow::Reset => "Reset to Template".to_string(),
+                LayoutRow::Reset => "Reset to Defaults".to_string(),
                 LayoutRow::Back => "Back".to_string(),
             })
             .collect()
     }
 
-    /// Switches to the next layout template, which resets the layout to it.
-    pub(crate) fn next_template(&mut self) {
+    /// Switches to the other wheel style, with that style's default layout.
+    pub(crate) fn next_style(&mut self) {
         self.style = self.style.toggled();
-        self.layout = self.style.template();
+        self.layout = self.style.defaults();
     }
 
     /// Cycles the value on Options → Layout row `row`, applies it, and saves it.
     pub(crate) fn change_layout(&mut self, row: LayoutRow) {
         let l = &mut self.layout;
         match row {
-            LayoutRow::Template => self.next_template(),
+            LayoutRow::Style => self.next_style(),
             LayoutRow::Size => {
                 let i = settings::SIZE_CHOICES.iter().position(|&c| c > l.size).unwrap_or(0);
                 l.size = settings::SIZE_CHOICES[i];
@@ -210,7 +210,7 @@ impl App {
                 l.spacing = settings::SPACING_CHOICES[i];
             }
             LayoutRow::Arc => l.arc = !l.arc,
-            LayoutRow::Reset => self.layout = self.style.template(),
+            LayoutRow::Reset => self.layout = self.style.defaults(),
             LayoutRow::Back => return,
         }
         self.save_settings();
@@ -450,7 +450,7 @@ impl App {
             spacing: self.layout.spacing,
             spacing_choices: settings::SPACING_CHOICES,
             arc: self.layout.arc,
-            layout_changed: self.layout != self.style.template(),
+            layout_changed: self.layout != self.style.defaults(),
             attract: self.attract.enabled,
             attract_idle: self.attract.idle_secs,
             attract_interval: self.attract.interval_secs,
@@ -503,17 +503,17 @@ impl App {
             self.end_attract();
         }
         match key {
-            // Picking a template resets the layout to it, as on the cabinet.
+            // Picking a style resets the layout to its defaults, as on the cabinet.
             "style" => {
                 self.style = WheelStyle::parse(value).ok_or_else(bad)?;
-                self.layout = self.style.template();
+                self.layout = self.style.defaults();
             }
             "size" => self.layout.size = value.parse::<u32>().ok().filter(|v| settings::SIZE_CHOICES.contains(v)).ok_or_else(bad)?,
             "position" => self.layout.position = WheelPosition::parse(value).ok_or_else(bad)?,
             "side_wheels" => self.layout.side_wheels = value.parse::<u32>().ok().filter(|v| *v <= settings::MAX_SIDE_WHEELS).ok_or_else(bad)?,
             "spacing" => self.layout.spacing = value.parse::<u32>().ok().filter(|v| settings::SPACING_CHOICES.contains(v)).ok_or_else(bad)?,
             "arc" => self.layout.arc = on()?,
-            "layout_reset" => self.layout = self.style.template(),
+            "layout_reset" => self.layout = self.style.defaults(),
             "attract" => self.attract.enabled = on()?,
             "attract_idle" => self.attract.idle_secs = choice(ATTRACT_IDLE_CHOICES)?,
             "attract_interval" => self.attract.interval_secs = choice(ATTRACT_INTERVAL_CHOICES)?,
@@ -765,7 +765,7 @@ impl App {
             // Saved like the Options row, so a later save of any other
             // setting (here or from the phone) doesn't save it by surprise.
             ToggleStyle => {
-                self.next_template();
+                self.next_style();
                 self.save_settings();
             }
             Start => {
