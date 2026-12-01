@@ -4,7 +4,7 @@ A fast, sleek alternate front end for [PinUP Popper](https://www.nailbuster.com/
 
 Rusty Popper replaces **PinUpMenu.exe** only. Everything else stays as Popper set it up: your tables, media, playlists, button setup, emulator launch scripts, PinUP Player, B2S and DOF. You can switch back to Popper at any time.
 
-https://github.com/user-attachments/assets/7c76ca01-8ae6-46bf-acdd-e52e88e5b851
+https://github.com/user-attachments/assets/4efe295f-fe16-4aba-af7f-79a80fd171b3
 
 ## Features
 
