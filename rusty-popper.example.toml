@@ -2,8 +2,8 @@
 # Most of these can also be changed in the app: Exit -> Options.
 
 [wheel]
-style = "arc"          # layout template: "arc", "flow", "minimal" or "vertical"; W cycles at runtime
-# Options → Layout. Leave these out to use the template's values.
+style = "wheel"        # "wheel" (flat logos, arc on) or "flow" (cover flow, arc off); W switches at runtime
+# Options → Layout. Leave these out to use the style's defaults.
 # size = 80            # main wheel size, percent: 60 to 150 in steps of 10
 # position = "bottom"  # "bottom", "left" or "right"
 # side_wheels = 2      # wheels shown each side of the main one, 0 to 5

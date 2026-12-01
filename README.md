@@ -8,7 +8,7 @@ https://github.com/user-attachments/assets/7c76ca01-8ae6-46bf-acdd-e52e88e5b851
 
 ## Features
 
-- **Adjustable wheel layout:** start from one of four templates (an arc wheel, a cover flow with sliding videos, minimal with one big logo and its neighbours peeking in at the edges, and vertical with a list of logos down the right edge), then change the wheel size, its position (bottom, left or right), how many wheels show each side and whether the row curves. All in Options → Layout.
+- **Adjustable wheel layout:** pick a style (Wheel, flat logos on a curved row, or Cover Flow, turned covers with sliding videos), then change the wheel size, its position (bottom, left or right), how many wheels show each side, the spacing and whether the row curves, to build whatever look you like. All in Options → Layout.
 - **Every cabinet screen:** playfield, backglass, DMD, FullDMD and topper all follow the selected game, using Popper's own screen layout and playfield rotation.
 - **Launches through Popper's scripts:** each emulator's launch and close scripts from Popper's setup run as they are, with Popper's tokens filled in (`[STARTDIR]`, `[DIREMU]`, `[DIRGAME]`, `[DIRROM]`, `[GAMEFULLNAME]`, `[GAMENAME]`, `[GAMEEXT]`, `[GAMEPATH]`, `[GAMEFILE]`, `[ROM]`, `[ALTEXE]`, `[ALTMODE]`, `[CUSTOM1]` to `[CUSTOM3]`, `[RECMODE]`; any other token is left as it is and noted in the log). Popper's Global Config startup and close scripts run when Rusty Popper starts and quits. "Launching" and "Exiting" screens mean the desktop never shows.
 - **Popper's playlists, exactly as Popper shows them:** it starts in your Home list, and playlists, Go Back and nesting work the same way.
@@ -89,7 +89,7 @@ Rusty Popper uses the buttons you set up in **Popper's controller setup**, so yo
 | List Next / List Prior | | P | Jump to the playlist wheels |
 | Menu Return | | Backspace | Go back up one playlist level (or close a menu) |
 | Home Menu | | | Go back to the Home list |
-| | | W | Switch layout template (arc, cover flow, minimal, vertical) |
+| | | W | Switch wheel style (Wheel, Cover Flow) |
 | | | Q | Quit at once (can be turned off) |
 
 **While a game runs**, Popper's *Exit Emulators* button closes it with the emulator's own close script, just like Popper. If the table is stuck and doesn't close, press Exit again to end it at once instead of waiting 20 seconds. If a game doesn't start at all, the wheel says so for a few seconds.
@@ -104,7 +104,7 @@ Rusty Popper uses the buttons you set up in **Popper's controller setup**, so yo
 
 **Options** (Exit → Options) change things on the spot and save them. A fresh install starts with the arc wheel, attract mode after 3 minutes idle (12 seconds per game), video volume 50, sound effects 30 and game audio 50.
 
-- **Layout ›**, a submenu for how the wheel looks. *Template* picks Arc, Cover Flow, Minimal or Vertical and resets the rest to that template's values (the row says *(Changed)* once you've changed any of them). *Wheel Size* (60% to 150%), *Position* (Bottom, Left or Right), *Wheels Each Side* (0 to 5), *Wheel Spacing* (50% to 200%) and *Arc* (curve the row round a big wheel off the screen edge) can then be changed one by one. *Reset to Template* puts them back. You always get exactly the number of wheels you set; more than fit will overlap or run off the screen edge. W on a keyboard cycles the templates, which resets the layout too.
+- **Layout ›**, a submenu for how the wheel looks. *Style* picks Wheel (flat logos, arc on) or Cover Flow (turned covers, arc off) and sets the rest to that style's defaults (the row says *(Changed)* once you've changed any of them). *Wheel Size* (60% to 150%), *Position* (Bottom, Left or Right), *Wheels Each Side* (0 to 5), *Wheel Spacing* (50% to 200%) and *Arc* (curve the row round a big wheel off the screen edge) can then be changed one by one. *Reset to Defaults* puts them back to the style's defaults. You always get exactly the number of wheels you set; more than fit will overlap or run off the screen edge. W on a keyboard switches the style, which resets the layout too.
 - **Attract Mode ›**, a submenu with attract mode on or off, how long until it starts, how long it stays on each game, and which playlist it shows (Current, or any playlist)
 - **Sound ›**, a submenu with video sound, sound effects and game audio, each on or off with its own volume (a volume only shows while its sound is on). Game audio is the game's Popper Audio media (`POPMedia\<emulator>\Audio`), looped once the wheel rests on it for about a second. *Back* in either submenu returns to Options.
 - **DOF ›**, a submenu with DOF on or off (off by default; see below) and, while it's on, its **Rate Cap**: the fewest ms between wheel/page pulses, Off or 50 to 500 ms (default 100)
@@ -142,7 +142,7 @@ To turn the startup check off, set `check = false` under `[update]` in `rusty-po
 
 | Section | What's in it |
 |---|---|
-| `[wheel]` | `style` (the layout template): `"arc"`, `"flow"`, `"minimal"` or `"vertical"`; `size` (60 to 150), `position` (`"bottom"`, `"left"`, `"right"`), `side_wheels` (0 to 5), `spacing` (50 to 200), `arc` (true/false), each defaulting to the template's value |
+| `[wheel]` | `style`: `"wheel"` (the default) or `"flow"`; `size` (60 to 150), `position` (`"bottom"`, `"left"`, `"right"`), `side_wheels` (0 to 5), `spacing` (50 to 200), `arc` (true/false), each defaulting to the style's value |
 | `[playfield]` | `ui_rotation`: turn the menu to face the player (default: Popper's own setting) |
 | `[input]` | Extra joystick buttons, whether buttons need focus, the Q quit key |
 | `[launch]` | Extra helper programs to ignore when deciding whether a game is still running |
@@ -225,7 +225,7 @@ crates/
     session.rs    a game session: launch, the Launching/Exiting screens, the exit button
     reload.rs     following database changes, keeping the keyboard focus
     library.rs    games and playlists as read from Popper
-    wheel.rs      the wheel layout (row of wheels, templates' looks), info text and menus
+    wheel.rs      the wheel layout (row of wheels, both styles' looks), info text and menus
     video.rs      offscreen video targets and the cover-flow slide
     mpv.rs        minimal libmpv binding, loaded at run time
     assets.rs     background loading of wheel logos

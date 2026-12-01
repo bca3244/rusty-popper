@@ -2,8 +2,8 @@
 //!
 //! ```toml
 //! [wheel]
-//! style = "arc"   # layout template: "arc", "flow", "minimal" or "vertical"
-//! # Options → Layout; each defaults to the template's value.
+//! style = "wheel" # "wheel" (flat logos) or "flow" (cover flow)
+//! # Options → Layout; each defaults to the style's value.
 //! # size = 80          # main wheel size, percent (60-150)
 //! # position = "bottom" # or "left", "right"
 //! # side_wheels = 2    # wheels shown each side of the main one (0-5)
@@ -54,54 +54,81 @@
 use serde::Deserialize;
 use std::path::Path;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
+/// The wheel style (Options → Layout → Style): flat logos or turned covers.
+/// Everything else about the layout is set row by row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WheelStyle {
     #[default]
-    Arc,
+    Wheel,
     Flow,
-    Minimal,
-    Vertical,
 }
 
 impl WheelStyle {
-    /// The next style in the Options cycle.
+    /// The other style (Options cycle, W key).
     pub fn toggled(self) -> Self {
         match self {
-            WheelStyle::Arc => WheelStyle::Flow,
-            WheelStyle::Flow => WheelStyle::Minimal,
-            WheelStyle::Minimal => WheelStyle::Vertical,
-            WheelStyle::Vertical => WheelStyle::Arc,
+            WheelStyle::Wheel => WheelStyle::Flow,
+            WheelStyle::Flow => WheelStyle::Wheel,
         }
     }
 
     /// The name in rusty-popper.toml.
     pub fn key(self) -> &'static str {
         match self {
-            WheelStyle::Arc => "arc",
+            WheelStyle::Wheel => "wheel",
             WheelStyle::Flow => "flow",
-            WheelStyle::Minimal => "minimal",
-            WheelStyle::Vertical => "vertical",
         }
     }
 
     /// The name in Options.
     pub fn label(self) -> &'static str {
         match self {
-            WheelStyle::Arc => "Arc",
+            WheelStyle::Wheel => "Wheel",
             WheelStyle::Flow => "Cover Flow",
-            WheelStyle::Minimal => "Minimal",
-            WheelStyle::Vertical => "Vertical",
         }
     }
 
+    /// A style name, including the ones older versions saved: "arc" is the
+    /// Wheel, and the old Minimal and Vertical templates were Wheel layouts.
     pub fn parse(s: &str) -> Option<Self> {
-        match s.to_ascii_lowercase().as_str() {
-            "arc" => Some(WheelStyle::Arc),
-            "flow" => Some(WheelStyle::Flow),
-            "minimal" => Some(WheelStyle::Minimal),
-            "vertical" => Some(WheelStyle::Vertical),
+        Legacy::parse(s).map(Legacy::style)
+    }
+}
+
+/// A `style` value as saved by any version, for reading older files: before
+/// 0.3.1 there were four templates, each with its own layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Legacy {
+    Wheel,
+    Flow,
+    Minimal,
+    Vertical,
+}
+
+impl Legacy {
+    fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "wheel" | "arc" => Some(Legacy::Wheel),
+            "flow" | "cover flow" | "coverflow" => Some(Legacy::Flow),
+            "minimal" => Some(Legacy::Minimal),
+            "vertical" => Some(Legacy::Vertical),
             _ => None,
+        }
+    }
+    fn style(self) -> WheelStyle {
+        match self {
+            Legacy::Flow => WheelStyle::Flow,
+            _ => WheelStyle::Wheel,
+        }
+    }
+    /// The layout keys the file leaves out default to: the style's defaults,
+    /// or the old template's layout, so an older cabinet looks the same.
+    fn base(self) -> Layout {
+        match self {
+            Legacy::Wheel => WheelStyle::Wheel.defaults(),
+            Legacy::Flow => WheelStyle::Flow.defaults(),
+            Legacy::Minimal => Layout { size: 120, position: WheelPosition::Bottom, side_wheels: 1, spacing: 100, arc: false },
+            Legacy::Vertical => Layout { size: 100, position: WheelPosition::Right, side_wheels: 3, spacing: 100, arc: false },
         }
     }
 }
@@ -151,11 +178,11 @@ impl WheelPosition {
 pub const SIZE_CHOICES: &[u32] = &[60, 70, 80, 90, 100, 110, 120, 130, 140, 150];
 /// The most wheels shown on each side of the main one.
 pub const MAX_SIDE_WHEELS: u32 = 5;
-/// Wheel spacings (percent of the template's) that Options → Layout cycles through.
+/// Wheel spacings (percent of the style's) that Options → Layout cycles through.
 pub const SPACING_CHOICES: &[u32] = &[50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 175, 200];
 
-/// How the wheel is laid out (Options → Layout). A template (the wheel
-/// style) sets all of these; each can then be changed on its own.
+/// How the wheel is laid out (Options → Layout). Picking a style sets all
+/// of these to its defaults; each can then be changed on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Layout {
     /// Main wheel size, percent (one of SIZE_CHOICES).
@@ -170,15 +197,13 @@ pub struct Layout {
 }
 
 impl WheelStyle {
-    /// The layout this style starts from.
-    pub fn template(self) -> Layout {
-        let (size, position, side_wheels, arc) = match self {
-            WheelStyle::Arc => (90, WheelPosition::Bottom, 2, true),
-            WheelStyle::Flow => (130, WheelPosition::Bottom, 2, false),
-            WheelStyle::Minimal => (120, WheelPosition::Bottom, 1, false),
-            WheelStyle::Vertical => (100, WheelPosition::Right, 3, false),
+    /// The layout this style starts from (and Reset to Defaults goes back to).
+    pub fn defaults(self) -> Layout {
+        let (size, arc) = match self {
+            WheelStyle::Wheel => (90, true),
+            WheelStyle::Flow => (130, false),
         };
-        Layout { size, position, side_wheels, spacing: 100, arc }
+        Layout { size, position: WheelPosition::Bottom, side_wheels: 2, spacing: 100, arc }
     }
 }
 
@@ -194,11 +219,11 @@ impl Layout {
 
 #[derive(Debug, Default, Deserialize)]
 pub struct WheelSettings {
-    /// The layout template.
-    #[serde(default)]
-    pub style: WheelStyle,
+    /// The style as saved (see `style()`); an unknown one is the Wheel.
+    #[serde(default, deserialize_with = "lenient_style")]
+    style: Option<Legacy>,
     // A value that can't be read (a typo, a wrong type) falls back to the
-    // template instead of throwing away the whole settings file.
+    // style's default instead of throwing away the whole settings file.
     #[serde(default, deserialize_with = "lenient_u32")]
     pub size: Option<u32>,
     #[serde(default, deserialize_with = "lenient_position")]
@@ -221,15 +246,25 @@ fn lenient_bool<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, 
     Ok(v.as_bool())
 }
 
+fn lenient_style<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Legacy>, D::Error> {
+    let v = toml::Value::deserialize(d)?;
+    Ok(v.as_str().and_then(Legacy::parse))
+}
+
 fn lenient_position<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<WheelPosition>, D::Error> {
     let v = toml::Value::deserialize(d)?;
     Ok(v.as_str().and_then(WheelPosition::parse))
 }
 
 impl WheelSettings {
-    /// The template's layout with any values the file sets.
+    /// The wheel style.
+    pub fn style(&self) -> WheelStyle {
+        self.style.map_or(WheelStyle::default(), Legacy::style)
+    }
+
+    /// The style's defaults with any values the file sets.
     pub fn layout(&self) -> Layout {
-        let t = self.style.template();
+        let t = self.style.unwrap_or(Legacy::Wheel).base();
         Layout {
             size: self.size.map_or(t.size, Layout::snap_size),
             position: self.position.unwrap_or(t.position),
@@ -672,9 +707,9 @@ fn updated(text: &str, v: &Editable) -> anyhow::Result<String> {
     if emptied {
         doc.remove("playlists");
     }
-    // Only what differs from the template is written, so changing `style`
-    // by hand still brings that template's whole layout.
-    let t = v.style.template();
+    // Only what differs from the style's defaults is written, so changing
+    // `style` by hand still brings that style's whole layout.
+    let t = v.style.defaults();
     let l = v.layout;
     let layout_keys: [(&str, Option<toml_edit::Value>); 5] = [
         ("size", (l.size != t.size).then(|| (l.size as i64).into())),
@@ -783,7 +818,7 @@ mod tests {
     #[test]
     fn defaults_apply_to_missing_keys() {
         let s = Settings::parse("[wheel]\nstyle = \"flow\"\n[input]\nmenu_joy_buttons = [3]\n");
-        assert_eq!(s.wheel.style, WheelStyle::Flow);
+        assert_eq!(s.wheel.style(), WheelStyle::Flow);
         assert_eq!(s.input.menu_joy_buttons, [3]);
         assert!(s.input.joystick_needs_focus && s.input.keyboard_quit);
         assert!(s.attract.enabled);
@@ -848,7 +883,7 @@ mod tests {
         let after = updated(before, &v).unwrap();
         assert!(after.contains("# my notes") && after.contains("ui_rotation = 270 # turned"));
         let s = Settings::parse(&after);
-        assert_eq!(s.wheel.style, WheelStyle::Flow);
+        assert_eq!(s.wheel.style(), WheelStyle::Flow);
         assert_eq!(s.wheel.layout(), Layout { size: 60, position: WheelPosition::Left, side_wheels: 4, spacing: 70, arc: true });
         assert_eq!(s.playfield.ui_rotation, Some(270));
         assert!(!s.attract.enabled);
@@ -871,8 +906,8 @@ mod tests {
         let before = "remote = { enabled = false, pin = '1234', port = 9000 }\nsound = { volume = 10 }\n";
         let v = Editable {
             video_sound: true,
-            style: WheelStyle::Arc,
-            layout: WheelStyle::Arc.template(),
+            style: WheelStyle::Wheel,
+            layout: WheelStyle::Wheel.defaults(),
             attract_enabled: true,
             attract_idle_secs: 180,
             attract_interval_secs: 12,
@@ -892,45 +927,73 @@ mod tests {
         assert_eq!(s.sound.volume, 30);
     }
 
-    #[test]
-    fn every_wheel_style_round_trips() {
-        let mut style = WheelStyle::Arc;
-        for _ in 0..4 {
-            assert_eq!(WheelStyle::parse(style.key()), Some(style));
-            let v = Editable { style, layout: style.template(), attract_enabled: true, attract_idle_secs: 180, attract_interval_secs: 12, attract_playlist: None, video_sound: true, volume: 50, sound_enabled: true, sound_volume: 30, game_audio: true, game_audio_volume: 50, dof: false, dof_rate_cap_ms: 200, remote: false };
-            let s = Settings::parse(&updated("[wheel]\nstyle = \"arc\"\n", &v).unwrap());
-            assert_eq!(s.wheel.style, style);
-            assert_eq!(s.wheel.layout(), style.template());
-            style = style.toggled();
-        }
-        assert_eq!(style, WheelStyle::Arc, "the Options cycle visits all four styles");
-        assert_eq!(Settings::parse("[wheel]\nstyle = \"vertical\"\n").wheel.style, WheelStyle::Vertical);
+    fn editable(style: WheelStyle, layout: Layout) -> Editable {
+        Editable { style, layout, attract_enabled: true, attract_idle_secs: 180, attract_interval_secs: 12, attract_playlist: None, video_sound: true, volume: 50, sound_enabled: true, sound_volume: 30, game_audio: true, game_audio_volume: 50, dof: false, dof_rate_cap_ms: 200, remote: false }
     }
 
     #[test]
-    fn layout_defaults_to_the_template() {
-        // An older file (style only) gets the template's layout.
-        let s = Settings::parse("[wheel]\nstyle = \"vertical\"\n");
-        assert_eq!(s.wheel.layout(), WheelStyle::Vertical.template());
-        assert_eq!(s.wheel.layout().position, WheelPosition::Right);
+    fn every_wheel_style_round_trips() {
+        let mut style = WheelStyle::Wheel;
+        for _ in 0..2 {
+            assert_eq!(WheelStyle::parse(style.key()), Some(style));
+            let s = Settings::parse(&updated("[wheel]\nstyle = \"flow\"\n", &editable(style, style.defaults())).unwrap());
+            assert_eq!(s.wheel.style(), style);
+            assert_eq!(s.wheel.layout(), style.defaults());
+            style = style.toggled();
+        }
+        assert_eq!(style, WheelStyle::Wheel, "the Options cycle visits both styles");
+        // New installs: the Wheel, arc on; Cover Flow defaults to arc off.
+        assert_eq!(Settings::parse("").wheel.style(), WheelStyle::Wheel);
+        assert!(Settings::parse("").wheel.layout().arc);
+        assert!(!WheelStyle::Flow.defaults().arc);
+        // An unknown style is the Wheel, and doesn't spoil the rest of the file.
+        let s = Settings::parse("[wheel]\nstyle = \"spiral\"\n[dof]\nenabled = true\n");
+        assert_eq!((s.wheel.style(), s.wheel.layout()), (WheelStyle::Wheel, WheelStyle::Wheel.defaults()));
+        assert!(s.dof.enabled && s.problems.is_empty());
+    }
+
+    #[test]
+    fn older_templates_keep_their_look() {
+        // "arc" is the Wheel.
+        let s = Settings::parse("[wheel]\nstyle = \"arc\"\nsize = 110\n");
+        assert_eq!((s.wheel.style(), s.wheel.layout()), (WheelStyle::Wheel, Layout { size: 110, ..WheelStyle::Wheel.defaults() }));
+        // Minimal and Vertical become Wheel layouts that look the same...
+        let minimal = Layout { size: 120, position: WheelPosition::Bottom, side_wheels: 1, spacing: 100, arc: false };
+        let vertical = Layout { size: 100, position: WheelPosition::Right, side_wheels: 3, spacing: 100, arc: false };
+        for (old, want) in [("minimal", minimal), ("vertical", vertical)] {
+            let s = Settings::parse(&format!("[wheel]\nstyle = \"{old}\"\n"));
+            assert_eq!((s.wheel.style(), s.wheel.layout()), (WheelStyle::Wheel, want), "{old}");
+            // ...and saving writes that out as the Wheel plus its changes.
+            let text = updated(&format!("[wheel]\nstyle = \"{old}\"\n"), &editable(s.wheel.style(), s.wheel.layout())).unwrap();
+            assert!(text.contains("style = \"wheel\"") && text.contains("arc = false"), "{text}");
+            assert_eq!(Settings::parse(&text).wheel.layout(), want, "{text}");
+        }
+        // Values the file sets still win over the old template's.
+        let s = Settings::parse("[wheel]\nstyle = \"vertical\"\nposition = \"left\"\n");
+        assert_eq!(s.wheel.layout(), Layout { position: WheelPosition::Left, ..vertical });
+    }
+
+    #[test]
+    fn layout_defaults_to_the_style() {
+        assert_eq!(Settings::parse("[wheel]\nstyle = \"flow\"\n").wheel.layout(), WheelStyle::Flow.defaults());
         // Values the file sets win; out-of-range ones are brought into range.
-        let s = Settings::parse("[wheel]\nstyle = \"arc\"\nsize = 133\nposition = \"Left\"\nside_wheels = 9\nspacing = 180\narc = false\n");
+        let s = Settings::parse("[wheel]\nstyle = \"wheel\"\nsize = 133\nposition = \"Left\"\nside_wheels = 9\nspacing = 180\narc = false\n");
         assert_eq!(s.wheel.layout(), Layout { size: 130, position: WheelPosition::Left, side_wheels: MAX_SIDE_WHEELS, spacing: 175, arc: false });
-        // Unreadable values fall back to the template, keeping the rest of the file.
-        let s = Settings::parse("[wheel]\nstyle = \"minimal\"\nsize = -10\nposition = \"up\"\nside_wheels = 1.5\narc = \"on\"\n[dof]\nenabled = true\n");
-        assert_eq!(s.wheel.layout(), WheelStyle::Minimal.template());
+        // Unreadable values fall back to the style's, keeping the rest of the file.
+        let s = Settings::parse("[wheel]\nstyle = \"flow\"\nsize = -10\nposition = \"up\"\nside_wheels = 1.5\narc = \"on\"\n[dof]\nenabled = true\n");
+        assert_eq!(s.wheel.layout(), WheelStyle::Flow.defaults());
         assert!(s.dof.enabled);
-        // Only changes from the template are saved: editing `style` later brings its layout.
-        let mut v = Editable { style: WheelStyle::Arc, layout: WheelStyle::Arc.template(), attract_enabled: true, attract_idle_secs: 180, attract_interval_secs: 12, attract_playlist: None, video_sound: true, volume: 50, sound_enabled: true, sound_volume: 30, game_audio: true, game_audio_volume: 50, dof: false, dof_rate_cap_ms: 200, remote: false };
-        let text = updated("[wheel]\nstyle = \"arc\"\nsize = 60\n", &v).unwrap();
+        // Only changes from the style's defaults are saved: editing `style` later brings its layout.
+        let mut v = editable(WheelStyle::Wheel, WheelStyle::Wheel.defaults());
+        let text = updated("[wheel]\nstyle = \"wheel\"\nsize = 60\n", &v).unwrap();
         assert!(!text.contains("size") && !text.contains("position") && !text.contains("arc ="), "{text}");
         v.layout.position = WheelPosition::Left;
         let text = updated(&text, &v).unwrap();
         assert!(text.contains("position = \"left\"") && !text.contains("size"), "{text}");
-        let edited = text.replace("style = \"arc\"", "style = \"vertical\"");
-        assert_eq!(Settings::parse(&edited).wheel.layout(), Layout { position: WheelPosition::Left, ..WheelStyle::Vertical.template() });
-        for t in [WheelStyle::Arc, WheelStyle::Flow, WheelStyle::Minimal, WheelStyle::Vertical] {
-            let l = t.template();
+        let edited = text.replace("style = \"wheel\"", "style = \"flow\"");
+        assert_eq!(Settings::parse(&edited).wheel.layout(), Layout { position: WheelPosition::Left, ..WheelStyle::Flow.defaults() });
+        for t in [WheelStyle::Wheel, WheelStyle::Flow] {
+            let l = t.defaults();
             assert!(SIZE_CHOICES.contains(&l.size) && SPACING_CHOICES.contains(&l.spacing) && l.side_wheels <= MAX_SIDE_WHEELS);
         }
         let mut p = WheelPosition::Bottom;

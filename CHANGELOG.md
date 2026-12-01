@@ -2,6 +2,12 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.3.1] - 2026-12-01
+
+### Changed
+- **Options → Layout is simpler.** *Template* is now **Style**, with just two: **Wheel** (flat logos, arc on) and **Cover Flow** (turned covers, arc off). Wheel Size, Position, Wheels Each Side, Wheel Spacing and Arc build any other look, and **Reset to Defaults** puts them back to the style's defaults. New installs start on Wheel. Same on the phone's Settings page; W on a keyboard switches between the two.
+- `rusty-popper.toml` saves `style = "wheel"` or `"flow"`. Older files keep working and look the same: `"arc"` is Wheel, and the old Minimal and Vertical templates become Wheel layouts with their sizes, position and side wheels (written out as such the next time a setting is saved). The one difference for a Minimal layout: it now has the Wheel's selection glow and side-wheel brightness.
+
 ## [0.3.0] - 2026-11-30
 
 The first public release. Everything below comes from a last full review before it.
