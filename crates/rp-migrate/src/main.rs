@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+mod b2s;
 mod exec;
 mod plan;
 mod popper;
@@ -133,6 +134,7 @@ struct App {
     conflict: Conflict,
     popper: bool,
     info: bool,
+    b2s_fix: bool,
     bundle_pinmame: bool,
     medias: bool,
 
@@ -161,6 +163,7 @@ impl App {
             conflict: Conflict::Skip,
             popper: false,
             info: true,
+            b2s_fix: true,
             bundle_pinmame: true,
             medias: true,
             run_rx: None,
@@ -303,6 +306,7 @@ impl App {
             conflict: self.conflict,
             popper: self.popper,
             info: self.info,
+            b2s_fix: self.b2s_fix,
             dry_run,
         }
     }
@@ -586,6 +590,8 @@ impl App {
                 ui.add_enabled(popper_ok, egui::Checkbox::new(&mut self.popper, label))
                     .on_disabled_hover_text("Only when the 10.9 tables folder is the one Popper's 10.9 emulator uses");
                 ui.checkbox(&mut self.info, "Write .info (title, maker, year, rating, tags, play stats)");
+                ui.checkbox(&mut self.b2s_fix, "B2S FullDMD fix")
+                    .on_hover_text("For a backglass with FullDMD art: [ScoreView] Priority.B2S = 1 in the table .ini, and the DMD position from DmdDevice.ini (scaled to the art) in the .directb2s. Only the 10.9 copies are changed.");
                 let (b, m) = (self.bundle_pinmame, self.medias);
                 ui.checkbox(&mut self.bundle_pinmame, "Bundle ROM/NVRAM/cfg in pinmame\\");
                 ui.checkbox(&mut self.medias, "Copy Popper media to medias\\");

@@ -34,6 +34,8 @@ pub struct RunOpts {
     /// Move: repoint the Popper game to 10.9. Copy: add a 10.9 copy of it.
     pub popper: bool,
     pub info: bool,
+    /// Write the B2S score-view priority and DMD position into the 10.9 copies.
+    pub b2s_fix: bool,
     pub dry_run: bool,
 }
 
@@ -216,7 +218,43 @@ fn write_info(cx: &mut Ctx, plan: &Plan, conflict: Conflict) -> Result<()> {
     Ok(())
 }
 
-fn describe(plan: &Plan, opts: &RunOpts, cx: &mut Ctx) {
+/// The 10.9 copy of the table's .directb2s, if it has one.
+fn plan_b2s(plan: &Plan) -> Option<PathBuf> {
+    plan.items
+        .iter()
+        .find(|i| i.dst.extension().is_some_and(|e| e.eq_ignore_ascii_case("directb2s")))
+        .map(|i| i.dst.clone())
+}
+
+fn b2s_fix(cx: &mut Ctx, env: &Env, plan: &Plan) -> Result<()> {
+    use crate::b2s::{fix_directb2s, fix_table_ini, B2sOutcome};
+    let Some(b2s) = plan_b2s(plan) else { return Ok(()) };
+    let rom = plan.roms.first().map(String::as_str);
+    match fix_directb2s(&b2s, &env.screens, rom) {
+        Ok(B2sOutcome::Added(r, why)) => {
+            cx.log(format!("  B2S: DMD at X={} Y={} W={} H={} in the .directb2s ({why})", r.x, r.y, r.w, r.h));
+        }
+        Ok(B2sOutcome::AlreadySet) => {
+            cx.log("  B2S: the .directb2s already has a DMD position, left as is");
+        }
+        Ok(B2sOutcome::NoFullDmdArt) => {
+            cx.log("  B2S: no FullDMD art in the backglass, fix not needed");
+            return Ok(());
+        }
+        Err(e) => {
+            // Not worth failing the table (and blocking a move) over.
+            cx.log(format!("  ! B2S FullDMD fix skipped: {e:#}"));
+            return Ok(());
+        }
+    }
+    let ini = plan.dst_dir.join(format!("{}.ini", plan.folder_name));
+    if fix_table_ini(&ini)? {
+        cx.log(format!("  B2S: [ScoreView] Priority.B2S = 1 in {}", ini.display()));
+    }
+    Ok(())
+}
+
+fn describe(plan: &Plan, opts: &RunOpts, cx: &mut Ctx, env: &Env) {
     cx.log(format!("  -> {}", plan.dst_dir.display()));
     for i in &plan.items {
         let what = if opts.mode == Mode::Move && i.owner == Owner::Table {
@@ -258,6 +296,12 @@ fn describe(plan: &Plan, opts: &RunOpts, cx: &mut Ctx) {
     if opts.info {
         cx.log(format!("    .info -> {}", plan.info_path.display()));
     }
+    if opts.b2s_fix {
+        if let Some(b2s) = plan_b2s(plan) {
+            let src = env.screens.dmd_for(plan.roms.first().map(String::as_str)).map(|(r, s)| format!("{s}: {},{} {}x{}", r.x, r.y, r.w, r.h)).unwrap_or_else(|| "nowhere: no DMD position found".into());
+            cx.log(format!("    B2S FullDMD fix -> {} (DMD from {src}) and the table .ini", b2s.display()));
+        }
+    }
     for w in &plan.warnings {
         cx.log(format!("    ! {w}"));
     }
@@ -283,6 +327,9 @@ fn run_one(
     }
     if opts.info {
         write_info(cx, plan, opts.conflict)?;
+    }
+    if opts.b2s_fix {
+        b2s_fix(cx, env, plan)?;
     }
     let mut media_ok = true;
     if opts.popper {
@@ -374,7 +421,7 @@ pub fn run(env: Env, plans: Vec<Plan>, opts: RunOpts, tx: Sender<Msg>, cancel: A
             continue;
         }
         if opts.dry_run {
-            describe(plan, &opts, &mut cx);
+            describe(plan, &opts, &mut cx, &env);
             continue;
         }
         let before = cx.done;
@@ -481,6 +528,7 @@ mod tests {
                 conflict: Conflict::Skip,
                 popper: true,
                 info: true,
+                b2s_fix: true,
                 dry_run: false,
             },
         );
@@ -525,6 +573,7 @@ mod tests {
                 conflict: Conflict::Skip,
                 popper: true,
                 info: true,
+                b2s_fix: true,
                 dry_run: false,
             },
         );
@@ -553,6 +602,7 @@ mod tests {
                 conflict: Conflict::Skip,
                 popper: true,
                 info: true,
+                b2s_fix: true,
                 dry_run: false,
             },
         );
@@ -598,6 +648,7 @@ mod tests {
                 conflict: Conflict::Skip,
                 popper: true,
                 info: true,
+                b2s_fix: true,
                 dry_run: true,
             },
         );
@@ -626,7 +677,7 @@ mod real {
         let g = games.iter().find(|g| g.id == id).unwrap();
         let plan = crate::plan::build(&env, g, &crate::plan::Options { bundle_pinmame: true, medias: true });
         let (tx, rx) = std::sync::mpsc::channel();
-        run(env, vec![plan], RunOpts { mode: Mode::Copy, conflict: Conflict::Skip, popper: false, info: true, dry_run: false }, tx, Arc::new(AtomicBool::new(false)));
+        run(env, vec![plan], RunOpts { mode: Mode::Copy, conflict: Conflict::Skip, popper: false, info: true, b2s_fix: true, dry_run: false }, tx, Arc::new(AtomicBool::new(false)));
         for m in rx.try_iter() {
             if let Msg::Log(s) = m {
                 println!("{s}");

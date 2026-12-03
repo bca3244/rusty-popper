@@ -344,6 +344,12 @@ pub fn build(env: &Env, game: &Game, opts: &Options) -> Plan {
             let target = if has(&["cRZ", "cROM", "cROMc"]) {
                 dst_dir.join("serum").join(rom)
             } else if has(&["vni", "pal", "pac"]) {
+                // 10.9's VNI plugin loads <rom>.pal or pin2dmd.pal (+ .vni) only.
+                if !has(&["pal"]) {
+                    b.warnings.push(format!(
+                        "colorization for {rom} is .pac only: 10.9's VNI plugin can't load it (needs .pal/.vni or Serum)"
+                    ));
+                }
                 dst_dir.join("vni").join(rom)
             } else {
                 dst_dir.join("pinmame").join("altcolor").join(rom)
@@ -639,6 +645,7 @@ pub mod tests {
             dst_emu_games: root.join("tables109"),
             dst_media: root.join("media2"),
             backups: root.join("backups"),
+            screens: Default::default(),
         };
         (root, env, g)
     }

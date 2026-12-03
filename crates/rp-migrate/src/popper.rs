@@ -32,6 +32,8 @@ pub struct Env {
     /// POPMedia\Visual Pinball X2.
     pub dst_media: PathBuf,
     pub backups: PathBuf,
+    /// FullDMD/DMD geometry for the B2S FullDMD fix.
+    pub screens: crate::b2s::Screens,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -176,7 +178,10 @@ fn load_from(c: &Connection, db_path: &Path) -> Result<(Env, Vec<Game>)> {
         dst_emu_games: PathBuf::from(nonempty(dst.games.clone()).unwrap_or_default()),
         dst_media: PathBuf::from(nonempty(dst.media.clone()).unwrap_or_default()),
         backups: PathBuf::from(DEFAULT_BACKUPS),
+        screens: crate::b2s::Screens::default(),
     };
+    let mut env = env;
+    env.screens = crate::b2s::Screens::load(&env.vpm, &popper_dir);
 
     let mut st = c.prepare(
         "SELECT g.GameID, g.GameName, g.GameDisplay, g.GameFileName, g.Manufact, g.GameYear, g.ROM, g.TAGS,

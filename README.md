@@ -239,6 +239,8 @@ The ROM, PUP pack, music and DMD folders are found from Popper's ROM field and t
 - **Move** copies, checks every file byte for byte, repoints the Popper game to 10.9 (so it keeps its stats and playlists, with its Popper media moved to the X2 folder), and only then sends the table's own 10.8 files (`.vpx` and its same-name companions) to the Recycle Bin. ROMs, NVRAM, PUP packs, music and DMD folders may be shared, so they are copied and never removed.
 - If a table's 10.9 folder exists it is skipped, unless you pick "add missing files" or "overwrite" (replaced files go to the Recycle Bin).
 - The live Popper DB is backed up with `VACUUM INTO` to `C:Pinball\RustyPopperackups` before any change, and each run (dry runs too) writes a log there.
+- **B2S FullDMD fix** (on by default): for a backglass with FullDMD art, the 10.9 copies get `[ScoreView] Priority.B2S = 1` in the table `.ini` (B2S over Nixie) and `<Displays><DMD Target="ScoreView" X Y W H/>` in the `.directb2s`. The position is DmdDevice.ini's virtual DMD for the ROM (else `[virtualdmd]`, else Popper's DMD screen), relative to the FullDMD screen in PinUpPlayer.ini and scaled to the art, since 10.9 ignores DmdDevice.ini.
+- A table whose colorization is `.pac` only gets a warning: 10.9's VNI plugin loads `.pal`/`.vni` only.
 - `vpx-migrate.exe --report <file> [<db>]` writes every table's plan to a text file without changing anything.
 
 ```

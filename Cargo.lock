@@ -2113,6 +2113,7 @@ name = "rp-migrate"
 version = "0.3.3"
 dependencies = [
  "anyhow",
+ "base64",
  "cfb",
  "chrono",
  "eframe",
