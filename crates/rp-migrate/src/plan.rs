@@ -636,6 +636,7 @@ pub mod tests {
             music: root.join("VisualPinball").join("Music"),
             dst_emu: 7,
             dst_tables: root.join("tables109"),
+            dst_emu_games: root.join("tables109"),
             dst_media: root.join("media2"),
             backups: root.join("backups"),
         };

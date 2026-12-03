@@ -118,6 +118,8 @@ type ScanResult = Result<(Env, Vec<Plan>), String>;
 
 struct App {
     db_path: String,
+    /// The 10.9 tables folder; empty until Popper's 10.9 emulator fills it in.
+    dst_tables: String,
     env: Option<Env>,
     plans: Vec<Plan>,
     load_error: Option<String>,
@@ -147,6 +149,7 @@ impl App {
     fn new() -> Self {
         let mut a = App {
             db_path: popper::DEFAULT_DB.to_string(),
+            dst_tables: String::new(),
             env: None,
             plans: Vec::new(),
             load_error: None,
@@ -181,11 +184,15 @@ impl App {
 
     fn rescan(&mut self) {
         let db = PathBuf::from(self.db_path.trim());
+        let dst = self.dst_tables.trim().to_string();
         let opts = self.plan_opts();
         let (tx, rx) = channel();
         std::thread::spawn(move || {
             let res = popper::load(&db).map_err(|e| format!("{e:#}")).map(
-                |(env, games): (Env, Vec<Game>)| {
+                |(mut env, games): (Env, Vec<Game>)| {
+                    if !dst.is_empty() {
+                        env.dst_tables = PathBuf::from(dst);
+                    }
                     let plans = games.iter().map(|g| plan::build(&env, g, &opts)).collect();
                     (env, plans)
                 },
@@ -226,6 +233,12 @@ impl App {
                         self.load_error = None;
                         let ids: HashSet<i64> = plans.iter().map(|p| p.game.id).collect();
                         self.selected.retain(|id| ids.contains(id));
+                        if self.dst_tables.trim().is_empty() {
+                            self.dst_tables = env.dst_tables.display().to_string();
+                        }
+                        if !self.dst_is_popper_folder_of(&env) {
+                            self.popper = false;
+                        }
                         self.env = Some(env);
                         self.plans = plans;
                     }
@@ -294,29 +307,65 @@ impl App {
         }
     }
 
+    /// Popper's GameFileName is relative to the 10.9 emulator's folder, so
+    /// the Popper update only makes sense when tables go there.
+    fn dst_is_popper_folder_of(&self, env: &Env) -> bool {
+        let norm = |p: &std::path::Path| p.to_string_lossy().trim_end_matches(['\\', '/']).to_lowercase();
+        norm(&env.dst_tables) == norm(&env.dst_emu_games)
+    }
+
     fn top(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        let busy = self.busy();
+        let mut reload = false;
+        egui::Grid::new("paths").num_columns(3).show(ui, |ui| {
             ui.label("Popper DB:");
-            ui.add(egui::TextEdit::singleline(&mut self.db_path).desired_width(420.0));
-            if ui
-                .add_enabled(!self.busy(), egui::Button::new("Reload"))
-                .clicked()
-            {
-                self.rescan();
+            ui.add(egui::TextEdit::singleline(&mut self.db_path).desired_width(520.0));
+            if ui.add_enabled(!busy, egui::Button::new("Browse...")).clicked() {
+                if let Some(f) = rfd::FileDialog::new()
+                    .add_filter("Popper database", &["db"])
+                    .set_directory(PathBuf::from(self.db_path.trim()).parent().unwrap_or(std::path::Path::new("C:\\")))
+                    .pick_file()
+                {
+                    self.db_path = f.display().to_string();
+                    reload = true;
+                }
+            }
+            ui.end_row();
+            ui.label("VPX 10.9 tables folder:");
+            let r = ui.add(egui::TextEdit::singleline(&mut self.dst_tables).desired_width(520.0));
+            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                reload = true;
+            }
+            if ui.add_enabled(!busy, egui::Button::new("Browse...")).clicked() {
+                let mut d = rfd::FileDialog::new();
+                if std::path::Path::new(self.dst_tables.trim()).is_dir() {
+                    d = d.set_directory(self.dst_tables.trim());
+                }
+                if let Some(f) = d.pick_folder() {
+                    self.dst_tables = f.display().to_string();
+                    reload = true;
+                }
+            }
+            ui.end_row();
+        });
+        ui.horizontal(|ui| {
+            if ui.add_enabled(!busy, egui::Button::new("Reload")).clicked() {
+                reload = true;
+            }
+            if let Some(env) = &self.env {
+                ui.label(format!(
+                    "From Popper's \"Visual Pinball X\" (EMUID {}): {}",
+                    env.src_emu,
+                    env.src_tables.display()
+                ));
             }
             if self.scan_rx.is_some() {
                 ui.spinner();
                 ui.label("Reading tables...");
             }
         });
-        if let Some(env) = &self.env {
-            ui.label(format!(
-                "10.8 tables: {}    ->    10.9 tables: {}    (Popper EMUID {} -> {})",
-                env.src_tables.display(),
-                env.dst_tables.display(),
-                env.src_emu,
-                env.dst_emu
-            ));
+        if reload && !busy {
+            self.rescan();
         }
         if let Some(e) = &self.load_error {
             ui.colored_label(egui::Color32::LIGHT_RED, e);
@@ -520,7 +569,12 @@ impl App {
                 } else {
                     "Also add the game to Popper's 10.9 emulator (DB backed up first)"
                 };
-                ui.checkbox(&mut self.popper, label);
+                let popper_ok = self.env.as_ref().map(|e| self.dst_is_popper_folder_of(e)).unwrap_or(false);
+                if !popper_ok {
+                    self.popper = false;
+                }
+                ui.add_enabled(popper_ok, egui::Checkbox::new(&mut self.popper, label))
+                    .on_disabled_hover_text("Only when the 10.9 tables folder is the one Popper's 10.9 emulator uses");
                 ui.checkbox(&mut self.info, "Write .info (title, maker, year, rating, tags, play stats)");
                 let (b, m) = (self.bundle_pinmame, self.medias);
                 ui.checkbox(&mut self.bundle_pinmame, "Bundle ROM/NVRAM/cfg in pinmame\\");

@@ -217,7 +217,7 @@ The exe is a windowed program, so a terminal doesn't wait for it. Use `start /wa
 
 ## VPX 10.9 Table Migrator (`vpx-migrate.exe`)
 
-A separate desktop tool in the same workspace (`crates/rp-migrate`). It lists Popper's VPX 10.8 tables (the "Visual Pinball X" emulator) and copies or moves the chosen ones into VPX 10.9's folder-per-table layout (`docs\FileLayout.md` in the 10.9 install), each in `<10.9 tables>\<table name>\`:
+A separate desktop tool in the same workspace (`crates/rp-migrate`). It lists Popper's VPX 10.8 tables (the "Visual Pinball X" emulator) and copies or moves the chosen ones into VPX 10.9's folder-per-table layout (`docs\FileLayout.md` in the 10.9 install), each in `<10.9 tables>\<table name>\`. The 10.9 tables folder starts as the one Popper's 10.9 emulator uses and can be changed (the Popper update is only offered for that folder):
 
 | From (10.8 / Popper) | To (10.9 table folder) |
 |---|---|

@@ -25,8 +25,10 @@ pub struct Env {
     /// VisualPinball\Music.
     pub music: PathBuf,
     pub dst_emu: i64,
-    /// 10.9 tables folder (EMUID 7 DirGames).
+    /// Where tables go: the 10.9 emulator's DirGames unless the user picks another folder.
     pub dst_tables: PathBuf,
+    /// The 10.9 emulator's DirGames, which Popper's GameFileName is relative to.
+    pub dst_emu_games: PathBuf,
     /// POPMedia\Visual Pinball X2.
     pub dst_media: PathBuf,
     pub backups: PathBuf,
@@ -171,6 +173,7 @@ fn load_from(c: &Connection, db_path: &Path) -> Result<(Env, Vec<Game>)> {
         dst_tables: PathBuf::from(
             nonempty(dst.games.clone()).context("10.9 emulator has no DirGames")?,
         ),
+        dst_emu_games: PathBuf::from(nonempty(dst.games.clone()).unwrap_or_default()),
         dst_media: PathBuf::from(nonempty(dst.media.clone()).unwrap_or_default()),
         backups: PathBuf::from(DEFAULT_BACKUPS),
     };
