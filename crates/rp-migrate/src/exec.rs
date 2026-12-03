@@ -36,6 +36,8 @@ pub struct RunOpts {
     pub info: bool,
     /// Write the B2S score-view priority and DMD position into the 10.9 copies.
     pub b2s_fix: bool,
+    /// Convert .pac-only colorizations in the 10.9 copy to pin2dmd.pal/.vni.
+    pub convert_pac: bool,
     pub dry_run: bool,
 }
 
@@ -254,6 +256,39 @@ fn b2s_fix(cx: &mut Ctx, env: &Env, plan: &Plan) -> Result<()> {
     Ok(())
 }
 
+/// Colorization folders copied to vni\<rom>.
+fn vni_dirs(plan: &Plan) -> Vec<&Path> {
+    plan.items
+        .iter()
+        .filter(|i| i.kind == crate::plan::Kind::Color && i.dst.parent().and_then(|p| p.file_name()).is_some_and(|n| n.eq_ignore_ascii_case("vni")))
+        .map(|i| i.dst.as_path())
+        .collect()
+}
+
+fn convert_pac(cx: &mut Ctx, env: &Env, plan: &Plan) {
+    use crate::pac::{convert_folder, key_from_dmddevice, FolderOutcome};
+    let dirs = vni_dirs(plan);
+    if dirs.is_empty() {
+        return;
+    }
+    // Read at run time from the user's own DmdDevice.ini; never logged.
+    let Some(key) = key_from_dmddevice(&env.vpm.join("DmdDevice.ini")) else {
+        cx.log("  ! .pac not converted: no vni.key in DmdDevice.ini");
+        return;
+    };
+    for d in dirs {
+        match convert_folder(d, &key) {
+            Ok(FolderOutcome::Converted { pac, vni }) => cx.log(format!(
+                "  colorization: {pac} -> pin2dmd.pal{} in {}",
+                if vni { " + pin2dmd.vni" } else { "" },
+                d.display()
+            )),
+            Ok(_) => {}
+            Err(e) => cx.log(format!("  ! .pac not converted: {e:#}")),
+        }
+    }
+}
+
 fn describe(plan: &Plan, opts: &RunOpts, cx: &mut Ctx, env: &Env) {
     cx.log(format!("  -> {}", plan.dst_dir.display()));
     for i in &plan.items {
@@ -296,6 +331,11 @@ fn describe(plan: &Plan, opts: &RunOpts, cx: &mut Ctx, env: &Env) {
     if opts.info {
         cx.log(format!("    .info -> {}", plan.info_path.display()));
     }
+    if opts.convert_pac {
+        for d in vni_dirs(plan) {
+            cx.log(format!("    convert .pac -> pin2dmd.pal/.vni in {} (if it has no .pal)", d.display()));
+        }
+    }
     if opts.b2s_fix {
         if let Some(b2s) = plan_b2s(plan) {
             let src = env.screens.dmd_for(plan.roms.first().map(String::as_str)).map(|(r, s)| format!("{s}: {},{} {}x{}", r.x, r.y, r.w, r.h)).unwrap_or_else(|| "nowhere: no DMD position found".into());
@@ -330,6 +370,9 @@ fn run_one(
     }
     if opts.b2s_fix {
         b2s_fix(cx, env, plan)?;
+    }
+    if opts.convert_pac {
+        convert_pac(cx, env, plan);
     }
     let mut media_ok = true;
     if opts.popper {
@@ -529,6 +572,7 @@ mod tests {
                 popper: true,
                 info: true,
                 b2s_fix: true,
+                convert_pac: true,
                 dry_run: false,
             },
         );
@@ -574,6 +618,7 @@ mod tests {
                 popper: true,
                 info: true,
                 b2s_fix: true,
+                convert_pac: true,
                 dry_run: false,
             },
         );
@@ -603,6 +648,7 @@ mod tests {
                 popper: true,
                 info: true,
                 b2s_fix: true,
+                convert_pac: true,
                 dry_run: false,
             },
         );
@@ -649,6 +695,7 @@ mod tests {
                 popper: true,
                 info: true,
                 b2s_fix: true,
+                convert_pac: true,
                 dry_run: true,
             },
         );
@@ -677,7 +724,7 @@ mod real {
         let g = games.iter().find(|g| g.id == id).unwrap();
         let plan = crate::plan::build(&env, g, &crate::plan::Options { bundle_pinmame: true, medias: true });
         let (tx, rx) = std::sync::mpsc::channel();
-        run(env, vec![plan], RunOpts { mode: Mode::Copy, conflict: Conflict::Skip, popper: false, info: true, b2s_fix: true, dry_run: false }, tx, Arc::new(AtomicBool::new(false)));
+        run(env, vec![plan], RunOpts { mode: Mode::Copy, conflict: Conflict::Skip, popper: false, info: true, b2s_fix: true, convert_pac: true, dry_run: false }, tx, Arc::new(AtomicBool::new(false)));
         for m in rx.try_iter() {
             if let Msg::Log(s) = m {
                 println!("{s}");

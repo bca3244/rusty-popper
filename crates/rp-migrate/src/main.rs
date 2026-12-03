@@ -6,6 +6,7 @@
 
 mod b2s;
 mod exec;
+mod pac;
 mod plan;
 mod popper;
 mod scan;
@@ -24,6 +25,25 @@ fn main() -> eframe::Result<()> {
     // `vpx-migrate --report <file>`: write every table's plan to a text file
     // (no GUI, nothing changed).
     let args: Vec<String> = std::env::args().collect();
+    // `vpx-migrate --convert-pac <folder> [<DmdDevice.ini>]`: write
+    // pin2dmd.pal/.vni next to the .pac in a colorization folder.
+    if args.get(1).map(String::as_str) == Some("--convert-pac") {
+        let dir = PathBuf::from(args.get(2).cloned().unwrap_or_default());
+        let ini = args.get(3).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\vPinball\VisualPinball\VPinMAME\DmdDevice.ini"));
+        let msg = match pac::key_from_dmddevice(&ini) {
+            None => format!("no vni.key in {}", ini.display()),
+            Some(key) => match pac::convert_folder(&dir, &key) {
+                Ok(pac::FolderOutcome::Converted { pac, vni }) => format!("converted {pac} -> pin2dmd.pal{}", if vni { " + pin2dmd.vni" } else { "" }),
+                Ok(pac::FolderOutcome::HasPal) => "the folder already has a .pal; nothing done".into(),
+                Ok(pac::FolderOutcome::NoPac) => "no .pac in the folder".into(),
+                Err(e) => format!("error: {e:#}"),
+            },
+        };
+        let backups = PathBuf::from(popper::DEFAULT_BACKUPS);
+        let _ = std::fs::create_dir_all(&backups);
+        let _ = std::fs::write(backups.join("vpx-migrate-convert.log"), format!("{}: {msg}", dir.display()));
+        return Ok(());
+    }
     if args.get(1).map(String::as_str) == Some("--report") {
         let out = args
             .get(2)
@@ -135,6 +155,7 @@ struct App {
     popper: bool,
     info: bool,
     b2s_fix: bool,
+    convert_pac: bool,
     bundle_pinmame: bool,
     medias: bool,
 
@@ -164,6 +185,7 @@ impl App {
             popper: false,
             info: true,
             b2s_fix: true,
+            convert_pac: true,
             bundle_pinmame: true,
             medias: true,
             run_rx: None,
@@ -307,6 +329,7 @@ impl App {
             popper: self.popper,
             info: self.info,
             b2s_fix: self.b2s_fix,
+            convert_pac: self.convert_pac,
             dry_run,
         }
     }
@@ -590,6 +613,8 @@ impl App {
                 ui.add_enabled(popper_ok, egui::Checkbox::new(&mut self.popper, label))
                     .on_disabled_hover_text("Only when the 10.9 tables folder is the one Popper's 10.9 emulator uses");
                 ui.checkbox(&mut self.info, "Write .info (title, maker, year, rating, tags, play stats)");
+                ui.checkbox(&mut self.convert_pac, "Convert .pac colorization")
+                    .on_hover_text("10.9 can't read PIN2DMD .pac files. Decodes them with the vni.key in your DmdDevice.ini into pin2dmd.pal/.vni in the 10.9 copy (the .pac is kept).");
                 ui.checkbox(&mut self.b2s_fix, "B2S FullDMD fix")
                     .on_hover_text("For a backglass with FullDMD art: [ScoreView] Priority.B2S = 1 in the table .ini, and the DMD position from DmdDevice.ini (scaled to the art) in the .directb2s. Only the 10.9 copies are changed.");
                 let (b, m) = (self.bundle_pinmame, self.medias);

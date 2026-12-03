@@ -345,9 +345,9 @@ pub fn build(env: &Env, game: &Game, opts: &Options) -> Plan {
                 dst_dir.join("serum").join(rom)
             } else if has(&["vni", "pal", "pac"]) {
                 // 10.9's VNI plugin loads <rom>.pal or pin2dmd.pal (+ .vni) only.
-                if !has(&["pal"]) {
+                if !has(&["pal"]) && crate::pac::key_from_dmddevice(&env.vpm.join("DmdDevice.ini")).is_none() {
                     b.warnings.push(format!(
-                        "colorization for {rom} is .pac only: 10.9's VNI plugin can't load it (needs .pal/.vni or Serum)"
+                        "colorization for {rom} is .pac only and DmdDevice.ini has no vni.key to convert it: 10.9's VNI plugin can't load it"
                     ));
                 }
                 dst_dir.join("vni").join(rom)
