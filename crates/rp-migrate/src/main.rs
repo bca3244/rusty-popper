@@ -317,22 +317,33 @@ impl App {
     fn top(&mut self, ui: &mut egui::Ui) {
         let busy = self.busy();
         let mut reload = false;
-        egui::Grid::new("paths").num_columns(3).show(ui, |ui| {
-            ui.label("Popper DB:");
-            ui.add(egui::TextEdit::singleline(&mut self.db_path).desired_width(520.0));
+        // Path rows: label column, then a text box that fills the width
+        // left of the Browse button.
+        let label_w = 160.0;
+        let browse_w = 80.0;
+        ui.horizontal(|ui| {
+            ui.add_sized([label_w, 20.0], egui::Label::new("Popper DB:"));
+            let w = (ui.available_width() - browse_w - 8.0).max(200.0);
+            ui.add_sized([w, 20.0], egui::TextEdit::singleline(&mut self.db_path));
             if ui.add_enabled(!busy, egui::Button::new("Browse...")).clicked() {
                 if let Some(f) = rfd::FileDialog::new()
                     .add_filter("Popper database", &["db"])
-                    .set_directory(PathBuf::from(self.db_path.trim()).parent().unwrap_or(std::path::Path::new("C:\\")))
+                    .set_directory(
+                        PathBuf::from(self.db_path.trim())
+                            .parent()
+                            .unwrap_or(std::path::Path::new("C:\\")),
+                    )
                     .pick_file()
                 {
                     self.db_path = f.display().to_string();
                     reload = true;
                 }
             }
-            ui.end_row();
-            ui.label("VPX 10.9 tables folder:");
-            let r = ui.add(egui::TextEdit::singleline(&mut self.dst_tables).desired_width(520.0));
+        });
+        ui.horizontal(|ui| {
+            ui.add_sized([label_w, 20.0], egui::Label::new("VPX 10.9 tables folder:"));
+            let w = (ui.available_width() - browse_w - 8.0).max(200.0);
+            let r = ui.add_sized([w, 20.0], egui::TextEdit::singleline(&mut self.dst_tables));
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 reload = true;
             }
@@ -346,7 +357,6 @@ impl App {
                     reload = true;
                 }
             }
-            ui.end_row();
         });
         ui.horizontal(|ui| {
             if ui.add_enabled(!busy, egui::Button::new("Reload")).clicked() {
