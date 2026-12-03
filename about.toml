@@ -1,6 +1,7 @@
 # cargo-about settings for THIRD-PARTY-NOTICES.html, which the release
 # workflow generates and ships with every release:
-#   cargo about generate --locked --workspace about.hbs -o THIRD-PARTY-NOTICES.html
+#   cargo about generate --locked --manifest-path crates/rp-app/Cargo.toml about.hbs -o THIRD-PARTY-NOTICES.html
+# (rusty-popper.exe only: vpx-migrate.exe, from rp-migrate, is not in the release zip)
 accepted = [
     "MIT",
     "MIT-0",

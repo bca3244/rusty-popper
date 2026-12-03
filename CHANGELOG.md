@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [Unreleased]
+
+### Added
+- **VPX 10.9 Table Migrator** (`vpx-migrate.exe`, new `rp-migrate` crate): copies or moves Popper's VPX 10.8 tables, with their ROM, NVRAM, altsound, colorization, PUP pack, music, DMD folders and Popper media, into VPX 10.9's folder-per-table layout, writes a `.info` with Popper's metadata and play stats, and (after a DB backup) repoints or adds the game in Popper's 10.9 emulator. Moves verify every copy byte for byte before anything goes to the Recycle Bin. See the README.
+
 ## [0.3.3] - 2026-12-03
 
 ### Fixed

@@ -1,0 +1,23 @@
+[package]
+name = "rp-migrate"
+description = "Moves or copies Popper's VPX tables, with their companion files, into the VPX 10.9 folder-per-table layout."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "vpx-migrate"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0.104"
+cfb = "0.16.0"
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+eframe = { version = "0.38.0", default-features = false, features = ["default_fonts", "glow"] }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+trash = "5.4.0"
+
+[build-dependencies]
+winresource = "0.1.34"

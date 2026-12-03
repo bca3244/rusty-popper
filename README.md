@@ -215,8 +215,35 @@ The exe is a windowed program, so a terminal doesn't wait for it. Use `start /wa
 - **Updates:** `ureq` (rustls) against the GitHub releases API, `sha2` to verify, `zip` to unpack
 - **Phone remote:** a small built-in HTTP server on its own thread, one embedded page, `qrcodegen` for the QR code, Windows PDH counters for Real-time Performance
 
+## VPX 10.9 Table Migrator (`vpx-migrate.exe`)
+
+A separate desktop tool in the same workspace (`crates/rp-migrate`). It lists Popper's VPX 10.8 tables (the "Visual Pinball X" emulator) and copies or moves the chosen ones into VPX 10.9's folder-per-table layout (`docs\FileLayout.md` in the 10.9 install), each in `<10.9 tables>\<table name>\`:
+
+| From (10.8 / Popper) | To (10.9 table folder) |
+|---|---|
+| `Tables\<name>.vpx` and same-name `.vbs`, `.ini`, `.directb2s`, `.pov`... | same names, folder root |
+| `VPinMAME
+oms\<rom>.zip`, `nvram\<rom>.nv`, `cfg\<rom>.cfg`, `hi\<rom>.hi` | `pinmame
+oms\`, `nvram\`, `cfg\`, `hi\` (optional: with no `pinmame\` folder 10.9 uses Visual PinMAME's own folders) |
+| `VPinMAMEltsound\<rom>\` | `altsound\<rom>\` |
+| `VPinMAMEltcolor\<rom>\` | `serum\<rom>\` (.cRZ/.cROMc) or `vni\<rom>\` (.vni/.pal/.pac) |
+| `PinUPSystem\PUPVideos\<pack>\` | `pupvideos\<pack>\` |
+| `VisualPinball\Music\<folder>\` | `music\<folder>\` |
+| `Tables\<Name>.UltraDMD` / `.FlexDMD` folders | folder root |
+| `POPMedia\Visual Pinball X\<screen>\<game>.*` | `medias\(<type>) <name>.*` with type Playfield, Backglass, DMD, FullDMD, Topper, Wheel, GameInfo, GameHelp, Loading, Audio or AudioLaunch (Popper's Menu screen is the FullDMD) |
+| Popper metadata and play stats | `<name>.info` (Info + User; VPX keeps its own VPX block) |
+
+The ROM, PUP pack, music and DMD folders are found from Popper's ROM field and the string literals in the table script (the `.vbs` override if there is one, else the script inside the `.vpx`).
+
+- **Copy** leaves the 10.8 install alone. It can also add the game to Popper's 10.9 emulator ("Visual Pinball X2").
+- **Move** copies, checks every file byte for byte, repoints the Popper game to 10.9 (so it keeps its stats and playlists, with its Popper media moved to the X2 folder), and only then sends the table's own 10.8 files (`.vpx` and its same-name companions) to the Recycle Bin. ROMs, NVRAM, PUP packs, music and DMD folders may be shared, so they are copied and never removed.
+- If a table's 10.9 folder exists it is skipped, unless you pick "add missing files" or "overwrite" (replaced files go to the Recycle Bin).
+- The live Popper DB is backed up with `VACUUM INTO` to `C:Pinball\RustyPopperackups` before any change, and each run (dry runs too) writes a log there.
+- `vpx-migrate.exe --report <file> [<db>]` writes every table's plan to a text file without changing anything.
+
 ```
 crates/
+  rp-migrate/ binary: vpx-migrate (VPX 10.9 Table Migrator)
   rp-app/     binary: rusty-popper
     main.rs       startup, arguments, the event loop
     render.rs     windows, GL, players, drawing a frame of the menu

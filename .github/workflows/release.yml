@@ -58,7 +58,7 @@ jobs:
       - name: Install cargo-about
         run: cargo install cargo-about --locked --version "$CARGO_ABOUT_VERSION" --features cli
       - name: Generate THIRD-PARTY-NOTICES.html
-        run: cargo about generate --locked --workspace --fail about.hbs -o THIRD-PARTY-NOTICES.html
+        run: cargo about generate --locked --manifest-path crates/rp-app/Cargo.toml --fail about.hbs -o THIRD-PARTY-NOTICES.html
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: notices
