@@ -82,6 +82,9 @@ const DB_SETTLE: Duration = Duration::from_secs(5);
 const RECLAIM_AFTER_GAME: Duration = Duration::from_secs(10);
 /// While a game runs, how often to look at the exit button.
 const PLAY_POLL: Duration = Duration::from_millis(50);
+/// How often, behind a running game, to look whether the game's windows cover
+/// the screens it keeps.
+const HIDDEN_CHECK_EVERY: Duration = Duration::from_secs(1);
 /// A frame never takes less than this, so a display without vsync (or a
 /// covered window) can't turn the render loop into a busy loop.
 const MIN_FRAME: Duration = Duration::from_millis(4);
@@ -974,8 +977,14 @@ struct Playing {
     exiting_since: Option<Instant>,
     /// Screens not in KeepDisplays are paused (and black) only while the game is on screen.
     others_paused: bool,
-    /// A screen the emulator keeps is showing a video, so it needs real frame rates.
-    kept_video: bool,
+    /// For each screen: the emulator keeps it and it shows a video, so it
+    /// keeps being drawn (at real frame rates) behind the running game.
+    kept_video: Vec<bool>,
+    /// For each screen: a window of the game covers it (a table's score view
+    /// over a kept screen), so drawing it would be wasted. Looked at every
+    /// `HIDDEN_CHECK_EVERY` while the table is up.
+    hidden: Vec<bool>,
+    hidden_checked: Option<Instant>,
     logos_released: bool,
     /// When the Exit button first asked the game to close.
     stop_pressed: Option<Instant>,

@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.3.3] - 2026-12-03
+
+### Fixed
+- **Games run smoother when the emulator keeps a screen with video** (KeepDisplays, e.g. the FullDMD). Behind a running table Rusty Popper used to redraw every screen about 30 times a second, including the hidden 4K playfield and the screens it had already cleared to black. Now, once the table is up, those are drawn once, and only the kept screens that play video keep being drawn, and only when their video has a new frame. A kept screen that the game's own window covers (VPX 10.9's score view, say) isn't drawn either. Everything is drawn again the moment the table closes, so the "Exiting" screen still shows.
+
 ## [0.3.2] - 2026-12-01
 
 ### Changed

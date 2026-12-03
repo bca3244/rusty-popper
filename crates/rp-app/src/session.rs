@@ -142,18 +142,39 @@ impl App {
                 }
             }
         }
+        // Behind the table, look now and then whether the game's own windows
+        // cover the screens it keeps (then those needn't be drawn either).
+        let behind_table = phase == Phase::Playing && p.table_up;
+        let any_kept = p.kept_video.contains(&true);
+        if behind_table && any_kept && p.hidden_checked.is_none_or(|at| at.elapsed() >= HIDDEN_CHECK_EVERY) {
+            p.hidden_checked = Some(Instant::now());
+            if let Some(g) = self.gfx.as_ref() {
+                let pids = p.ctl.game_pids();
+                for (i, o) in g.outs.iter().enumerate() {
+                    if !p.kept_video[i] {
+                        continue;
+                    }
+                    let s = &o.screen;
+                    let hidden = win::covered_by(hwnd_of(&o.window), &pids, (s.x, s.y, s.width, s.height));
+                    if hidden != p.hidden[i] {
+                        log::info!("{:?}: {} the game's window", s.slot, if hidden { "hidden behind" } else { "no longer hidden behind" });
+                        p.hidden[i] = hidden;
+                    }
+                }
+            }
+        }
+        let shown = (phase, launching);
+        let changed = p.drawn != Some(shown);
+        let which = screens_to_draw(behind_table, changed, &p.kept_video, &p.hidden);
         // Animate while the table loads or closes, and while a screen the
         // emulator keeps is playing video; otherwise barely tick behind the game.
         let render_every = match phase {
-            Phase::Playing if !p.kept_video => Duration::from_secs(1),
+            Phase::Playing if behind_table && which.is_empty() => Duration::from_secs(1),
+            Phase::Playing if !any_kept => Duration::from_secs(1),
             _ => Duration::from_millis(33),
         };
         el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + render_every.min(PLAY_POLL)));
-        // Once the table covers the playfield, nothing behind it changes
-        // until the phase does: no redraws (only the events are read).
-        let shown = (phase, launching);
-        let covered = phase == Phase::Playing && p.table_up && !p.kept_video;
-        if covered && p.drawn == Some(shown) {
+        if which.is_empty() || p.last_render.is_some_and(|at| at.elapsed() + Duration::from_millis(5) < render_every) {
             if let Some(g) = self.gfx.as_mut() {
                 for o in g.outs.iter_mut() {
                     o.pump_events();
@@ -161,14 +182,12 @@ impl App {
             }
             return Ok(());
         }
-        if p.last_render.is_some_and(|at| at.elapsed() + Duration::from_millis(5) < render_every) {
-            return Ok(());
-        }
         p.last_render = Some(Instant::now());
         p.drawn = Some(shown);
         let index = p.index;
-        self.render_launching(index, phase, launching, t)
+        self.render_launching(index, phase, launching, t, &which, changed)
     }
+
 
     /// Shows the launch screen and runs the selected game's emulator scripts
     /// on a worker thread.
@@ -197,7 +216,8 @@ impl App {
                 o.show(item.media(o.screen.slot).as_deref());
             }
         }
-        let kept_video = g.outs.iter().any(|o| emu.keep_displays.contains(&(o.screen.slot as u32)) && item.media(o.screen.slot).is_some_and(|m| is_video(&m)));
+        let kept_video: Vec<bool> = g.outs.iter().map(|o| emu.keep_displays.contains(&(o.screen.slot as u32)) && item.media(o.screen.slot).is_some_and(|m| is_video(&m))).collect();
+        let hidden = vec![false; kept_video.len()];
         g.joysticks.arm_exit(&self.bindings);
         // Logos still being loaded would only pile up while the game runs.
         g.logos = assets::idle();
@@ -261,6 +281,8 @@ impl App {
             exiting_since: None,
             others_paused: false,
             kept_video,
+            hidden,
+            hidden_checked: None,
             logos_released: false,
             last_render: None,
             stop_pressed: None,
@@ -361,8 +383,10 @@ impl App {
     /// One frame while a game is loading, running or closing: the launch /
     /// exit screen on the playfield and the game's media (or black) elsewhere.
     /// `launching` picks the playfield's text: "Launching" until the table
-    /// is on the playfield, "Exiting" after.
-    pub(crate) fn render_launching(&mut self, index: usize, phase: rp_launch::Phase, launching: bool, t: f32) -> Result<()> {
+    /// is on the playfield, "Exiting" after. Only the screens in `which` (see
+    /// [`screens_to_draw`]) are drawn; unless `all`, a screen with no new
+    /// video frame since it was last drawn is skipped too.
+    pub(crate) fn render_launching(&mut self, index: usize, phase: rp_launch::Phase, launching: bool, t: f32, which: &[usize], all: bool) -> Result<()> {
         let ui_rotation = self.ui_rotation();
         let Some(g) = self.gfx.as_mut() else { return Ok(()) };
         // This screen's swaps leave the swap interval as it was set last.
@@ -372,20 +396,38 @@ impl App {
         for o in g.outs.iter_mut() {
             o.pump_events();
         }
+        let draw = |i: usize, o: &ScreenOut| {
+            which.contains(&i) && (all || o.dirty.get() || o.drawn_at.get().elapsed() >= REDRAW_EVERY || o.player.has_new_frame())
+        };
         // While loading and exiting every screen shows the game's media; while
         // the game runs, screens it doesn't keep go black behind it.
         // mpv draws first: femtovg leaves GL state that mpv's renderer trips on.
         let black = |o: &ScreenOut| phase == rp_launch::Phase::Playing && !keep.contains(&(o.screen.slot as u32));
-        for o in g.outs.iter().skip(1).filter(|o| !black(o)) {
+        let mut blacks = Vec::new();
+        for (i, o) in g.outs.iter().enumerate().skip(1) {
+            if !draw(i, o) {
+                continue;
+            }
+            if black(o) {
+                blacks.push(i);
+                continue;
+            }
             g.context.make_current(&o.surface)?;
             video::reset_for_mpv(&g.gl);
             o.player.render(o.screen.width, o.screen.height);
             o.surface.swap_buffers(&g.context)?;
+            o.dirty.set(false);
+            o.drawn_at.set(Instant::now());
         }
-        for o in g.outs.iter().skip(1).filter(|o| black(o)) {
+        for &i in &blacks {
+            let o = &g.outs[i];
             g.context.make_current(&o.surface)?;
             wheel::clear_black(&mut g.canvas, o.screen.width as u32, o.screen.height as u32);
             o.surface.swap_buffers(&g.context)?;
+            o.drawn_at.set(Instant::now());
+        }
+        if !which.contains(&0) {
+            return Ok(());
         }
         let pf = &g.outs[0];
         g.context.make_current(&pf.surface)?;
@@ -403,5 +445,63 @@ impl App {
         g.canvas.flush();
         pf.surface.swap_buffers(&g.context)?;
         Ok(())
+    }
+}
+
+/// Which screens one tick behind a game draws, by index (0 is the playfield).
+/// Everything is drawn until the table covers the playfield, and once more
+/// whenever what the playfield says changes (`changed`: the phase, or
+/// "Launching" turning into "Exiting"), so the "Exiting" screen is up the
+/// moment the table closes. In between, nothing behind the table changes
+/// but the screens the emulator keeps that play video (`kept_video`): only
+/// those are drawn, and not while a window of the game covers them (`hidden`).
+pub(crate) fn screens_to_draw(behind_table: bool, changed: bool, kept_video: &[bool], hidden: &[bool]) -> Vec<usize> {
+    if !behind_table || changed {
+        return (0..kept_video.len()).collect();
+    }
+    // The playfield is under the table, whatever the emulator keeps.
+    (1..kept_video.len()).filter(|&i| kept_video[i] && !hidden.get(i).copied().unwrap_or(false)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::screens_to_draw;
+
+    // Screens: playfield, backglass, DMD, FullDMD (kept, with video).
+    const KEPT: [bool; 4] = [false, false, false, true];
+    const SHOWN: [bool; 4] = [false; 4];
+
+    #[test]
+    fn every_screen_is_drawn_while_the_table_loads_or_closes() {
+        assert_eq!(screens_to_draw(false, false, &KEPT, &SHOWN), vec![0, 1, 2, 3]);
+        assert_eq!(screens_to_draw(false, true, &KEPT, &SHOWN), vec![0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn every_screen_is_drawn_once_when_the_table_comes_up() {
+        assert_eq!(screens_to_draw(true, true, &KEPT, &SHOWN), vec![0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn behind_the_table_only_kept_video_screens_are_drawn() {
+        assert_eq!(screens_to_draw(true, false, &KEPT, &SHOWN), vec![3]);
+        assert_eq!(screens_to_draw(true, false, &[false, true, false, true], &SHOWN), vec![1, 3]);
+    }
+
+    #[test]
+    fn nothing_is_drawn_behind_the_table_without_kept_video() {
+        assert!(screens_to_draw(true, false, &[false; 4], &SHOWN).is_empty());
+    }
+
+    #[test]
+    fn the_playfield_is_not_drawn_behind_the_table_even_when_kept() {
+        assert_eq!(screens_to_draw(true, false, &[true, false, false, true], &SHOWN), vec![3]);
+    }
+
+    #[test]
+    fn a_kept_screen_the_game_covers_is_skipped() {
+        assert!(screens_to_draw(true, false, &KEPT, &[false, false, false, true]).is_empty());
+        // ...but the table closing still redraws it with the rest.
+        assert_eq!(screens_to_draw(true, true, &KEPT, &[false, false, false, true]), vec![0, 1, 2, 3]);
     }
 }
