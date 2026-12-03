@@ -6,7 +6,7 @@ use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP, VK_MENU};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow,
+    BringWindowToTop, GetClassNameW, GetForegroundWindow, GetWindow, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow, GW_HWNDPREV,
 };
 
 /// Who owns the foreground (keyboard focus) right now.
@@ -111,6 +111,36 @@ pub fn foreground_covering(screen: (i32, i32, i32, i32)) -> Option<(u32, String)
         let n = GetWindowTextW(fg, title.as_mut_ptr(), title.len() as i32).max(0) as usize;
         let title = String::from_utf16_lossy(&title[..n.min(title.len())]);
         Some((pid, format!("{class} \"{title}\" at {},{} {}x{}", r.left, r.top, r.right - r.left, r.bottom - r.top)))
+    }
+}
+
+/// Is our window `ours` (an integer handle) hidden behind a visible window
+/// of one of `pids` that covers the whole of its screen `(x, y, w, h)`? (A
+/// table's own score view or DMD window over a screen the emulator keeps,
+/// say.) Only windows above ours count, so a game window that our screen is
+/// drawn over doesn't. No pids: can't tell, so not hidden.
+pub fn covered_by(ours: isize, pids: &[u32], screen: (i32, i32, i32, i32)) -> bool {
+    if ours == 0 || pids.is_empty() {
+        return false;
+    }
+    unsafe {
+        // Walk up the z-order from our window (bounded, in case it changes under us).
+        let mut w = GetWindow(ours as HWND, GW_HWNDPREV);
+        for _ in 0..4096 {
+            if w.is_null() {
+                return false;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(w, &mut pid);
+            if pids.contains(&pid) && IsWindowVisible(w) != 0 && IsIconic(w) == 0 {
+                let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                if GetWindowRect(w, &mut r) != 0 && covers(&r, screen) {
+                    return true;
+                }
+            }
+            w = GetWindow(w, GW_HWNDPREV);
+        }
+        false
     }
 }
 
