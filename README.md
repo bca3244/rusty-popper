@@ -49,13 +49,14 @@ PinUP Popper on a three-screen cabinet (a rotated 4K playfield, plus a 1080p bac
 ### With the installer (easiest)
 
 1. **Download** [`RustyPopper-Setup.exe`](https://github.com/bca3244/rusty-popper/releases/latest/download/RustyPopper-Setup.exe) from the latest release and run it. It isn't code-signed, so Windows SmartScreen may say it "protected your PC": choose **More info → Run anyway**.
-2. **Check the PinUP Popper folder.** Setup finds Popper the same way Rusty Popper does (the default `C:\vPinball\PinUPSystem`, then where Windows has PinUpPlayer registered, then the usual folders on every drive) and shows what it found. Change it if it's wrong.
-3. **Check the install folder.** It defaults to a `RustyPopper` folder beside `PinUPSystem`, for example `C:\vPinball\RustyPopper`.
-4. **Pick the extras:** a desktop shortcut (on by default) and *Start Rusty Popper at boot instead of PinUP Popper* (off by default; it runs `Enable-RustyPopperStartup.ps1` for you, which asks for administrator rights).
+2. **Pick which tables to show:** PinUP Popper's and Visual Pinball X 10.9's (10.9's as a "VPX 10.9" playlist on Popper's Home), Popper's only, or VPX 10.9's only. Setup picks the choice that fits what it found.
+3. **Check the folders.** Setup finds Popper the same way Rusty Popper does (the default `C:\vPinball\PinUPSystem`, then where Windows has PinUpPlayer registered, then the usual folders on every drive), and VPX 10.9 and its tables folder from VPX's own settings or a search of the drives, and shows what it found. Change them if they're wrong. They're saved under `[paths]` in `rusty-popper.toml`.
+4. **Check the install folder.** It defaults to a `RustyPopper` folder beside `PinUPSystem`, for example `C:\vPinball\RustyPopper` (beside VPX 10.9's folder when there's no Popper).
+5. **Pick the extras:** a desktop shortcut (on by default) and *Start Rusty Popper at boot instead of PinUP Popper* (off by default; it runs `Enable-RustyPopperStartup.ps1` for you, which asks for administrator rights).
 
 Setup also adds a Start menu entry and an uninstaller under *Settings → Apps*. It installs for your Windows account only and doesn't need administrator rights itself.
 
-**Upgrading:** run a newer `RustyPopper-Setup.exe` over the old install. It closes Rusty Popper if it's running, replaces the program files and keeps your `rusty-popper.toml`. It also works over a copy you unzipped by hand, as long as you point it at the same folder. The in-app updater ([Updating](#updating)) keeps working as well, whichever way you installed.
+**Upgrading:** run a newer `RustyPopper-Setup.exe` over the old install. It closes Rusty Popper if it's running, replaces the program files and keeps your `rusty-popper.toml`. If Setup finds VPX 10.9 and your settings don't say yet whether to use it, it asks about it (once). It also works over a copy you unzipped by hand, as long as you point it at the same folder. The in-app updater ([Updating](#updating)) keeps working as well, whichever way you installed.
 
 **Uninstalling** removes the program files, shortcuts, logo cache and logs, but leaves `rusty-popper.toml` in the folder. If Rusty Popper was set to start at boot, the uninstaller first hands boot back to Popper (with `Disable-RustyPopperStartup.ps1`).
 

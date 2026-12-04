@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.3] - 2026-12-04
+
+### Added
+- **The installer asks which tables to show:** PinUP Popper's and Visual Pinball X 10.9's (10.9's as a playlist on Popper's Home), Popper's only, or VPX 10.9's only, picking the choice that fits what it found. It shows the VPX 10.9 folder and tables folder it found, with Browse buttons, and saves the choices under `[paths]` in `rusty-popper.toml`. Upgrading asks about VPX 10.9 once, when it's found and the settings don't say yet. For silent installs: `/SOURCE=both|popper|vpx`, `/VPX=<folder>`, `/VPXTABLES=<folder>`.
+
 ## [0.4.2] - 2026-12-04
 
 ### Fixed

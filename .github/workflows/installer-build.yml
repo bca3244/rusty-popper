@@ -144,6 +144,46 @@ jobs:
           Check (-not (Test-Path $desktop)) 'uninstall removes the desktop shortcut'
           Check (Test-Path "$app\rusty-popper.toml") 'uninstall keeps rusty-popper.toml'
 
+          # 4. Visual Pinball X 10.9 on its own: the choice and its folders go under [paths].
+          $vpx = 'C:\RpTest\VPinballX_BGFX-10.9.0'
+          $tables = 'C:\RpTest\VpxTables'
+          $app2 = 'C:\RpTest\RustyVpx'
+          New-Item -ItemType Directory -Force "$vpx\assets\frontend", "$vpx\Tables", $tables | Out-Null
+          Set-Content "$vpx\VPinballX_BGFX64.exe" 'stand-in'
+          function Uninstall($dir, $log) {
+            Run-Setup "$dir\unins000.exe" $quiet $log
+            for ($i = 0; $i -lt 60 -and (Test-Path "$dir\rusty-popper.exe"); $i++) { Start-Sleep -Seconds 1 }
+          }
+          function Has($dir, $text) { Select-String -Path "$dir\rusty-popper.toml" -SimpleMatch $text -Quiet }
+          Run-Setup $setup ($quiet + '/SOURCE=vpx', "/VPX=$vpx", "/VPXTABLES=$tables", "/DIR=$app2") install4.log
+          Get-Content "$app2\rusty-popper.toml"
+          Check (Has $app2 'source = "vpx"') 'VPX 10.9 only: source saved'
+          Check (Has $app2 ('vpx_dir = "' + $vpx.Replace('\', '\\') + '"')) 'VPX 10.9 folder saved'
+          Check (Has $app2 ('vpx_tables = "' + $tables.Replace('\', '\\') + '"')) 'tables folder saved'
+          Check (-not (Has $app2 'popper_dir')) 'no Popper folder saved'
+          Check (@(Select-String -Path "$app2\rusty-popper.toml" -Pattern '^\[paths\]').Count -eq 1) 'one [paths] table'
+          Uninstall $app2 uninstall4.log
+
+          # 5. Both, into a folder whose settings already have [paths]: the keys
+          # go into that table, a hand-set key is kept, and the tables folder
+          # VPX would find anyway isn't saved.
+          $app3 = 'C:\RpTest\RustyBoth'
+          New-Item -ItemType Directory -Force $app3 | Out-Null
+          Set-Content "$app3\rusty-popper.toml" "[wheel]`r`nstyle = `"flow`"`r`n`r`n[paths]`r`nmpv_dll = 'C:\mpv\libmpv-2.dll'`r`n`r`n[attract]`r`nenabled = false`r`n"
+          Run-Setup $setup ($quiet + '/SOURCE=both', "/POPPER=$popper", "/VPX=$vpx", "/VPXTABLES=$vpx\Tables", "/DIR=$app3") install5.log
+          $toml = Get-Content "$app3\rusty-popper.toml"
+          $toml
+          $paths = [array]::IndexOf($toml, '[paths]')
+          $attract = [array]::IndexOf($toml, '[attract]')
+          $pd = [array]::FindIndex($toml, [Predicate[string]]{ param($l) $l.StartsWith('popper_dir = ') })
+          $vd = [array]::FindIndex($toml, [Predicate[string]]{ param($l) $l.StartsWith('vpx_dir = ') })
+          Check ($paths -ge 0 -and $pd -gt $paths -and $pd -lt $attract -and $vd -gt $paths -and $vd -lt $attract) 'both: folders saved inside the existing [paths]'
+          Check (@($toml | Where-Object { $_ -eq '[paths]' }).Count -eq 1) 'still one [paths] table'
+          Check (Has $app3 "mpv_dll = 'C:\mpv\libmpv-2.dll'") 'hand-set key kept'
+          Check (-not (Has $app3 'source =')) 'both: no source line (auto finds both)'
+          Check (-not (Has $app3 'vpx_tables')) 'tables folder VPX finds anyway not saved'
+          Uninstall $app3 uninstall5.log
+
       - name: Test the startup scripts with Popper Startup folder shortcuts
         shell: pwsh
         run: |
