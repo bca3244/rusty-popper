@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.4] - 2026-12-04
+
+### Changed
+- Options → Attract Mode (and the phone page) only show the **Playlist** row when there's more than one playlist to pick from, so it's gone with VPX 10.9 on its own, which has just its A-Z list.
+
 ## [0.4.3] - 2026-12-04
 
 ### Added
