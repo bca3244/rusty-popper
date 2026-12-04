@@ -413,14 +413,16 @@ begin
   Result := (WizardForm.PrevAppDir <> '') or FileExists(AddBackslash(WizardDirValue) + '{#AppExe}');
 end;
 
-{ What the [paths] table of a rusty-popper.toml (its bytes in Raw) holds.
-  PathsEnd: where the line after its [paths] header starts (0 if there's
-  none). InlinePaths: paths = { ... } instead, which Setup leaves alone. }
 { Whether Line (lower case, trimmed) sets Key. }
 function IsKey(const Line, Key: String): Boolean;
 begin
   Result := (Copy(Line, 1, Length(Key)) = Key) and (Copy(Trim(Copy(Line, Length(Key) + 1, Length(Line))), 1, 1) = '=');
 end;
+
+{ What the [paths] table of a rusty-popper.toml (its bytes in Raw) holds.
+  PathsEnd: where the line after its [paths] header starts (0 if there's
+  none). InlinePaths: paths is an inline table instead, which Setup leaves
+  alone. }
 
 procedure ScanToml(const Raw: AnsiString; var PathsEnd: Integer; var InlinePaths, HasPopperDir, HasSource, HasVpxDir, HasVpxTables: Boolean);
 var
