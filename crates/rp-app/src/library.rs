@@ -90,6 +90,9 @@ fn vpx_game_id(path: &Path) -> i64 {
 
 /// The emulator VPX 10.9's tables launch with: `<exe> -Play "<table>"`, and
 /// closed (when asked to from the menu) as Windows asks a program to close.
+/// `START /B`: VPX 10.9 is a console program, so a plain START would open a
+/// console window over the menu while the table loads; /B keeps it on the
+/// script's own hidden console.
 pub fn vpx_emulator(v: &Vpx) -> Emulator {
     let exe_name = v.exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     Emulator {
@@ -99,7 +102,7 @@ pub fn vpx_emulator(v: &Vpx) -> Emulator {
         games_dir: None,
         roms_dir: None,
         launch_dir: Some(v.root.clone()),
-        launch_script: format!("START \"\" \"{}\" -Play \"[GAMEFULLNAME]\"", v.exe.display()),
+        launch_script: format!("START \"\" /B \"{}\" -Play \"[GAMEFULLNAME]\"", v.exe.display()),
         // Also run after the table has closed itself: nothing to close is fine.
         post_script: format!("taskkill /im \"{exe_name}\" >nul 2>&1\r\nexit /b 0"),
         keep_displays: Vec::new(),

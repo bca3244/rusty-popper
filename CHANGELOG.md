@@ -12,6 +12,11 @@ All notable changes to Rusty Popper. Versions follow the GitHub [releases](https
 ### Changed
 - **Phone remote, Real-time Performance:** each program on the CPU card now also says how many cores' worth it is using (for example "1.0 of 12 cores"). The bar is still its share of the whole machine, like Task Manager, so a table that pegs one core shows only about 8% on a 12-thread CPU; the new line makes that visible.
 
+## [0.4.5] - 2026-12-04
+
+### Fixed
+- Launching a VPX 10.9 table no longer shows a console window over the menu while the table loads (VPX 10.9 is a console program; it now starts on the launch script's hidden console).
+
 ## [0.4.4] - 2026-12-04
 
 ### Changed
