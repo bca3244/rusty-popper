@@ -29,6 +29,24 @@ pub const VPX_EMU_ID: i64 = -109;
 pub const VPX_PLAYLIST_ID: i64 = -109;
 /// Its name on the wheel.
 pub const VPX_PLAYLIST_NAME: &str = "VPX 10.9";
+/// Its media's name, as Popper names playlist media.
+const VPX_PLAYLIST_LOGO: &str = "pl_VPX 10.9";
+/// The "VPX 10.9" playlist's own wheel, for when Popper's media has none.
+static VPX_WHEEL_PNG: &[u8] = include_bytes!("../assets/vpx-10.9-wheel.png");
+
+/// The built-in "VPX 10.9" wheel image, written next to the exe once (the
+/// wheel loads images from files).
+fn vpx_wheel() -> Option<PathBuf> {
+    let path = crate::exe_dir().join("vpx-10.9-wheel.png");
+    let current = std::fs::metadata(&path).is_ok_and(|m| m.len() == VPX_WHEEL_PNG.len() as u64);
+    if !current {
+        if let Err(e) = std::fs::write(&path, VPX_WHEEL_PNG) {
+            log::warn!("Couldn't write {}: {e}", path.display());
+            return None;
+        }
+    }
+    Some(path)
+}
 
 /// Where the tables come from: PinUP Popper, VPX 10.9 on its own, or both
 /// (then VPX 10.9's tables are a playlist on Popper's Home).
@@ -427,7 +445,8 @@ impl Library {
         };
         // With Popper too, VPX 10.9's tables are a playlist on Home.
         let vpx_playlist = (db.is_some() && game_count > popper_games).then(|| {
-            playlists.push(db::Playlist { id: VPX_PLAYLIST_ID, name: VPX_PLAYLIST_NAME.into(), sql: None, logo: None, parent: Some(playlists[0].id) });
+            // Its media are named like Popper's own playlists' (POPMedia\Default\Wheel\pl_VPX 10.9.png...).
+            playlists.push(db::Playlist { id: VPX_PLAYLIST_ID, name: VPX_PLAYLIST_NAME.into(), sql: None, logo: Some(VPX_PLAYLIST_LOGO.into()), parent: Some(playlists[0].id) });
             playlists.len() - 1
         });
 
@@ -437,9 +456,10 @@ impl Library {
         let default_files = files(&default_media);
         for (n, pl) in playlists.iter().enumerate().skip(1) {
             let logo = pl.logo.clone().unwrap_or_default();
+            let wheel = if logo.is_empty() { None } else { find_wheel(&default_files, &default_media, &logo) };
             items.push(Item {
                 title: pl.name.clone(),
-                wheel_png: if logo.is_empty() { None } else { find_wheel(&default_files, &default_media, &logo) },
+                wheel_png: wheel.or_else(|| (Some(n) == vpx_playlist).then(vpx_wheel).flatten()),
                 media_name: logo,
                 media_dir: default_media.clone(),
                 kind: Kind::Playlist(n),

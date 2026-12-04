@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.1] - 2026-12-04
+
+### Added
+- **A wheel image for the "VPX 10.9" playlist**, in the copper style of the Rusty Popper icon. Like Popper's own playlists, it uses `POPMedia\Default\Wheel\pl_VPX 10.9.png` (and playlist videos named `pl_VPX 10.9`) when you have them, and the built-in image otherwise.
+
 ## [0.4.0] - 2026-12-04
 
 ### Added
