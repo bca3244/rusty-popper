@@ -4,6 +4,8 @@ A fast, sleek alternate front end for [PinUP Popper](https://www.nailbuster.com/
 
 Rusty Popper replaces **PinUpMenu.exe** only. Everything else stays as Popper set it up: your tables, media, playlists, button setup, emulator launch scripts, PinUP Player, B2S and DOF. You can switch back to Popper at any time.
 
+It also runs without Popper, as a front end for **Visual Pinball X 10.9** on its own, or shows VPX 10.9's tables beside Popper's (see [Visual Pinball X 10.9](#visual-pinball-x-109)).
+
 https://github.com/user-attachments/assets/4efe295f-fe16-4aba-af7f-79a80fd171b3
 
 ## Features
@@ -16,13 +18,14 @@ https://github.com/user-attachments/assets/4efe295f-fe16-4aba-af7f-79a80fd171b3
 - **DOF (optional):** cabinet lights, flashers and shakers react to the menu, using your existing DOF config for Popper's menu.
 - **Works alongside VPin Studio:** hides and pauses while a table started elsewhere is on screen, so media recordings stay clean.
 - **Phone remote (optional):** scan the QR code in the corner of the wheel to see what's playing, change settings, install updates, watch CPU, GPU and disk load, kill a hung table, and exit Rusty Popper, restart or shut down the cabinet from your phone.
+- **Visual Pinball X 10.9 on its own (optional):** without Popper, its tables A-Z with the media in each table's `medias` folder and the buttons from VPX's own setup; with Popper, as a "VPX 10.9" playlist on Home.
 - **Play statistics** written back to Popper, so "Most Played" keeps working.
 - **Updates itself:** it tells you when a new release is out and installs it from the Options menu, and goes back to the previous version if the new one won't start.
 
 ## Requirements
 
 - Windows 10 or 11, 64-bit
-- PinUP Popper installed and working (Rusty Popper reads its database and media)
+- PinUP Popper installed and working (Rusty Popper reads its database and media), or Visual Pinball X 10.9
 - A graphics card with OpenGL 3.3 or newer
 
 ## First run
@@ -121,6 +124,16 @@ Rusty Popper uses the buttons you set up in **Popper's controller setup**, so yo
 - For a PIN, set `pin` (letters and digits) under `[remote]`; the QR code includes it. The PIN keeps housemates and guests out. It isn't encryption: the page is plain HTTP on your home network and the PIN is in its address. **Never forward port 8642 from your router** to reach the remote from the internet.
 - If Options shows `localhost` as the address, Rusty Popper couldn't work out its address (a network with no internet route, say): set `address` under `[remote]`.
 
+## Visual Pinball X 10.9
+
+Rusty Popper can show the tables of Visual Pinball X 10.9 (the BGFX builds with their own front end), with or without Popper. `source` under `[paths]` picks where the tables come from: `"auto"` (the default) shows whatever it finds, `"popper"`, `"vpx"` or `"both"`.
+
+- **Finding it:** VPX 10.9's folder is found by itself (a folder with a `VPinballX*.exe` and VPX's `assets\frontend` folder, or "10.9" in its name, at the top two folder levels of any drive). The tables are in the folders VPX's own front end scans (`TableFolders` in `%APPDATA%\VPinballX\10.9\VPinballX.ini`), else in a `Tables` folder inside VPX's. If either can't be found and VPX 10.9 is what you use, Rusty Popper asks with a folder picker and remembers the answer as `vpx_dir` / `vpx_tables` under `[paths]`.
+- **The tables:** every `.vpx` in those folders, A-Z. Title, manufacturer, year, rating and tags come from the table's `.info` file, else from its name ("Fish Tales (Williams 1992)"). Media come from the table's `medias` folder as VPX names them: `(Wheel) <name>.png`, `(Playfield)`, `(Backglass)`, `(DMD)`, `(FullDMD)`, `(Topper)`, `(GameInfo)`, `(GameHelp)`, `(Loading)` and `(Audio)`, where `<name>` is the table file's or its folder's name.
+- **Without Popper:** the screens are the ones VPX uses (playfield, backglass, score view for the FullDMD media, topper), and the buttons come from VPX's input setup: flippers move the wheel, magna-saves jump by letter, Start (or Launch Ball) plays, and Exit opens the menu. While a table runs, VPX's own Exit button closes it.
+- **With Popper:** Popper's Home stays exactly as Popper shows it, with one more playlist, "VPX 10.9", holding the 10.9 tables A-Z. Popper's button setup and screens are used, and its Exit button closes a 10.9 table too.
+- **Launching:** `<VPinballX exe> -Play "<table>"`. VPX keeps its own play statistics (in the table's `.info`), so 10.9 plays aren't written to Popper's database.
+
 ## Updating
 
 When Rusty Popper starts, it checks GitHub for a newer release. If there is one, a small **UPDATE vX AVAILABLE** note appears in the corner of the wheel.
@@ -146,7 +159,7 @@ To turn the startup check off, set `check = false` under `[update]` in `rusty-po
 | `[playfield]` | `ui_rotation`: turn the menu to face the player (default: Popper's own setting) |
 | `[input]` | Extra joystick buttons, whether buttons need focus, the Q quit key |
 | `[launch]` | Extra helper programs to ignore when deciding whether a game is still running |
-| `[paths]` | `popper_dir` (found automatically) and `mpv_dll` |
+| `[paths]` | `source` (`"auto"`, `"popper"`, `"vpx"` or `"both"`), `popper_dir`, `vpx_dir` and `vpx_tables` (found automatically), and `mpv_dll` |
 | `[attract]` | `enabled`, `idle_secs`, `interval_secs`, `playlist` |
 | `[audio]` | `enabled` and `volume` for the playfield video's sound |
 | `[sound]` | Menu sound effects: `enabled`, `volume`, `dir`; game audio: `game_audio`, `game_audio_volume` |

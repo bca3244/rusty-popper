@@ -46,7 +46,7 @@ use glutin::context::{ContextAttributesBuilder, NotCurrentGlContext, PossiblyCur
 use glutin::display::{Display, GetGlDisplay, GlDisplay};
 use glutin::surface::{GlSurface, Surface, SurfaceAttributesBuilder, SwapInterval, WindowSurface};
 use glutin_winit::{DisplayBuilder, GlWindow};
-use library::{Item, Kind, Library};
+use library::{Item, Kind, Library, Source};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use rp_config::{self as config, Screen, Slot};
 use rp_db as db;
@@ -198,8 +198,86 @@ fn find_mpv_dll(explicit: Option<PathBuf>, configured: Option<PathBuf>) -> Resul
         .ok_or_else(|| anyhow!("libmpv-2.dll not found: put it next to the exe, set [paths] mpv_dll in rusty-popper.toml, or pass --mpv"))
 }
 
-fn db_mtime(popper: &Path) -> Option<SystemTime> {
-    std::fs::metadata(popper.join("PUPDatabase.db")).and_then(|m| m.modified()).ok()
+/// Finds where the tables come from (`[paths] source`): PinUP Popper, VPX
+/// 10.9 on its own, or both. Asks for VPX 10.9's folder (and its tables
+/// folder) with Windows' folder picker when it is wanted but not found.
+fn find_source(args: &Args, settings: &Settings, ui_run: bool) -> Result<Source> {
+    let mode = settings.paths.source.as_deref().map(|s| s.trim().to_ascii_lowercase()).unwrap_or_default();
+    // (wanted, required) for Popper and for VPX 10.9.
+    let ((want_popper, need_popper), (want_vpx, need_vpx)) = match mode.as_str() {
+        "popper" => ((true, true), (false, false)),
+        "vpx" => ((false, false), (true, true)),
+        "both" => ((true, true), (true, true)),
+        "" | "auto" => ((true, false), (true, false)),
+        other => {
+            log::warn!("[paths] source = {other:?} isn't auto, popper, vpx or both; using auto");
+            ((true, false), (true, false))
+        }
+    };
+    let (want_popper, need_popper) = if args.popper.is_some() { (true, true) } else { (want_popper, need_popper) };
+    let toml = exe_dir().join("rusty-popper.toml");
+    let save = |key: &str, val: &str| {
+        if ui_run {
+            match settings::save_path(&toml, key, val) {
+                Ok(()) => log::info!("Saved {key} = {val} to rusty-popper.toml"),
+                Err(e) => log::warn!("Couldn't save {key} to rusty-popper.toml: {e:#}"),
+            }
+        }
+    };
+    let popper = if want_popper {
+        match discover::find_popper(args.popper.clone(), settings.paths.popper_dir.clone()) {
+            Ok(found) => {
+                if found.searched {
+                    // Remember it so the next start goes straight there.
+                    save("popper_dir", &found.dir.display().to_string());
+                }
+                Some(found.dir)
+            }
+            Err(e) if need_popper || !want_vpx => return Err(e),
+            Err(e) => {
+                log::info!("No PinUP Popper: {e:#}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    if !want_vpx {
+        return Ok(Source { popper, vpx: None });
+    }
+    let (tables_conf, dir_conf) = (settings.paths.vpx_tables.as_deref(), settings.paths.vpx_dir.as_deref());
+    // Beside Popper, only where VPX's own settings point (no drive search at every start).
+    let mut found = discover::find_vpx(dir_conf, tables_conf, need_vpx || popper.is_none());
+    // Only asked for when VPX 10.9 is what's wanted (not beside a Popper that has it all).
+    let ask = ui_run && !args.dry_run && (need_vpx || popper.is_none());
+    if found.is_none() && ask {
+        if let Some(dir) = win::pick_folder("Rusty Popper: where is Visual Pinball X 10.9? Pick its folder") {
+            found = discover::find_vpx(Some(&dir), tables_conf, false).map(|(v, _)| (v, true));
+        }
+    }
+    let Some((mut vpx, searched)) = found else {
+        if popper.is_none() {
+            bail!("couldn't find PinUP Popper or Visual Pinball X 10.9. Set popper_dir or vpx_dir under [paths] in rusty-popper.toml");
+        }
+        if need_vpx {
+            bail!("couldn't find Visual Pinball X 10.9. Set vpx_dir under [paths] in rusty-popper.toml to its folder");
+        }
+        return Ok(Source { popper, vpx: None });
+    };
+    if searched {
+        save("vpx_dir", &vpx.root.display().to_string());
+    }
+    if vpx.tables.is_empty() && ask {
+        if let Some(dir) = win::pick_folder("Rusty Popper: where are your Visual Pinball X 10.9 tables? Pick their folder") {
+            save("vpx_tables", &dir.display().to_string());
+            vpx.tables = vec![dir];
+        }
+    }
+    if vpx.tables.is_empty() && popper.is_some() && !need_vpx {
+        log::info!("VPX 10.9 has no table folder; showing Popper's tables only");
+        return Ok(Source { popper, vpx: None });
+    }
+    Ok(Source { popper, vpx: Some(Arc::new(vpx)) })
 }
 
 /// Whether a media file is a video (as opposed to a still image).
@@ -345,8 +423,8 @@ fn run() -> Result<()> {
     let style = args.wheel.unwrap_or(settings.wheel.style());
     // --wheel picks a style, with its defaults (the saved layout if it's the saved style).
     let layout = if style == settings.wheel.style() { settings.wheel.layout() } else { style.defaults() };
-    let found = discover::find_popper(args.popper.clone(), settings.paths.popper_dir.clone())?;
-    let popper = found.dir;
+    let source = find_source(&args, &settings, ui_run)?;
+    let popper = source.base_dir();
 
     // libmpv is a big DLL: load it while the database is read.
     let (mpv_arg, mpv_conf) = (args.mpv.clone(), settings.paths.mpv_dll.clone());
@@ -356,10 +434,13 @@ fn run() -> Result<()> {
         Ok((dll, mpv))
     });
     rp_launch::remove_stale_temp_files();
-    let db_seen = db_mtime(&popper);
+    let db_seen = source.stamp();
     let t = Instant::now();
-    let lib = Library::load(&popper).with_context(|| format!("reading Popper's database in {}", popper.display()))?;
-    perf::note("Reading Popper's database", t, 300);
+    let lib = match &source.popper {
+        Some(p) => Library::load(&source).with_context(|| format!("reading Popper's database in {}", p.display()))?,
+        None => Library::load(&source)?,
+    };
+    perf::note("Reading the tables", t, 300);
     let mut joy_overrides: Vec<(u32, input::Action)> = Vec::new();
     let inp = &settings.input;
     for (buttons, action) in [
@@ -406,7 +487,12 @@ fn run() -> Result<()> {
     };
     let start = if args.game.is_some() { start } else { lib.view(0)[lib.entry_pos(0)] };
 
-    let all_screens = config::read_screens(&popper.join("PinUpPlayer.ini"))?;
+    // Popper's screen setup, else the screens VPX 10.9 itself uses.
+    let all_screens = match (&source.popper, &source.vpx) {
+        (Some(p), _) => config::read_screens(&p.join("PinUpPlayer.ini"))?,
+        (None, Some(v)) => config::vpx::screens(&v.ini),
+        (None, None) => Vec::new(),
+    };
     // Where Popper shows the info / help cards (used to pick which of our screens draws them).
     let card_screen = |slot: Slot| all_screens.iter().find(|s| s.slot == slot && s.width > 0 && s.height > 0).cloned();
     let card_screens = (card_screen(Slot::GameInfo), card_screen(Slot::GameHelp));
@@ -417,7 +503,7 @@ fn run() -> Result<()> {
     // leftover Topper/DMD rectangles would otherwise cover the others).
     let screens: Vec<Screen> = all_screens.into_iter().filter(|s| LIVE.contains(&s.slot) && s.width > 0 && s.height > 0 && (!s.off || s.slot == Slot::PlayField)).collect();
     if !screens.iter().any(|s| s.slot == Slot::PlayField) {
-        bail!("PinUpPlayer.ini has no PlayField screen");
+        bail!(if source.popper.is_some() { "PinUpPlayer.ini has no PlayField screen" } else { "VPinballX.ini has no playfield display set up" });
     }
     log::info!("Wheel style: {style:?}; start: {}", lib.items[start].title);
     for s in &screens {
@@ -438,14 +524,6 @@ fn run() -> Result<()> {
     log::info!("libmpv: {}", dll.display());
     if args.dry_run {
         return Ok(());
-    }
-
-    if found.searched && ui_run {
-        // Remember it so the next start goes straight there.
-        match settings::save_popper_dir(&exe_dir().join("rusty-popper.toml"), &popper) {
-            Ok(()) => log::info!("Saved popper_dir = {} to rusty-popper.toml", popper.display()),
-            Err(e) => log::warn!("Couldn't save popper_dir to rusty-popper.toml: {e:#}"),
-        }
     }
 
     let volume = settings.audio.volume.unwrap_or_else(|| screens.iter().find(|s| s.slot == Slot::PlayField).map_or(100, |s| s.volume)).clamp(0, 100);
@@ -490,6 +568,7 @@ fn run() -> Result<()> {
         restart: false,
         menu: None,
         popper_dir: popper.clone(),
+        source: source.clone(),
         playing: None,
         playlist: 0,
         start_playlist,
@@ -1072,6 +1151,8 @@ struct App {
     restart: bool,
     menu: Option<ExitMenu>,
     popper_dir: PathBuf,
+    /// Where the tables come from (Popper, VPX 10.9 or both).
+    source: Source,
     /// The game currently running, if any: finishes when the worker sends.
     playing: Option<Playing>,
     /// Records plays in Popper's GamesStats (shared with the game thread).

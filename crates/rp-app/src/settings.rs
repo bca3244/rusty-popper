@@ -30,7 +30,12 @@
 //! ignore_processes = []
 //!
 //! [paths]
+//! # Tables from PinUP Popper, Visual Pinball X 10.9 on its own, or both:
+//! # "auto" (whichever are found), "popper", "vpx" or "both".
+//! # source = "auto"
 //! # popper_dir = 'C:\vPinball\PinUPSystem'
+//! # vpx_dir = 'C:\VPinballX_BGFX-10.9.0'          # found by itself
+//! # vpx_tables = 'C:\VPinballX_BGFX-10.9.0\tables' # ; between folders; default: VPX's own setting
 //! # mpv_dll = 'C:\somewhere\libmpv-2.dll'
 //!
 //! [attract]
@@ -330,6 +335,12 @@ pub struct LaunchSettings {
 pub struct PathSettings {
     /// Popper's folder (holding PUPDatabase.db). Default: C:\vPinball\PinUPSystem.
     pub popper_dir: Option<std::path::PathBuf>,
+    /// Where the tables come from: "auto", "popper", "vpx" or "both".
+    pub source: Option<String>,
+    /// Visual Pinball X 10.9's folder, for its standalone mode.
+    pub vpx_dir: Option<std::path::PathBuf>,
+    /// Folders (`;` between them) holding VPX 10.9 tables.
+    pub vpx_tables: Option<String>,
     /// libmpv-2.dll, when it isn't next to the exe.
     pub mpv_dll: Option<std::path::PathBuf>,
 }
@@ -779,9 +790,9 @@ pub fn save(path: &Path, v: &Editable) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Remembers where Popper was found: sets `[paths] popper_dir`, keeping the
-/// rest of rusty-popper.toml as it is.
-pub fn save_popper_dir(path: &Path, dir: &Path) -> anyhow::Result<()> {
+/// Remembers a folder that was found (`[paths] popper_dir`, `vpx_dir`...):
+/// sets `[paths] <key> = value`, keeping the rest of the file as it is.
+pub fn save_path(path: &Path, key: &str, val: &str) -> anyhow::Result<()> {
     use toml_edit::{value, DocumentMut, Item, Table};
     let text = read_existing(path)?;
     let mut doc: DocumentMut = text.parse()?;
@@ -789,7 +800,7 @@ pub fn save_popper_dir(path: &Path, dir: &Path) -> anyhow::Result<()> {
     if !doc.get("paths").is_some_and(|p| p.is_table_like()) {
         doc.insert("paths", Item::Table(Table::new()));
     }
-    doc["paths"]["popper_dir"] = value(dir.display().to_string());
+    doc["paths"][key] = value(val);
     let tmp = path.with_extension("toml.tmp");
     std::fs::write(&tmp, doc.to_string())?;
     std::fs::rename(&tmp, path)?;
@@ -869,7 +880,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("t.toml");
         std::fs::write(&f, "# keep\npaths = { mpv_dll = 'C:/x/libmpv-2.dll' }\n").unwrap();
-        save_popper_dir(&f, Path::new("D:/Popper")).unwrap();
+        save_path(&f, "popper_dir", "D:/Popper").unwrap();
         let s = Settings::parse(&std::fs::read_to_string(&f).unwrap());
         assert_eq!(s.paths.popper_dir.as_deref(), Some(Path::new("D:/Popper")));
         assert_eq!(s.paths.mpv_dll.as_deref(), Some(Path::new("C:/x/libmpv-2.dll")));

@@ -41,6 +41,15 @@ style = "wheel"        # "wheel" (flat logos, arc on) or "flow" (cover flow, arc
 # has PinUpPlayer registered, then the usual folders on every drive. The
 # folder it finds is saved here.
 # popper_dir = 'C:\vPinball\PinUPSystem'      # default
+# Where the tables come from: "auto" (PinUP Popper's and Visual Pinball X
+# 10.9's, whichever are found; with both, VPX 10.9's tables are a playlist on
+# Popper's Home), "popper", "vpx" (VPX 10.9 on its own) or "both".
+# source = "auto"
+# VPX 10.9's folder and the folders with its tables (; between them). Found
+# automatically (the tables from VPX's own TableFolders setting); when VPX
+# 10.9 is used but can't be found, a folder picker asks and saves them here.
+# vpx_dir = 'C:\VPinballX_BGFX-10.9.0'
+# vpx_tables = 'C:\VPinballX_BGFX-10.9.0\tables'
 # mpv_dll = 'C:\somewhere\libmpv-2.dll'       # default: next to the exe
 
 [attract]

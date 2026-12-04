@@ -10,9 +10,9 @@ impl App {
             return;
         }
         let (tx, rx) = std::sync::mpsc::channel();
-        let popper = self.popper_dir.clone();
+        let source = self.source.clone();
         let spawned = std::thread::Builder::new().name("db-reload".into()).spawn(move || {
-            let _ = tx.send(Library::load(&popper));
+            let _ = tx.send(Library::load(&source));
         });
         match spawned {
             Ok(_) => self.reload = Some(rx),
@@ -27,7 +27,7 @@ impl App {
             return;
         }
         self.last_db_check = Instant::now();
-        let seen = db_mtime(&self.popper_dir);
+        let seen = self.source.stamp();
         if seen != self.db_seen {
             self.db_seen = seen;
             self.db_dirty_since = Some(Instant::now());

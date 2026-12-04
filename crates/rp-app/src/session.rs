@@ -237,6 +237,8 @@ impl App {
             }
             let result = job.run(&worker_ctl);
             match &result {
+                // VPX 10.9 keeps its own play statistics (in the table's .info).
+                Ok(rp_launch::Outcome::Finished { .. }) if game_id < 0 => {}
                 Ok(rp_launch::Outcome::Finished { secs }) if *secs >= MIN_PLAY_SECS => {
                     let recorded = stats.lock().map_err(|_| anyhow!("stats lock poisoned")).and_then(|mut s| s.record_play(game_id, *secs));
                     match recorded {
@@ -338,7 +340,7 @@ impl App {
         }
         // Our own statistics write changed the file; pick up anything else
         // that changed while the game ran, too.
-        self.db_seen = db_mtime(&self.popper_dir);
+        self.db_seen = self.source.stamp();
         self.db_dirty_since = None;
         self.last_db_check = now;
         // A re-read begun before the statistics were written would be stale.
