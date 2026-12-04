@@ -32,6 +32,10 @@ pub struct Stats {
     pub app_cpu: Option<f64>,
     /// Each logical core, in Windows' order.
     pub cores: Vec<f64>,
+    /// The busiest single thread on the machine: its program's name and how
+    /// much of one core it uses (100 = a whole core). A program can peg one
+    /// core while its share of all cores looks small.
+    pub busiest_thread: Option<Named>,
     /// The running pinball programs' share of all cores, by name, busiest
     /// first (only those above zero).
     pub apps: Vec<Named>,
@@ -190,6 +194,21 @@ fn cpu_from(items: &[(String, f64)]) -> (Option<f64>, Vec<f64>) {
     (total, cores.into_iter().map(|(_, v)| v).collect())
 }
 
+/// The busiest thread from "\Thread(*)\% Processor Time", whose instances
+/// are "<program>/<n>" or "<program>#<copy>/<n>", in units of one core.
+/// Skips the Idle threads and the "_Total" instance.
+fn busiest_thread_from(items: &[(String, f64)]) -> Option<Named> {
+    items
+        .iter()
+        .filter_map(|(n, v)| {
+            let (name, _) = n.rsplit_once('/')?;
+            let name = name.split_once('#').map_or(name, |(n, _)| n);
+            (v.is_finite() && *v > 0.0 && name != "Idle" && name != "_Total").then_some((name, *v))
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(name, v)| Named { name: name.to_string(), pct: tidy(pct(v)) })
+}
+
 /// Disks from "\PhysicalDisk(*)\% Idle Time" and "Disk Bytes/sec", whose
 /// instances are like "0 C: D:" (skipping "_Total").
 fn disks_from(idle: &[(String, f64)], bytes: &[(String, f64)]) -> Vec<Disk> {
@@ -276,13 +295,14 @@ fn memory_from(total: u64, avail: u64, app: Option<f64>) -> Memory {
 
 #[cfg(windows)]
 mod pdh {
-    use super::{Stats, cpu_from, disks_from, gpu_from};
+    use super::{Stats, busiest_thread_from, cpu_from, disks_from, gpu_from};
     use windows_sys::Win32::System::Performance::*;
 
     /// One open PDH query with its counters.
     pub struct Sampler {
         query: PDH_HQUERY,
         cpu: Option<PDH_HCOUNTER>,
+        threads: Option<PDH_HCOUNTER>,
         disk_idle: Option<PDH_HCOUNTER>,
         disk_bytes: Option<PDH_HCOUNTER>,
         gpu: Option<PDH_HCOUNTER>,
@@ -314,6 +334,7 @@ mod pdh {
             let cpu = add(r"\Processor Information(*)\% Processor Utility").or_else(|| add(r"\Processor(*)\% Processor Time"));
             let sampler = Sampler {
                 cpu,
+                threads: add(r"\Thread(*)\% Processor Time"),
                 disk_idle: add(r"\PhysicalDisk(*)\% Idle Time"),
                 disk_bytes: add(r"\PhysicalDisk(*)\Disk Bytes/sec"),
                 gpu: add(r"\GPU Engine(*)\Utilization Percentage"),
@@ -334,6 +355,9 @@ mod pdh {
             self.collect();
             if let Some(v) = values(self.cpu) {
                 (self.last.cpu, self.last.cores) = cpu_from(&v);
+            }
+            if let Some(v) = values(self.threads) {
+                self.last.busiest_thread = busiest_thread_from(&v);
             }
             if let Some(v) = values(self.gpu) {
                 (self.last.gpu, self.last.gpu_engines) = gpu_from(&v);
@@ -428,6 +452,14 @@ mod tests {
         assert_eq!(cores, vec![1.0, 100.0, 5.0]);
         let (total, cores) = cpu_from(&items(&[("1", 20.0), ("0", 10.0), ("_Total", 15.0)]));
         assert_eq!((total, cores), (Some(15.0), vec![10.0, 20.0]));
+    }
+
+    #[test]
+    fn busiest_thread_by_program() {
+        let t = busiest_thread_from(&items(&[("_Total/_Total", 900.0), ("Idle/3", 99.0), ("dwm/4", 12.0), ("VPinballX_BGFX64/0", 99.96), ("VPinballX_BGFX64/7", 40.0), ("svchost#3/2", 1.0)]));
+        assert_eq!(t, Some(Named { name: "VPinballX_BGFX64".into(), pct: 100.0 }));
+        assert_eq!(busiest_thread_from(&items(&[("audiodg#1/2", 30.0), ("Idle/0", 100.0)])), Some(Named { name: "audiodg".into(), pct: 30.0 }));
+        assert_eq!(busiest_thread_from(&items(&[("Idle/0", 100.0)])), None);
     }
 
     #[test]

@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.6] - 2026-12-04
+
+### Changed
+- **Phone remote, Real-time Performance:** the CPU card now names the busiest single thread on the cabinet when it uses half a core or more, for example "busiest thread: VPinballX_BGFX64 at 98% of a core". A table often pegs one core with its main thread while its share of all cores looks small (about 8% per core on a 12-thread CPU), so this shows who is pegging a core.
+
 ## [0.4.5] - 2026-12-04
 
 ### Changed

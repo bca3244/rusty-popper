@@ -453,8 +453,11 @@ function showPerf(p) {
   $("perf-note").textContent = "";
   // A program's share is of the whole machine (as Task Manager), so one
   // pegged thread reads 100 / cores %; the sub line says how many cores' worth.
+  // One thread can peg a core while its program's share of all cores looks
+  // small, so the busiest thread is named (from 50% of a core up).
+  const busiest = (t) => t && t.pct >= 50 ? "busiest thread: " + t.name + " at " + Math.round(t.pct) + "% of a core" : "";
   const n = p.cores.length, worth = (v) => n && v > 0 ? (v * n / 100).toFixed(1) + " of " + n + " cores" : "";
-  meters($("perf-cpu"), [{ label: "All Cores", pct: p.cpu, sub: n ? n + " logical cores" : "" }, ...(p.app_cpu == null ? [] : [{ label: "Rusty Popper", pct: p.app_cpu, sub: worth(p.app_cpu) }]), ...(p.apps || []).map((a) => ({ label: a.name, pct: a.pct, sub: worth(a.pct) }))], "big", "");
+  meters($("perf-cpu"), [{ label: "All Cores", pct: p.cpu, sub: [n ? n + " logical cores" : "", busiest(p.busiest_thread)].filter(Boolean).join(" · ") }, ...(p.app_cpu == null ? [] : [{ label: "Rusty Popper", pct: p.app_cpu, sub: worth(p.app_cpu) }]), ...(p.apps || []).map((a) => ({ label: a.name, pct: a.pct, sub: worth(a.pct) }))], "big", "");
   meters($("perf-cores"), p.cores.map((v, i) => ({ label: String(i + 1), pct: v })), "", "");
   meters($("perf-gpu"), p.gpu == null ? [] : [{ label: "Overall", pct: p.gpu }, ...p.gpu_engines.map((e) => ({ label: e.name, pct: e.pct }))], "big", "No GPU counters.");
   meters($("perf-disks"), p.disks.map((d) => ({ label: d.name, pct: d.busy, sub: rate(d.bytes) })), "", "No disk counters.");
