@@ -284,6 +284,8 @@ let haveSettings = false, checkedAt = 0;
 // while it's switched on, as on the cabinet.
 function showChildren() {
   for (const row of document.querySelectorAll("[data-parent]")) row.hidden = !$(row.dataset.parent).checked;
+  // Only "Current" and one playlist (VPX 10.9 on its own): nothing to pick.
+  if ($("attract_playlist").options.length < 3) $("attract_playlist").closest(".row").hidden = true;
 }
 function updateText(st) {
   if (st.update_state === "checking" || checkedAt) return "Checking for Updates…";

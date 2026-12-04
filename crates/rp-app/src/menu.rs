@@ -216,11 +216,15 @@ impl App {
         self.save_settings();
     }
 
-    /// The rows of Options → Attract mode: its settings only while it's on.
+    /// The rows of Options → Attract mode: its settings only while it's on,
+    /// and Playlist only when there's more than one to pick from (not with
+    /// VPX 10.9 on its own, say, which has just its A-Z list).
     pub(crate) fn attract_rows(&self) -> Vec<AttractRow> {
         use AttractRow::*;
-        if self.attract.enabled {
+        if self.attract.enabled && self.attract_choices().len() >= 2 {
             vec![Toggle, StartsAfter, TimePerGame, Playlist, Back]
+        } else if self.attract.enabled {
+            vec![Toggle, StartsAfter, TimePerGame, Back]
         } else {
             vec![Toggle, Back]
         }

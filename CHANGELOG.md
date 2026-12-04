@@ -2,10 +2,20 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
-## [0.4.3] - 2026-12-04
+## [0.4.5] - 2026-12-04
 
 ### Changed
 - **Phone remote, Real-time Performance:** each program on the CPU card now also says how many cores' worth it is using (for example "1.0 of 12 cores"). The bar is still its share of the whole machine, like Task Manager, so a table that pegs one core shows only about 8% on a 12-thread CPU; the new line makes that visible.
+
+## [0.4.4] - 2026-12-04
+
+### Changed
+- Options → Attract Mode (and the phone page) only show the **Playlist** row when there's more than one playlist to pick from, so it's gone with VPX 10.9 on its own, which has just its A-Z list.
+
+## [0.4.3] - 2026-12-04
+
+### Added
+- **The installer asks which tables to show:** PinUP Popper's and Visual Pinball X 10.9's (10.9's as a playlist on Popper's Home), Popper's only, or VPX 10.9's only, picking the choice that fits what it found. It shows the VPX 10.9 folder and tables folder it found, with Browse buttons, and saves the choices under `[paths]` in `rusty-popper.toml`. Upgrading asks about VPX 10.9 once, when it's found and the settings don't say yet. For silent installs: `/SOURCE=both|popper|vpx`, `/VPX=<folder>`, `/VPXTABLES=<folder>`.
 
 ## [0.4.2] - 2026-12-04
 
