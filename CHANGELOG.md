@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.7] - 2026-12-04
+
+### Fixed
+- Launching a VPX 10.9 table no longer shows a console window over the menu while the table loads (VPX 10.9 is a console program; it now starts on the launch script's hidden console).
+
 ## [0.4.6] - 2026-12-04
 
 ### Changed
