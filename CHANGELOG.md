@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.3] - 2026-12-04
+
+### Changed
+- **Phone remote, Real-time Performance:** each program on the CPU card now also says how many cores' worth it is using (for example "1.0 of 12 cores"). The bar is still its share of the whole machine, like Task Manager, so a table that pegs one core shows only about 8% on a 12-thread CPU; the new line makes that visible.
+
 ## [0.4.2] - 2026-12-04
 
 ### Fixed

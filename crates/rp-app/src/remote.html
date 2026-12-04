@@ -449,7 +449,10 @@ function showPerf(p) {
   ] : [], "big", "No memory reading.");
   if (!p.available) { $("perf-note").textContent = "Windows performance counters aren't available on the cabinet right now."; return; }
   $("perf-note").textContent = "";
-  meters($("perf-cpu"), [{ label: "All Cores", pct: p.cpu, sub: p.cores.length ? p.cores.length + " logical cores" : "" }, ...(p.app_cpu == null ? [] : [{ label: "Rusty Popper", pct: p.app_cpu }]), ...(p.apps || []).map((a) => ({ label: a.name, pct: a.pct }))], "big", "");
+  // A program's share is of the whole machine (as Task Manager), so one
+  // pegged thread reads 100 / cores %; the sub line says how many cores' worth.
+  const n = p.cores.length, worth = (v) => n && v > 0 ? (v * n / 100).toFixed(1) + " of " + n + " cores" : "";
+  meters($("perf-cpu"), [{ label: "All Cores", pct: p.cpu, sub: n ? n + " logical cores" : "" }, ...(p.app_cpu == null ? [] : [{ label: "Rusty Popper", pct: p.app_cpu, sub: worth(p.app_cpu) }]), ...(p.apps || []).map((a) => ({ label: a.name, pct: a.pct, sub: worth(a.pct) }))], "big", "");
   meters($("perf-cores"), p.cores.map((v, i) => ({ label: String(i + 1), pct: v })), "", "");
   meters($("perf-gpu"), p.gpu == null ? [] : [{ label: "Overall", pct: p.gpu }, ...p.gpu_engines.map((e) => ({ label: e.name, pct: e.pct }))], "big", "No GPU counters.");
   meters($("perf-disks"), p.disks.map((d) => ({ label: d.name, pct: d.busy, sub: rate(d.bytes) })), "", "No disk counters.");
