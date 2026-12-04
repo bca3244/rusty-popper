@@ -2,6 +2,16 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.0] - 2026-12-04
+
+### Added
+- **Visual Pinball X 10.9 on its own.** Rusty Popper now also runs without PinUP Popper, as a front end for VPX 10.9 (the BGFX builds), or shows VPX 10.9's tables beside Popper's. `source` under `[paths]` picks: `"auto"` (the default: whatever is found), `"popper"`, `"vpx"` or `"both"`.
+  - VPX 10.9's folder is found by itself, and its tables are the ones in the folders its own front end scans (`TableFolders` in VPinballX.ini), else its `Tables` folder. When VPX 10.9 is what's used and either can't be found, a folder picker asks, and the answer is saved as `vpx_dir` / `vpx_tables`.
+  - Tables show A-Z, with title, manufacturer, year, rating and tags from each table's `.info` file, and media from its `medias` folder as VPX names them (`(Wheel)`, `(Playfield)`, `(Backglass)`, `(DMD)`, `(FullDMD)`, `(Topper)`, `(GameInfo)`, `(GameHelp)`, `(Loading)`, `(Audio)`).
+  - Without Popper, the screens and buttons are VPX's own: flippers move the wheel, magna-saves jump by letter, Start or Launch Ball plays, Exit opens the menu (and VPX's own Exit closes a running table).
+  - With Popper, Home stays exactly as Popper shows it, plus a **VPX 10.9** playlist holding the 10.9 tables; Popper's buttons and screens are used.
+  - Tables launch with `-Play`. VPX keeps its own play statistics, so 10.9 plays aren't written to Popper's database.
+
 ## [0.3.3] - 2026-12-03
 
 ### Fixed

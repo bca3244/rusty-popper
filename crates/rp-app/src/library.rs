@@ -1,12 +1,14 @@
-//! Everything read from Popper's database, ready for the wheel: the games
-//! with their media folders, the playlists, and each playlist's wheel order.
+//! Everything read from Popper's database (and, for Visual Pinball X 10.9
+//! on its own, from its table folders), ready for the wheel: the games with
+//! their media folders, the playlists, and each playlist's wheel order.
 //!
 //! A `Library` is a snapshot. It is loaded at startup and again whenever the
 //! database file changes (new tables, edited playlists), on a worker thread.
 
 use crate::wheel;
 use anyhow::{bail, Result};
-use rp_config::{self as config, Slot};
+use crate::discover::Vpx;
+use rp_config::{self as config, vpx, Slot};
 use rp_db::{self as db, Emulator, Game};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -14,6 +16,107 @@ use std::sync::{Arc, OnceLock};
 /// The media folders the menu looks in, listed once per emulator when the
 /// database is read: its screens, the info / help cards, game audio, wheels.
 const INDEXED: &[&str] = &["Topper", "DMD", "BackGlass", "PlayField", "Menu", "GameInfo", "GameHelp", "Audio", "Wheel"];
+
+/// Media file types a VPX 10.9 table's `medias` folder may hold (FileLayout.md).
+const VPX_MEDIA_EXTS: &[&str] = &["mp4", "f4v", "mkv", "webm", "m4v", "avi", "mov", "apng", "gif", "png", "jpg", "jpeg"];
+
+/// A media folder and its listing (none if listing it failed).
+type Listing = (PathBuf, Option<Arc<config::MediaIndex>>);
+
+/// The made-up emulator id of VPX 10.9's tables (Popper's ids are positive).
+pub const VPX_EMU_ID: i64 = -109;
+/// The made-up id of the "VPX 10.9" playlist on Popper's Home.
+pub const VPX_PLAYLIST_ID: i64 = -109;
+/// Its name on the wheel.
+pub const VPX_PLAYLIST_NAME: &str = "VPX 10.9";
+
+/// Where the tables come from: PinUP Popper, VPX 10.9 on its own, or both
+/// (then VPX 10.9's tables are a playlist on Popper's Home).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Source {
+    /// Popper's folder (holding PUPDatabase.db).
+    pub popper: Option<PathBuf>,
+    pub vpx: Option<Arc<Vpx>>,
+}
+
+impl Source {
+    /// The folder launch scripts start in ([STARTDIR]).
+    pub fn base_dir(&self) -> PathBuf {
+        self.popper.clone().or_else(|| self.vpx.as_ref().map(|v| v.root.clone())).unwrap_or_default()
+    }
+
+    /// Changes when the tables may have: Popper's database, VPX's table
+    /// folders and the folders right inside them (a table added or removed).
+    pub fn stamp(&self) -> Option<std::time::SystemTime> {
+        let mtime = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        let mut times: Vec<std::time::SystemTime> = self.popper.iter().filter_map(|p| mtime(&p.join("PUPDatabase.db"))).collect();
+        for dir in self.vpx.iter().flat_map(|v| v.tables.iter()) {
+            times.extend(mtime(dir));
+            if let Ok(list) = std::fs::read_dir(dir) {
+                times.extend(list.flatten().filter_map(|e| e.metadata().ok()?.modified().ok()));
+            }
+        }
+        times.into_iter().max()
+    }
+}
+
+/// A stable id for a VPX table (from its path), negative so it never
+/// clashes with Popper's games.
+fn vpx_game_id(path: &Path) -> i64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in path.to_string_lossy().to_lowercase().bytes() {
+        h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+    }
+    -((h >> 2) as i64) - 1
+}
+
+/// The emulator VPX 10.9's tables launch with: `<exe> -Play "<table>"`, and
+/// closed (when asked to from the menu) as Windows asks a program to close.
+pub fn vpx_emulator(v: &Vpx) -> Emulator {
+    let exe_name = v.exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    Emulator {
+        id: VPX_EMU_ID,
+        name: VPX_PLAYLIST_NAME.into(),
+        media_dir: None,
+        games_dir: None,
+        roms_dir: None,
+        launch_dir: Some(v.root.clone()),
+        launch_script: format!("START \"\" \"{}\" -Play \"[GAMEFULLNAME]\"", v.exe.display()),
+        post_script: format!("taskkill /im \"{exe_name}\""),
+        keep_displays: Vec::new(),
+        process_name: Some(exe_name),
+    }
+}
+
+/// Popper menu functions for VPX's own button mappings, so its flippers,
+/// magna-saves, Start and Exit drive the wheel as in its frontend.
+fn vpx_functions(ini: &vpx::Ini) -> Vec<db::Function> {
+    let mut out = Vec::new();
+    for (action, binds) in vpx::input_mappings(ini) {
+        let name = match action.as_str() {
+            "leftflipper" | "uiprev" => "Game Prior",
+            "rightflipper" | "uinext" => "Game Next",
+            "leftmagna" => "Page Prior",
+            "rightmagna" => "Page Next",
+            "start" => "Game Start",
+            "launchball" => "_Game Start Alt",
+            "exitgame" => "System Menu",
+            "showrules" => "Game Info/Flyer",
+            _ => continue,
+        };
+        for b in binds {
+            let (key, joy_button) = match b {
+                vpx::Bind::Key(sc) => match crate::input::sdl_scancode_vk(sc) {
+                    Some(vk) => (Some(vk), None),
+                    None => continue,
+                },
+                vpx::Bind::Joy(n) => (None, Some(n as i64)),
+            };
+            out.push(db::Function { index: out.len() as i64, name: name.into(), key, joy_button, active: true });
+        }
+    }
+    out
+}
 
 /// What a wheel entry is.
 #[derive(Debug, Clone, PartialEq)]
@@ -45,6 +148,8 @@ pub struct Item {
 #[derive(Default, Clone)]
 pub struct MediaFiles {
     index: Option<Arc<config::MediaIndex>>,
+    /// A VPX 10.9 table's `medias` folder (its media are found only there).
+    vpx: Option<Arc<vpx::TableMedia>>,
     cache: [OnceLock<Option<PathBuf>>; 11],
 }
 
@@ -65,6 +170,9 @@ impl Item {
         if self.media_name.is_empty() {
             return None;
         }
+        if let Some(v) = &self.media_files.vpx {
+            return v.find(vpx::media_kinds(slot), VPX_MEDIA_EXTS);
+        }
         let cell = &self.media_files.cache[slot as usize];
         match &self.media_files.index {
             // A miss is checked on disk once (remembered): media added since
@@ -79,6 +187,9 @@ impl Item {
     pub fn audio(&self) -> Option<PathBuf> {
         if self.is_playlist() || self.media_name.is_empty() {
             return None;
+        }
+        if let Some(v) = &self.media_files.vpx {
+            return v.find(&["Audio"], crate::gameaudio::AUDIO_EXTS);
         }
         match &self.media_files.index {
             Some(ix) => ix.find("Audio", &self.media_name, crate::gameaudio::AUDIO_EXTS),
@@ -182,7 +293,8 @@ impl Library {
     /// on disk until `take_media` brings fresh ones.
     pub fn forget_media(&mut self) {
         for it in &mut self.items {
-            it.media_files = MediaFiles::default();
+            // A VPX table's listing stays: its media are never looked up elsewhere.
+            it.media_files = MediaFiles { vpx: it.media_files.vpx.take(), ..MediaFiles::default() };
         }
     }
 
@@ -196,22 +308,29 @@ impl Library {
         }
     }
 
-    /// Reads a consistent snapshot of `<popper>\PUPDatabase.db`.
-    pub fn load(popper: &Path) -> Result<Library> {
-        let db = db::PopperDb::open_copy(&popper.join("PUPDatabase.db"))?;
-        let emus = db.emulators()?;
+    /// Reads a consistent snapshot of Popper's `PUPDatabase.db` and/or the
+    /// VPX 10.9 table folders.
+    pub fn load(src: &Source) -> Result<Library> {
+        let db = src.popper.as_ref().map(|p| db::PopperDb::open_copy(&p.join("PUPDatabase.db"))).transpose()?;
+        let popper = src.popper.clone().unwrap_or_default();
+        let emus = match &db {
+            Some(db) => db.emulators()?,
+            None => Vec::new(),
+        };
         let media_dir_of = |emu: &Emulator| emu.media_dir.clone().unwrap_or_else(|| popper.join("POPMedia").join(&emu.name));
         let default_media = popper.join("POPMedia").join("Default");
         // Each media folder is listed once, all emulators' at the same time.
-        let mut dirs: Vec<PathBuf> = emus.iter().map(media_dir_of).chain([default_media.clone()]).collect();
+        let mut dirs: Vec<PathBuf> = if db.is_some() { emus.iter().map(media_dir_of).chain([default_media.clone()]).collect() } else { Vec::new() };
         dirs.sort();
         dirs.dedup();
-        let indexes: Vec<(PathBuf, Option<Arc<config::MediaIndex>>)> = std::thread::scope(|s| {
+        // VPX's tables are found (and their media listed) meanwhile.
+        let (indexes, tables): (Vec<Listing>, Vec<vpx::Table>) = std::thread::scope(|s| {
+            let scanning = src.vpx.as_ref().map(|v| s.spawn(move || vpx::scan_tables(&v.tables)));
             let reading: Vec<_> = dirs
                 .iter()
                 .map(|d| (d, std::thread::Builder::new().name("media-list".into()).spawn_scoped(s, move || config::MediaIndex::read(d, INDEXED))))
                 .collect();
-            reading
+            let indexes = reading
                 .into_iter()
                 .map(|(d, h)| {
                     let ix = match h {
@@ -221,34 +340,95 @@ impl Library {
                     };
                     (d.clone(), ix.map(Arc::new))
                 })
-                .collect()
+                .collect();
+            let tables = match scanning.map(|h| h.join()) {
+                Some(Ok(t)) => t,
+                Some(Err(_)) => {
+                    log::warn!("Looking for VPX 10.9 tables failed");
+                    Vec::new()
+                }
+                None => Vec::new(),
+            };
+            (indexes, tables)
         });
         let files = |dir: &Path| MediaFiles { index: indexes.iter().find(|(d, _)| d == dir).and_then(|(_, ix)| ix.clone()), ..MediaFiles::default() };
-        let mut items: Vec<Item> = db
-            .games()?
-            .into_iter()
-            .filter_map(|game| {
-                let emu = emus.iter().find(|e| e.id == game.emu_id)?; // hidden emulators drop out
-                let media_dir = media_dir_of(emu);
-                let media_files = files(&media_dir);
-                Some(Item {
-                    title: game.display.clone(),
-                    media_name: game.name.clone(),
-                    wheel_png: find_wheel(&media_files, &media_dir, &game.name),
-                    media_dir,
-                    kind: Kind::Game { game: Box::new(game), emu: Box::new(emu.clone()) },
-                    media_files,
+        let mut items: Vec<Item> = match &db {
+            Some(db) => db
+                .games()?
+                .into_iter()
+                .filter_map(|game| {
+                    let emu = emus.iter().find(|e| e.id == game.emu_id)?; // hidden emulators drop out
+                    let media_dir = media_dir_of(emu);
+                    let media_files = files(&media_dir);
+                    Some(Item {
+                        title: game.display.clone(),
+                        media_name: game.name.clone(),
+                        wheel_png: find_wheel(&media_files, &media_dir, &game.name),
+                        media_dir,
+                        kind: Kind::Game { game: Box::new(game), emu: Box::new(emu.clone()) },
+                        media_files,
+                    })
                 })
-            })
-            .collect();
+                .collect(),
+            None => Vec::new(),
+        };
+        let popper_games = items.len();
+        if let Some(v) = &src.vpx {
+            let emu = vpx_emulator(v);
+            for t in tables {
+                let name = t.path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let media = Arc::new(t.media);
+                let game = Game {
+                    id: vpx_game_id(&t.path),
+                    emu_id: VPX_EMU_ID,
+                    name: name.clone(),
+                    display: t.title.clone(),
+                    file_name: t.path.display().to_string(),
+                    manufacturer: t.manufacturer,
+                    year: t.year,
+                    players: None,
+                    rom: None,
+                    alt_exe: None,
+                    custom: Default::default(),
+                    alt_mode: None,
+                    tags: t.tags,
+                    rating: t.rating,
+                };
+                items.push(Item {
+                    title: t.title,
+                    wheel_png: media.find(&["Wheel"], config::WHEEL_EXTS),
+                    media_name: name,
+                    media_dir: t.path.parent().map(|p| p.join("medias")).unwrap_or_default(),
+                    kind: Kind::Game { game: Box::new(game), emu: Box::new(emu.clone()) },
+                    media_files: MediaFiles { vpx: Some(media), ..MediaFiles::default() },
+                });
+            }
+        }
         if items.is_empty() {
-            bail!("PinUP Popper has no visible games yet. Add your tables in PinUP Popper Setup first, then start Rusty Popper again.");
+            match (&db, &src.vpx) {
+                (Some(_), None) => bail!("PinUP Popper has no visible games yet. Add your tables in PinUP Popper Setup first, then start Rusty Popper again."),
+                (_, Some(v)) if v.tables.is_empty() => bail!("Visual Pinball X 10.9 has no table folder set. Set TableFolders in its frontend settings, or vpx_tables under [paths] in rusty-popper.toml, then start Rusty Popper again."),
+                (_, Some(v)) => bail!(
+                    "no tables found in {}. Put your VPX 10.9 tables there (one folder each), then start Rusty Popper again.",
+                    v.tables.iter().map(|t| t.display().to_string()).collect::<Vec<_>>().join("; ")
+                ),
+                (None, None) => bail!("no tables to show"),
+            }
         }
         let game_count = items.len();
         // Home first, always (made up if the database has no playlists).
-        let playlists = db.playlists().ok().filter(|p| !p.is_empty()).unwrap_or_else(|| {
-            log::warn!("Couldn't read playlists; showing every game");
-            vec![db::Playlist { id: 0, name: "Home".into(), sql: None, logo: None, parent: None }]
+        let home = || vec![db::Playlist { id: 0, name: "Home".into(), sql: None, logo: None, parent: None }];
+        let mut playlists = match &db {
+            Some(db) => db.playlists().ok().filter(|p| !p.is_empty()).unwrap_or_else(|| {
+                log::warn!("Couldn't read playlists; showing every game");
+                home()
+            }),
+            None => home(),
+        };
+        // With Popper too, VPX 10.9's tables are a playlist on Home.
+        let vpx_playlist = (db.is_some() && game_count > popper_games).then(|| {
+            playlists.push(db::Playlist { id: VPX_PLAYLIST_ID, name: VPX_PLAYLIST_NAME.into(), sql: None, logo: None, parent: Some(playlists[0].id) });
+            playlists.len() - 1
         });
 
         // Playlists ride on the wheel too: each with its Popper wheel and
@@ -277,15 +457,20 @@ impl Library {
             });
         }
 
-        let by_id: std::collections::HashMap<i64, usize> = items[..game_count].iter().enumerate().filter_map(|(i, it)| Some((it.game_id()?, i))).collect();
+        let by_id: std::collections::HashMap<i64, usize> = items[..popper_games].iter().enumerate().filter_map(|(i, it)| Some((it.game_id()?, i))).collect();
         let mut views = Vec::with_capacity(playlists.len());
         for (n, pl) in playlists.iter().enumerate() {
-            let games = match db.playlist_games(pl) {
-                Ok(ids) => ids.iter().filter_map(|id| by_id.get(id).copied()).collect(),
-                Err(e) => {
-                    log::warn!("Playlist {:?}: {e:#}", pl.name);
-                    Vec::new()
-                }
+            let games = match &db {
+                _ if Some(n) == vpx_playlist => (popper_games..game_count).collect(),
+                // VPX 10.9 alone: every table, A-Z.
+                None => (0..game_count).collect(),
+                Some(db) => match db.playlist_games(pl) {
+                    Ok(ids) => ids.iter().filter_map(|id| by_id.get(id).copied()).collect(),
+                    Err(e) => {
+                        log::warn!("Playlist {:?}: {e:#}", pl.name);
+                        Vec::new()
+                    }
+                },
             };
             views.push(view_for(n, games, &items, game_count, &playlists));
         }
@@ -294,17 +479,26 @@ impl Library {
             log::warn!("Popper's Home list ({:?}) has no games or playlists; showing every game", playlists[0].name);
             views[0] = (0..game_count).collect();
         }
+        let functions = match (&db, &src.vpx) {
+            (Some(db), _) => db.functions().unwrap_or_else(|e| {
+                log::warn!("Couldn't read Popper's key and button setup: {e:#}");
+                Vec::new()
+            }),
+            (None, Some(v)) => vpx_functions(&v.ini),
+            (None, None) => Vec::new(),
+        };
         Ok(Library {
             items,
             game_count,
             views,
-            emulator_count: emus.len(),
-            functions: db.functions().unwrap_or_else(|e| {
-                log::warn!("Couldn't read Popper's key and button setup: {e:#}");
-                Vec::new()
-            }),
-            menu_rotation: db.menu_rotation().ok(),
-            global_scripts: db.global_scripts(),
+            emulator_count: emus.len() + usize::from(src.vpx.is_some()),
+            functions,
+            menu_rotation: match (&db, &src.vpx) {
+                (Some(db), _) => db.menu_rotation().ok(),
+                (None, Some(v)) => vpx::menu_rotation(&v.ini),
+                (None, None) => None,
+            },
+            global_scripts: db.as_ref().map(|db| db.global_scripts()).unwrap_or_default(),
             playlists,
         })
     }
@@ -461,6 +655,32 @@ pub fn shortest_steps(from: usize, to: usize, n: usize) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vpx_109_alone_is_one_a_to_z_wheel() {
+        let root = std::env::temp_dir().join(format!("rp-vpx-lib-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for t in ["Zed (Bally 1980)", "Alpha (Gottlieb 1975)"] {
+            std::fs::create_dir_all(root.join(t).join("medias")).unwrap();
+            std::fs::write(root.join(t).join(format!("{t}.vpx")), b"x").unwrap();
+        }
+        std::fs::write(root.join("Zed (Bally 1980)").join("medias").join("(Backglass) Zed (Bally 1980).mp4"), b"x").unwrap();
+        let ini = vpx::Ini::parse("[Input]\nMapping.LeftFlipper=Key;225 | SDLJoy_1;0\nMapping.Start=SDLJoy_1;7\nMapping.ExitGame=SDLJoy_1;9\nMapping.Tilt=Key;23\n");
+        let v = Vpx { root: root.clone(), exe: root.join("VPinballX_BGFX64.exe"), ini, ini_path: None, tables: vec![root.clone()] };
+        let lib = Library::load(&Source { popper: None, vpx: Some(Arc::new(v)) }).unwrap();
+        let titles: Vec<&str> = lib.view(0).iter().map(|&i| lib.items[i].title.as_str()).collect();
+        assert_eq!(titles, ["Alpha", "Zed"]);
+        assert_eq!((lib.playlists.len(), lib.game_count), (1, 2));
+        let zed = &lib.items[lib.view(0)[1]];
+        assert_eq!(zed.media(Slot::BackGlass), Some(root.join("Zed (Bally 1980)").join("medias").join("(Backglass) Zed (Bally 1980).mp4")));
+        assert_eq!(zed.media(Slot::PlayField), None);
+        let Kind::Game { game, emu } = &zed.kind else { panic!() };
+        assert!(game.id < 0 && emu.launch_script.contains("-Play \"[GAMEFULLNAME]\""));
+        assert_eq!((game.manufacturer.as_deref(), game.year), (Some("Bally"), Some(1980)));
+        let f: Vec<(&str, Option<i64>)> = lib.functions.iter().map(|f| (f.name.as_str(), f.joy_button)).collect();
+        assert_eq!(f, [("System Menu", Some(9)), ("Game Prior", None), ("Game Prior", Some(0)), ("Game Start", Some(7))]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn letters_group_digits_and_symbols() {

@@ -7,6 +7,8 @@ use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+pub mod vpx;
+
 /// Media extensions Popper accepts, in lookup order.
 pub const MEDIA_EXTS: &[&str] = &["mp4", "f4v", "mkv", "avi", "mov", "apng", "gif", "png", "jpg"];
 
@@ -147,7 +149,7 @@ pub fn read_screens(ini_path: &Path) -> Result<Vec<Screen>> {
 /// INI files written by Windows tools may be UTF-8 (with or without a BOM),
 /// UTF-16 LE with a BOM, or ANSI. Section and key names are ASCII, so a lossy
 /// decode of anything else is enough.
-fn decode_ini(bytes: &[u8]) -> String {
+pub(crate) fn decode_ini(bytes: &[u8]) -> String {
     if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
         let units: Vec<u16> = rest.chunks(2).filter(|c| c.len() == 2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
         return String::from_utf16_lossy(&units);
@@ -184,7 +186,7 @@ fn screens_from_ini(text: &str) -> Vec<Screen> {
 }
 
 /// PinUpPlayer.ini stores rotation either as 0..3 quarter turns or as degrees.
-fn rotation_degrees(v: i32) -> i32 {
+pub(crate) fn rotation_degrees(v: i32) -> i32 {
     match v {
         1 => 90,
         2 => 180,
@@ -195,7 +197,7 @@ fn rotation_degrees(v: i32) -> i32 {
 }
 
 /// Minimal INI parser: section and key names are case-insensitive (keys lowercased).
-fn parse_ini(text: &str) -> HashMap<String, HashMap<String, String>> {
+pub(crate) fn parse_ini(text: &str) -> HashMap<String, HashMap<String, String>> {
     let mut out: HashMap<String, HashMap<String, String>> = HashMap::new();
     let mut current = String::new();
     for line in text.lines() {

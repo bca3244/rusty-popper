@@ -199,6 +199,65 @@ fn layout_dependent(vk: i64) -> bool {
     matches!(vk, 0x30..=0x39 | 0x41..=0x5A | 0xBA..=0xC0 | 0xDB..=0xDF | 0xE2)
 }
 
+/// The virtual-key code of the key VPX 10.9 maps by SDL scancode (USB HID
+/// usage: 4 = A, 225 = left Shift...), or `None` for one we don't know.
+pub fn sdl_scancode_vk(sc: u32) -> Option<i64> {
+    use KeyCode::*;
+    const LETTERS: [KeyCode; 26] = [
+        KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO, KeyP,
+        KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ,
+    ];
+    const DIGITS: [KeyCode; 10] = [Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9, Digit0];
+    const NUMPAD: [KeyCode; 10] = [Numpad1, Numpad2, Numpad3, Numpad4, Numpad5, Numpad6, Numpad7, Numpad8, Numpad9, Numpad0];
+    const F: [KeyCode; 12] = [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12];
+    let code = match sc {
+        4..=29 => LETTERS[(sc - 4) as usize],
+        30..=39 => DIGITS[(sc - 30) as usize],
+        40 => Enter,
+        41 => Escape,
+        42 => Backspace,
+        43 => Tab,
+        44 => Space,
+        45 => Minus,
+        46 => Equal,
+        47 => BracketLeft,
+        48 => BracketRight,
+        49 => Backslash,
+        51 => Semicolon,
+        52 => Quote,
+        53 => Backquote,
+        54 => Comma,
+        55 => Period,
+        56 => Slash,
+        58..=69 => F[(sc - 58) as usize],
+        73 => Insert,
+        74 => Home,
+        75 => PageUp,
+        76 => Delete,
+        77 => End,
+        78 => PageDown,
+        79 => ArrowRight,
+        80 => ArrowLeft,
+        81 => ArrowDown,
+        82 => ArrowUp,
+        84 => NumpadDivide,
+        85 => NumpadMultiply,
+        86 => NumpadSubtract,
+        87 => NumpadAdd,
+        88 => NumpadEnter,
+        89..=98 => NUMPAD[(sc - 89) as usize],
+        99 => NumpadDecimal,
+        224 => ControlLeft,
+        225 => ShiftLeft,
+        226 => AltLeft,
+        228 => ControlRight,
+        229 => ShiftRight,
+        230 => AltRight,
+        _ => return None,
+    };
+    Some(keycode_to_vk(code) as i64).filter(|&vk| vk != 0)
+}
+
 /// The built-in letter keys (P, W, I, H, Q) by their label on this keyboard.
 fn letter(c: char) -> KeyCode {
     vk_to_keycode(c as i64).unwrap_or(KeyCode::KeyQ)

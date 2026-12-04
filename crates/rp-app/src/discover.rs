@@ -3,7 +3,8 @@
 //! Order: `--popper`, then `[paths] popper_dir` in rusty-popper.toml, then
 //! the default C:\vPinball\PinUPSystem, then where Windows says PinUpPlayer
 //! is registered (Popper's installer registers it as a COM server), then the
-//! usual install folders on every drive.
+//! usual install folders on every drive. Also finds Visual Pinball X 10.9
+//! for its standalone mode.
 
 use anyhow::{bail, Result};
 use std::path::{Path, PathBuf};
@@ -130,6 +131,108 @@ fn drive_candidates() -> Vec<PathBuf> {
     out
 }
 
+/// A Visual Pinball X 10.9 install used on its own (no Popper).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Vpx {
+    /// Its folder (holding the exe).
+    pub root: PathBuf,
+    pub exe: PathBuf,
+    /// Its settings, read when found (button mappings, screens, table folders).
+    pub ini: rp_config::vpx::Ini,
+    pub ini_path: Option<PathBuf>,
+    /// The folders scanned for tables.
+    pub tables: Vec<PathBuf>,
+}
+
+/// The exe names VPX 10.9 builds ship as, preferred first.
+const VPX_EXES: &[&str] = &["VPinballX_BGFX64.exe", "VPinballX_GL64.exe", "VPinballX64.exe", "VPinballX_BGFX.exe", "VPinballX_GL.exe", "VPinballX.exe"];
+
+/// The VPX exe in `dir`. When `strict` (a folder found by searching, not
+/// one the user named), only if it looks like a 10.9 install: VPX's own
+/// frontend assets (new in 10.9) or "10.9" in the folder name.
+pub fn vpx_exe(dir: &Path, strict: bool) -> Option<PathBuf> {
+    let exe = VPX_EXES.iter().map(|e| dir.join(e)).find(|p| p.is_file()).or_else(|| {
+        let mut any: Vec<PathBuf> = std::fs::read_dir(dir)
+            .ok()?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                let n = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+                n.starts_with("vpinballx") && n.ends_with(".exe")
+            })
+            .collect();
+        any.sort();
+        any.pop()
+    })?;
+    let name = dir.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    (!strict || dir.join("assets").join("frontend").is_dir() || name.contains("10.9") || name.contains("10_9")).then_some(exe)
+}
+
+/// Looks for VPX 10.9: `[paths] vpx_dir`, then the folders around the
+/// table folders its settings name, then the top two folder levels of every
+/// drive (e.g. C:\VPinballX_BGFX-10.9.0, C:\vPinball\VPX109) when `deep`. The table
+/// folders: `[paths] vpx_tables`, else VPX's `[Frontend] TableFolders`,
+/// else a `Tables` folder inside its own. `None` if no install was found;
+/// an install with no table folder comes back with `tables` empty.
+pub fn find_vpx(configured: Option<&Path>, configured_tables: Option<&str>, deep: bool) -> Option<(Vpx, bool)> {
+    use rp_config::vpx;
+    let appdata_ini = vpx::ini_candidates(None).into_iter().find(|p| p.is_file());
+    let appdata = appdata_ini.as_deref().and_then(|p| vpx::Ini::read(p).ok()).unwrap_or_default();
+    let mut searched = false;
+    let root = configured
+        .filter(|d| match vpx_exe(d, false) {
+            Some(_) => true,
+            None => {
+                log::warn!("{} has no VPinballX exe; looking elsewhere", d.display());
+                false
+            }
+        })
+        .map(Path::to_path_buf)
+        .or_else(|| {
+            searched = true;
+            let near_tables = appdata.table_folders().into_iter().flat_map(|t| t.ancestors().skip(1).take(2).map(Path::to_path_buf).collect::<Vec<_>>());
+            let drives = deep.then(vpx_drive_candidates).into_iter().flatten();
+            near_tables.chain(drives).find(|d| vpx_exe(d, true).is_some())
+        })?;
+    let exe = vpx_exe(&root, false)?;
+    // A portable install keeps its settings next to the exe.
+    let ini_path = vpx::ini_candidates(Some(&root)).into_iter().find(|p| p.is_file());
+    let ini = match &ini_path {
+        Some(p) if Some(p) != appdata_ini.as_ref() => vpx::Ini::read(p).unwrap_or_default(),
+        _ => appdata,
+    };
+    let existing = |list: Vec<PathBuf>| list.into_iter().filter(|p| p.is_dir()).collect::<Vec<_>>();
+    let mut tables = configured_tables.map(vpx::split_folders).map(existing).unwrap_or_default();
+    if tables.is_empty() {
+        tables = existing(ini.table_folders());
+    }
+    if tables.is_empty() {
+        tables = existing(vec![root.join("Tables")]);
+    }
+    log::info!("VPX 10.9: {} (settings {}); tables in {}", exe.display(), ini_path.as_ref().map_or("not found".into(), |p| p.display().to_string()), if tables.is_empty() { "(none found)".into() } else { tables.iter().map(|t| t.display().to_string()).collect::<Vec<_>>().join("; ") });
+    Some((Vpx { root, exe, ini, ini_path, tables }, searched))
+}
+
+/// Every drive's top-level folders and the folders one level inside them.
+fn vpx_drive_candidates() -> impl Iterator<Item = PathBuf> {
+    (b'C'..=b'Z').flat_map(|letter| {
+        let root = PathBuf::from(format!("{}:\\", letter as char));
+        let top: Vec<PathBuf> = std::fs::read_dir(&root).map(|l| l.flatten().take(400).map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
+        let inner: Vec<PathBuf> = top
+            .iter()
+            .filter(|p| !is_system_folder(p))
+            .flat_map(|p| std::fs::read_dir(p).map(|l| l.flatten().take(200).map(|e| e.path()).filter(|p| p.is_dir()).collect::<Vec<_>>()).unwrap_or_default())
+            .collect();
+        top.into_iter().chain(inner)
+    })
+}
+
+/// Folders not worth looking inside for a pinball install.
+fn is_system_folder(p: &Path) -> bool {
+    let n = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    matches!(n.as_str(), "windows" | "users" | "programdata" | "$recycle.bin" | "system volume information" | "recovery" | "perflogs" | "msocache")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,6 +247,21 @@ mod tests {
     fn bad_explicit_path_is_an_error() {
         let e = find_popper(Some(PathBuf::from(r"Z:\no\such\dir")), None).err().unwrap();
         assert!(e.to_string().contains("--popper"));
+    }
+
+    #[test]
+    fn vpx_109_is_told_from_older_installs() {
+        let dir = std::env::temp_dir().join(format!("rp-vpx-root-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("VPinballX_GL64.exe"), b"x").unwrap();
+        assert_eq!(vpx_exe(&dir, true), None); // a 10.8 folder
+        assert_eq!(vpx_exe(&dir, false), Some(dir.join("VPinballX_GL64.exe"))); // unless named by the user
+        std::fs::create_dir_all(dir.join("assets").join("frontend")).unwrap();
+        assert_eq!(vpx_exe(&dir, true), Some(dir.join("VPinballX_GL64.exe")));
+        std::fs::write(dir.join("VPinballX_BGFX64.exe"), b"x").unwrap();
+        assert_eq!(vpx_exe(&dir, true), Some(dir.join("VPinballX_BGFX64.exe")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
