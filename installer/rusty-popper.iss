@@ -96,6 +96,7 @@ Type: filesandordirs; Name: "{app}\update"
 Type: files; Name: "{app}\update-pending.json"
 Type: files; Name: "{app}\rusty-popper.log"
 Type: files; Name: "{app}\rusty-popper.old.log"
+Type: files; Name: "{app}\vpx-10.9-wheel.png"
 
 [Code]
 const
