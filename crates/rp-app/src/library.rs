@@ -100,7 +100,8 @@ pub fn vpx_emulator(v: &Vpx) -> Emulator {
         roms_dir: None,
         launch_dir: Some(v.root.clone()),
         launch_script: format!("START \"\" \"{}\" -Play \"[GAMEFULLNAME]\"", v.exe.display()),
-        post_script: format!("taskkill /im \"{exe_name}\""),
+        // Also run after the table has closed itself: nothing to close is fine.
+        post_script: format!("taskkill /im \"{exe_name}\" >nul 2>&1\r\nexit /b 0"),
         keep_displays: Vec::new(),
         process_name: Some(exe_name),
     }
