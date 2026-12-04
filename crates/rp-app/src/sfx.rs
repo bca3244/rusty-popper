@@ -78,7 +78,9 @@ pub struct Sounds {
 impl Sounds {
     pub fn load(dir: &Path, enabled: bool, volume: i32) -> Sounds {
         let mut pcm = HashMap::new();
-        for &name in FILES {
+        // No folder at all (VPX 10.9 without Popper): one line, not one per sound.
+        let files = if dir.is_dir() { FILES } else { &[] };
+        for &name in files {
             let path = dir.join(format!("{name}.wav"));
             match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| parse_wav(&b)) {
                 Ok(p) => {

@@ -2,6 +2,12 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.2] - 2026-12-04
+
+### Fixed
+- VPX 10.9 tables no longer log "post script exited with exit code: 128" after a normal exit (the close command found nothing left to close).
+- With VPX 10.9 on its own (no Popper), the log says once that there are no menu sounds, instead of a warning for each sound file.
+
 ## [0.4.1] - 2026-12-04
 
 ### Added
