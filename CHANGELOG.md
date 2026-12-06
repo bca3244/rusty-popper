@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.11] - 2026-12-06
+
+### Changed
+- **Phone remote, Performance & Processes:** the "busiest thread" note under All Cores now stays up for at least 5 seconds after its last reading at half a core or more, with its number kept current, instead of flicking away after a second.
+
 ## [0.4.10] - 2026-12-06
 
 ### Changed
