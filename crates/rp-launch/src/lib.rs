@@ -336,11 +336,22 @@ pub fn system_exe(name: &str) -> PathBuf {
 /// Force-ends processes and everything they started. All are ended at once,
 /// with no console window flashing up.
 fn taskkill(pids: &[u32]) {
+    run_taskkill(pids, true);
+}
+
+/// Runs taskkill on each of `pids` at once: forced (`/F /T`, the process and
+/// everything it started) or as a request to close (no `/F`: Windows asks its
+/// windows to close, as clicking X does). Returns the pids taskkill reported
+/// success for. A program with no window can't be asked, so that fails.
+fn run_taskkill(pids: &[u32], force: bool) -> Vec<u32> {
     let children: Vec<(u32, Child)> = pids
         .iter()
         .filter_map(|pid| {
             let mut cmd = Command::new(system_exe("taskkill.exe"));
-            cmd.args(["/F", "/T", "/PID"]).arg(pid.to_string());
+            if force {
+                cmd.args(["/F", "/T"]);
+            }
+            cmd.arg("/PID").arg(pid.to_string());
             cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
             #[cfg(windows)]
             {
@@ -350,9 +361,12 @@ fn taskkill(pids: &[u32]) {
             cmd.spawn().map_err(|e| log::warn!("taskkill: {e}")).ok().map(|c| (*pid, c))
         })
         .collect();
+    let mut ok = Vec::new();
     for (pid, c) in children {
         let Ok(out) = c.wait_with_output() else { continue };
-        if !out.status.success() {
+        if out.status.success() {
+            ok.push(pid);
+        } else if force {
             let msg = String::from_utf8_lossy(&out.stderr);
             let msg = msg.trim();
             // "not found" just means it had already gone.
@@ -364,6 +378,7 @@ fn taskkill(pids: &[u32]) {
             }
         }
     }
+    ok
 }
 
 /// Lowercases a Windows path and removes what differs between spellings of
@@ -581,12 +596,45 @@ pub struct ProcessSample {
     pub others: Vec<ProcessUse>,
 }
 
-/// Force-ends process `pid` (or, with `None`, all of them) and what it
-/// started, if its name starts with one of `prefixes`. Returns what was ended.
-pub fn end_processes(pid: Option<u32>, prefixes: &[&str]) -> Vec<RunningProcess> {
+/// How long a program asked to close gets before it's forced.
+pub const CLOSE_GRACE: Duration = Duration::from_secs(5);
+
+/// A process [`end_processes`] ended, and how.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+    pub process: RunningProcess,
+    /// It didn't close when asked (hung, or no window to ask), so it was
+    /// force-ended with everything it started.
+    pub forced: bool,
+}
+
+/// Ends process `pid` (or, with `None`, all of them) if its name starts with
+/// one of `prefixes`. Each is first asked to close, as clicking its X does,
+/// so an emulator can save NVRAM and high scores; whatever is still running
+/// after `grace` is force-ended with what it started. Returns what was ended.
+pub fn end_processes(pid: Option<u32>, prefixes: &[&str], grace: Duration) -> Vec<Ended> {
     let doomed: Vec<RunningProcess> = processes_named(prefixes).into_iter().filter(|p| pid.is_none_or(|want| p.pid == want)).collect();
-    taskkill(&doomed.iter().map(|p| p.pid).collect::<Vec<_>>());
-    doomed
+    if doomed.is_empty() {
+        return Vec::new();
+    }
+    let asked = run_taskkill(&doomed.iter().map(|p| p.pid).collect::<Vec<_>>(), false);
+    // Still running: the same pid with the same name (not a new process
+    // that happens to get a freed pid).
+    let still = |of: &[RunningProcess]| -> Vec<u32> {
+        let now = processes_named(prefixes);
+        of.iter().filter(|d| now.iter().any(|p| p.pid == d.pid && p.name == d.name)).map(|d| d.pid).collect()
+    };
+    let deadline = Instant::now() + grace;
+    let mut left = still(&doomed);
+    // Wait only while something that was asked may still close.
+    while left.iter().any(|p| asked.contains(p)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(200));
+        left = still(&doomed);
+    }
+    if !left.is_empty() {
+        taskkill(&left);
+    }
+    doomed.into_iter().map(|p| Ended { forced: left.contains(&p.pid), process: p }).collect()
 }
 
 /// Finds and follows the game's processes.

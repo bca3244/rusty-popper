@@ -371,14 +371,18 @@ async function kill(b, pid, label) {
   }
   procsArmed = null;
   b.classList.remove("armed");
+  // The cabinet asks it to close first (so a table can save its scores) and
+  // forces it only if it's still running a few seconds later.
   b.disabled = true;
-  say("Killing…");
+  b.textContent = "Closing…";
+  say("Closing…");
   try {
     const r = await fetch("/api/kill" + q + (q ? "&" : "?") + "pid=" + pid, { method: "POST", headers: { "X-Rusty-Popper": "1" } });
     const t = await r.text();
-    say(r.ok ? "Killed " + t + "." : t, !r.ok);
+    say(r.ok ? "Closed " + t + "." : t, !r.ok);
   } catch (e) { say("Couldn't reach the cabinet.", true); }
   b.disabled = false;
+  b.textContent = label;
   pollPerf();
 }
 $("kill-all").addEventListener("click", () => kill($("kill-all"), "all", "Kill All"));

@@ -597,8 +597,8 @@ fn handle(req: &Req, shared: &Shared, tx: &Sender<Queued>) -> Response {
         "/api/status" if get => status(shared),
         "/api/wheel.png" if get => wheel_image(shared),
         "/api/perf" if get => perf(shared),
-        // Ended here, not on the menu thread (taskkill takes a moment). A
-        // game Rusty Popper started then ends as if it had exited.
+        // Ended here, not on the menu thread (closing can take a few
+        // seconds). A game Rusty Popper started then ends as if it had exited.
         "/api/kill" if post && !has_header => text(403, "Missing header"),
         "/api/kill" if post => match kill_target(query) {
             Some(target) => kill(target),
@@ -744,12 +744,12 @@ fn kill_target(query: &str) -> Option<Option<u32>> {
 }
 
 fn kill(target: Option<u32>) -> Response {
-    let ended = rp_launch::end_processes(target, KILLABLE);
+    let ended = rp_launch::end_processes(target, KILLABLE, rp_launch::CLOSE_GRACE);
     if ended.is_empty() {
         return text(409, "Not running any more");
     }
-    let names: Vec<&str> = ended.iter().map(|p| p.name.as_str()).collect();
-    log::warn!("Phone remote: ending {}", names.join(", "));
+    let names: Vec<String> = ended.iter().map(|e| if e.forced { format!("{} (forced)", e.process.name) } else { e.process.name.clone() }).collect();
+    log::warn!("Phone remote: ended {}", names.join(", "));
     text(200, &names.join(", "))
 }
 
