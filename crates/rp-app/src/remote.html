@@ -56,15 +56,11 @@
   button.small { width: auto; min-height: 40px; padding: 0 16px; margin: 0; }
   button.back { margin: 0 0 12px; }
   #open-settings { margin-bottom: 14px; }
-  .proc { border-top: 1px solid var(--line); padding: 10px 0 2px; }
-  .proc:first-child { border-top: 0; }
-  .proc .head { display: flex; align-items: center; gap: 12px; }
-  .proc .head div { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 650; }
-  .proc .head small { display: block; color: var(--dim); font-weight: 400; font-size: 13px; }
-  .proc .meter { margin: 8px 0 6px; font-size: 14px; }
-  #procs-note { color: var(--dim); font-size: 14px; margin: 10px 0 4px; }
-  #procs-empty { color: var(--dim); padding: 6px 0 10px; }
-  #kill-all { margin: 10px 0 4px; }
+  /* A pinball program's row on the CPU card: name, share, Kill. */
+  .meter.prog { grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; }
+  button.kill { width: auto; min-height: 30px; margin: 0; padding: 0 12px; border-radius: 8px; font-size: 14px; border-color: #5a2a2a; background: transparent; color: #ff8a80; }
+  button.kill.armed { background: var(--danger); border-color: var(--danger); color: #fff; }
+  #kill-all { min-height: 44px; margin: 2px 0 12px; }
   #open-perf { margin: -8px 0 14px; }
   .meter { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: baseline; margin: 8px 0 10px; }
   .meter span { overflow-wrap: anywhere; }
@@ -141,6 +137,8 @@
     <div class="card group meters">
       <h2>CPU</h2>
       <div id="perf-cpu"></div>
+      <div id="perf-progs"></div>
+      <button id="kill-all" class="power" hidden>Kill All</button>
       <div id="perf-cores" class="cores"></div>
     </div>
     <div class="card group meters">
@@ -154,13 +152,6 @@
     <div class="card group meters">
       <h2>Disks</h2>
       <div id="perf-disks"></div>
-    </div>
-    <div class="card group" id="procs">
-      <h2>Pinball Processes</h2>
-      <p id="procs-note">If a table or one of its helpers hangs, kill it here. Rusty Popper then goes back to the wheel.</p>
-      <div id="proc-list"></div>
-      <div id="procs-empty" hidden>None running.</div>
-      <button id="kill-all" class="power" hidden>Kill All</button>
     </div>
     <p id="perf-note">Reading…</p>
   </section>
@@ -338,41 +329,35 @@ $("open-settings").addEventListener("click", () => openView("settings"));
 $("open-perf").addEventListener("click", () => openView("perf"));
 for (const b of document.querySelectorAll("button.back")) b.addEventListener("click", back);
 
-// Pinball processes: one row per running program, oldest first, from the
-// same once-a-second reading as the meters. Rows are rebuilt only when the
-// programs change (and not under a pending second tap), so they hold still
-// while their numbers refresh. Each Kill needs a second tap.
+// Pinball programs: one row each on the CPU card (oldest first, from the
+// same once-a-second reading), with a Kill that needs a second tap. Rows are
+// rebuilt only when the programs change, and not under a pending second
+// tap, so they hold still while their numbers refresh.
 let procsArmed = null;
 function showProcs(list, cores) {
-  const box = $("proc-list"), pids = list.map((p) => p.pid).join(",");
+  const box = $("perf-progs"), pids = list.map((p) => p.pid).join(",");
   if (box.dataset.pids !== pids && !procsArmed) {
     box.dataset.pids = pids;
     box.replaceChildren(...list.map((p) => {
-      const row = document.createElement("div"), head = document.createElement("div"), info = document.createElement("div"), b = document.createElement("button");
-      row.className = "proc";
-      head.className = "head";
-      info.append(document.createTextNode(""), document.createElement("small"));
-      b.className = "small power";
+      const m = meter(), b = document.createElement("button");
+      m.className = "meter prog";
+      b.className = "kill";
       b.textContent = "Kill";
       b.addEventListener("click", () => kill(b, String(p.pid), "Kill"));
-      head.append(info, b);
-      const ms = document.createElement("div");
-      row.append(head, ms);
-      return row;
+      m.insertBefore(b, m.children[2]);
+      return m;
     }));
   }
+  $("kill-all").hidden = list.length < 2;
   if (box.dataset.pids !== pids) return; // waiting on a second tap
   list.forEach((p, i) => {
-    const [head, ms] = box.children[i].children, info = head.firstChild;
-    info.firstChild.textContent = p.name;
-    info.lastChild.textContent = "Running " + clock(p.secs) + " · PID " + p.pid;
-    meters(ms, [
-      { label: "CPU", pct: p.cpu, sub: cores && p.cpu * cores >= 5 ? (p.cpu * cores / 100).toFixed(1) + " of " + cores + " cores" : "" },
-      { label: "RAM", pct: memTotal ? p.ram * 100 / memTotal : 0, text: bytes(p.ram) },
-    ], "", "");
+    const [name, val, , bar, sub] = box.children[i].children, fill = bar.firstChild;
+    name.textContent = p.name;
+    val.textContent = Math.round(p.cpu) + "%";
+    fill.style.width = p.cpu + "%";
+    fill.className = p.cpu >= 90 ? "hot" : "";
+    sub.textContent = [cores && p.cpu * cores >= 5 ? (p.cpu * cores / 100).toFixed(1) + " of " + cores + " cores" : "", bytes(p.ram) + " RAM", "running " + clock(p.secs)].filter(Boolean).join(" · ");
   });
-  $("procs-empty").hidden = list.length > 0;
-  $("kill-all").hidden = list.length < 2;
 }
 async function kill(b, pid, label) {
   if (procsArmed !== b) {
@@ -434,7 +419,7 @@ function meters(box, list, cls, empty) {
     const m = box.children[i], [name, val, bar, sub] = m.children, fill = bar.firstChild;
     m.className = "meter" + (cls && i === 0 ? " " + cls : "");
     name.textContent = x.label;
-    val.textContent = x.text || (x.pct == null ? "–" : Math.round(x.pct) + "%");
+    val.textContent = (x.pct == null ? "–" : Math.round(x.pct) + "%");
     fill.style.width = (x.pct || 0) + "%";
     fill.className = x.pct >= 90 ? "hot" : "";
     sub.textContent = x.sub || "";
@@ -447,13 +432,12 @@ function rate(b) {
 function bytes(b) {
   return b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.round(b / 1e6) + " MB";
 }
-let memTotal = 0;
 function showPerf(p) {
   const m = p.memory;
-  memTotal = m ? m.total : 0;
   meters($("perf-mem"), m ? [
     { label: "In Use", pct: m.pct, sub: bytes(m.used) + " of " + bytes(m.total) },
     ...(m.app == null ? [] : [{ label: "Rusty Popper", pct: m.app * 100 / m.total, sub: bytes(m.app) }]),
+    ...(p.procs || []).map((a) => ({ label: a.name, pct: a.ram * 100 / m.total, sub: bytes(a.ram) })),
   ] : [], "big", "No memory reading.");
   showProcs(p.procs || [], p.cores.length);
   if (!p.available) { $("perf-note").textContent = "Windows performance counters aren't available on the cabinet right now."; return; }
