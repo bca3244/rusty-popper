@@ -284,8 +284,8 @@ function updateText(st) {
   if (st.update_state === "none") return "No New Updates (v" + $("ver").textContent.slice(1) + ")";
   return st.update;
 }
-// Settings and Performance & Processes each replace the main view. Each one gets its own history entry (#/settings and so on) so
-// the browser's Back returns to the main view, and the page's own Back only
+// Settings and Performance & Processes each replace the main view. Each one
+// gets its own history entry (#/settings and so on) so the browser's Back returns to the main view, and the page's own Back only
 // steps back through history when the entry before is this page's main view;
 // otherwise (opened straight on a sub-page, after a reload) it just shows the
 // main view, so it can never leave the page. The "#/" keeps the address from
@@ -333,7 +333,8 @@ for (const b of document.querySelectorAll("button.back")) b.addEventListener("cl
 // same once-a-second reading), with a Kill that needs a second tap. Rows are
 // rebuilt only when the programs change, and not under a pending second
 // tap, so they hold still while their numbers refresh.
-let procsArmed = null;
+let procsArmed = null, killTimer = 0;
+const closing = new Set(); // pids the cabinet is closing right now
 function showProcs(list, cores) {
   const box = $("perf-progs"), pids = list.map((p) => p.pid).join(",");
   if (box.dataset.pids !== pids && !procsArmed) {
@@ -351,7 +352,9 @@ function showProcs(list, cores) {
   $("kill-all").hidden = list.length < 2;
   if (box.dataset.pids !== pids) return; // waiting on a second tap
   list.forEach((p, i) => {
-    const [name, val, , bar, sub] = box.children[i].children, fill = bar.firstChild;
+    const [name, val, b, bar, sub] = box.children[i].children, fill = bar.firstChild;
+    // A row rebuilt while its program closes keeps saying so.
+    if (b !== procsArmed) { b.disabled = closing.has(p.pid) || closing.has("all"); b.textContent = b.disabled ? "Closing…" : "Kill"; }
     name.textContent = p.name;
     val.textContent = Math.round(p.cpu) + "%";
     fill.style.width = p.cpu + "%";
@@ -359,20 +362,28 @@ function showProcs(list, cores) {
     sub.textContent = [cores && p.cpu * cores >= 5 ? (p.cpu * cores / 100).toFixed(1) + " of " + cores + " cores" : "", bytes(p.ram) + " RAM", "running " + clock(p.secs)].filter(Boolean).join(" · ");
   });
 }
+function disarmKill() {
+  clearTimeout(killTimer);
+  if (procsArmed) { procsArmed.classList.remove("armed"); procsArmed.textContent = procsArmed.dataset.label; }
+  procsArmed = null;
+}
 async function kill(b, pid, label) {
   if (procsArmed !== b) {
-    if (procsArmed) { procsArmed.classList.remove("armed"); procsArmed.textContent = procsArmed.dataset.label; }
+    disarmKill();
     procsArmed = b;
     b.dataset.label = label;
     b.classList.add("armed");
     b.textContent = "Tap Again";
-    setTimeout(() => { if (procsArmed === b) { procsArmed = null; b.classList.remove("armed"); b.textContent = label; } }, 4000);
+    killTimer = setTimeout(disarmKill, 4000);
     return;
   }
+  clearTimeout(killTimer);
   procsArmed = null;
   b.classList.remove("armed");
   // The cabinet asks it to close first (so a table can save its scores) and
-  // forces it only if it's still running a few seconds later.
+  // forces it only if it's still running some seconds later.
+  const key = pid === "all" ? "all" : Number(pid);
+  closing.add(key);
   b.disabled = true;
   b.textContent = "Closing…";
   say("Closing…");
@@ -381,6 +392,7 @@ async function kill(b, pid, label) {
     const t = await r.text();
     say(r.ok ? "Closed " + t + "." : t, !r.ok);
   } catch (e) { say("Couldn't reach the cabinet.", true); }
+  closing.delete(key);
   b.disabled = false;
   b.textContent = label;
   pollPerf();
@@ -423,7 +435,7 @@ function meters(box, list, cls, empty) {
     const m = box.children[i], [name, val, bar, sub] = m.children, fill = bar.firstChild;
     m.className = "meter" + (cls && i === 0 ? " " + cls : "");
     name.textContent = x.label;
-    val.textContent = (x.pct == null ? "–" : Math.round(x.pct) + "%");
+    val.textContent = x.pct == null ? "–" : Math.round(x.pct) + "%";
     fill.style.width = (x.pct || 0) + "%";
     fill.className = x.pct >= 90 ? "hot" : "";
     sub.textContent = x.sub || "";
