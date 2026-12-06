@@ -147,6 +147,11 @@ impl Load {
         self.last.clone()
     }
 
+    /// Makes the next read take a fresh reading (after a kill).
+    pub fn stale(&mut self) {
+        self.read_at = None;
+    }
+
     /// Closes the counters once the page has stopped asking.
     pub fn idle(&mut self) {
         if (self.sampler.is_some() || self.procs.is_some()) && self.asked_at.is_none_or(|t| t.elapsed() >= IDLE) {

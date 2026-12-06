@@ -2,6 +2,17 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.10] - 2026-12-06
+
+### Changed
+- **Phone remote, Kill and Kill All now close programs properly first.** A program is asked to close, as clicking its X does, so Visual Pinball, Future Pinball and PinMAME can save NVRAM and high scores. It's only forced if it's still running 10 seconds later (or at once if it has no window to ask). Kill All asks the game engines first and the helpers (PuP, DMD, backglass) once the engines have gone, so a table's exit script still finds them. The row says *Closing…* while it waits, and the message says which ones had to be forced.
+
+### Fixed
+- **Phone remote:** a program that couldn't be ended at all (one running as administrator) is no longer reported as ended.
+- **Phone remote:** an ended program no longer reappears for a second with a live Kill button.
+- **Phone remote:** a Kill armed again soon after another no longer disarms early.
+- **Phone remote:** PuP's *PinUpDisplay* is now listed and can be ended (only *PinUpDisplayer* matched before).
+
 ## [0.4.9] - 2026-12-06
 
 ### Changed

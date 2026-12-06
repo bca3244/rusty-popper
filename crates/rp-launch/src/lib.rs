@@ -336,11 +336,22 @@ pub fn system_exe(name: &str) -> PathBuf {
 /// Force-ends processes and everything they started. All are ended at once,
 /// with no console window flashing up.
 fn taskkill(pids: &[u32]) {
+    run_taskkill(pids, true);
+}
+
+/// Runs taskkill on each of `pids` at once: forced (`/F /T`, the process and
+/// everything it started) or as a request to close (no `/F`: Windows asks its
+/// windows to close, as clicking X does). Returns the pids taskkill reported
+/// success for. A program with no window can't be asked, so that fails.
+fn run_taskkill(pids: &[u32], force: bool) -> Vec<u32> {
     let children: Vec<(u32, Child)> = pids
         .iter()
         .filter_map(|pid| {
             let mut cmd = Command::new(system_exe("taskkill.exe"));
-            cmd.args(["/F", "/T", "/PID"]).arg(pid.to_string());
+            if force {
+                cmd.args(["/F", "/T"]);
+            }
+            cmd.arg("/PID").arg(pid.to_string());
             cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
             #[cfg(windows)]
             {
@@ -350,9 +361,12 @@ fn taskkill(pids: &[u32]) {
             cmd.spawn().map_err(|e| log::warn!("taskkill: {e}")).ok().map(|c| (*pid, c))
         })
         .collect();
+    let mut ok = Vec::new();
     for (pid, c) in children {
         let Ok(out) = c.wait_with_output() else { continue };
-        if !out.status.success() {
+        if out.status.success() {
+            ok.push(pid);
+        } else if force {
             let msg = String::from_utf8_lossy(&out.stderr);
             let msg = msg.trim();
             // "not found" just means it had already gone.
@@ -364,6 +378,7 @@ fn taskkill(pids: &[u32]) {
             }
         }
     }
+    ok
 }
 
 /// Lowercases a Windows path and removes what differs between spellings of
@@ -499,7 +514,8 @@ fn named_like(name: &str, prefixes: &[&str]) -> bool {
 /// Running processes whose name starts with one of `prefixes` (lowercase),
 /// oldest first. Never this process itself.
 pub fn processes_named(prefixes: &[&str]) -> Vec<RunningProcess> {
-    // One process list kept between calls (the phone asks every 2 s).
+    // One process list kept between calls (the phone asks every second, and
+    // a kill checks every 200 ms while it waits).
     static SYS: Mutex<Option<System>> = Mutex::new(None);
     let mut guard = SYS.lock().unwrap_or_else(|e| e.into_inner());
     if guard.is_none() {
@@ -581,12 +597,68 @@ pub struct ProcessSample {
     pub others: Vec<ProcessUse>,
 }
 
-/// Force-ends process `pid` (or, with `None`, all of them) and what it
-/// started, if its name starts with one of `prefixes`. Returns what was ended.
-pub fn end_processes(pid: Option<u32>, prefixes: &[&str]) -> Vec<RunningProcess> {
+/// How long programs asked to close get before they're forced (Rusty
+/// Popper's own close-script limit is longer; this is a person waiting).
+pub const CLOSE_GRACE: Duration = Duration::from_secs(10);
+/// After the engines have gone, the helpers left still get at least this.
+const HELPER_GRACE: Duration = Duration::from_secs(2);
+
+/// A process [`end_processes`] ended, and how.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+    pub process: RunningProcess,
+    /// It didn't close when asked (hung, or no window to ask), so it was
+    /// force-ended with everything it started.
+    pub forced: bool,
+}
+
+/// Ends process `pid` (or, with `None`, all of them) if its name starts with
+/// one of `prefixes`. Each is first asked to close, as clicking its X does,
+/// so an emulator can save NVRAM and high scores; whatever is still running
+/// after `grace` is force-ended with what it started. With several, those
+/// named like `first` (the game engines) are asked first and the rest once
+/// they've gone, so a table's exit script still finds its helpers.
+/// Returns what ended; one that couldn't be ended at all (it runs as
+/// administrator) is left out.
+pub fn end_processes(pid: Option<u32>, prefixes: &[&str], first: &[&str], grace: Duration) -> Vec<Ended> {
     let doomed: Vec<RunningProcess> = processes_named(prefixes).into_iter().filter(|p| pid.is_none_or(|want| p.pid == want)).collect();
-    taskkill(&doomed.iter().map(|p| p.pid).collect::<Vec<_>>());
-    doomed
+    if doomed.is_empty() {
+        return Vec::new();
+    }
+    // Still running: the same pid, name and start (not a new process that
+    // happens to get a freed pid).
+    let still = |of: &[RunningProcess]| -> Vec<u32> {
+        let now = processes_named(prefixes);
+        of.iter().filter(|d| now.iter().any(|p| p.pid == d.pid && p.name == d.name && p.secs + 2 >= d.secs)).map(|d| d.pid).collect()
+    };
+    let start = Instant::now();
+    let deadline = start + grace;
+    let (engines, helpers): (Vec<RunningProcess>, Vec<RunningProcess>) = doomed.iter().cloned().partition(|p| named_like(&p.name, first));
+    let mut asked = run_taskkill(&engines.iter().map(|p| p.pid).collect::<Vec<_>>(), false);
+    let mut left = still(&doomed);
+    // Wait only while something that was asked may still close.
+    let wait = |asked: &[u32], left: &mut Vec<u32>, until: Instant| {
+        while left.iter().any(|p| asked.contains(p)) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(200));
+            *left = still(&doomed);
+        }
+    };
+    wait(&asked, &mut left, deadline);
+    let helpers_left: Vec<u32> = helpers.iter().map(|p| p.pid).filter(|p| left.contains(p)).collect();
+    if !helpers_left.is_empty() {
+        asked.extend(run_taskkill(&helpers_left, false));
+        wait(&asked, &mut left, deadline.max(Instant::now() + HELPER_GRACE));
+    }
+    if !left.is_empty() {
+        taskkill(&left);
+        let survivors = still(&doomed);
+        return doomed
+            .into_iter()
+            .filter(|p| !survivors.contains(&p.pid))
+            .map(|p| Ended { forced: left.contains(&p.pid), process: p })
+            .collect();
+    }
+    doomed.into_iter().map(|p| Ended { forced: false, process: p }).collect()
 }
 
 /// Finds and follows the game's processes.
@@ -1075,6 +1147,14 @@ mod tests {
             },
             ignore: vec!["Helper.EXE".into()],
         }
+    }
+
+    #[test]
+    fn ending_nothing_running_returns_at_once() {
+        let t = Instant::now();
+        assert!(end_processes(None, &["no-such-program-xyz"], &[], CLOSE_GRACE).is_empty());
+        assert!(end_processes(Some(u32::MAX), &[""], &[""], CLOSE_GRACE).is_empty());
+        assert!(t.elapsed() < Duration::from_secs(2));
     }
 
     #[test]

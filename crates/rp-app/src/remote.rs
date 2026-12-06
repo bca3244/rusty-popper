@@ -93,7 +93,7 @@ const KILLABLE: &[&str] = &[
     // PinUP Popper / PuP (PinUpMenu also covers PinUpMenuSetup)
     "pinupmenu",
     "pinupplayer",
-    "pinupdisplayer",
+    "pinupdisplay", // PinUpDisplay and PinUpDisplayer
     "pinuppackeditor",
     "pupserver",
     // DMD and backglass
@@ -101,6 +101,11 @@ const KILLABLE: &[&str] = &[
     "flexdmd",
     "b2sbackglassserverexe",
 ];
+
+/// Of those, the game engines: Kill All asks these to close first and the
+/// helpers (PuP, DMD, backglass) once they've gone, so a table's exit script
+/// still finds its helpers running.
+const ENGINES: &[&str] = &["vpinball", "future pinball", "pinmame", "vpinmame"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -597,11 +602,11 @@ fn handle(req: &Req, shared: &Shared, tx: &Sender<Queued>) -> Response {
         "/api/status" if get => status(shared),
         "/api/wheel.png" if get => wheel_image(shared),
         "/api/perf" if get => perf(shared),
-        // Ended here, not on the menu thread (taskkill takes a moment). A
-        // game Rusty Popper started then ends as if it had exited.
+        // Ended here, not on the menu thread (closing can take a few
+        // seconds). A game Rusty Popper started then ends as if it had exited.
         "/api/kill" if post && !has_header => text(403, "Missing header"),
         "/api/kill" if post => match kill_target(query) {
-            Some(target) => kill(target),
+            Some(target) => kill(target, shared),
             None => text(400, "Bad process"),
         },
         p if post && p.starts_with("/api/") => match command_of(p, query) {
@@ -743,13 +748,18 @@ fn kill_target(query: &str) -> Option<Option<u32>> {
     }
 }
 
-fn kill(target: Option<u32>) -> Response {
-    let ended = rp_launch::end_processes(target, KILLABLE);
-    if ended.is_empty() {
-        return text(409, "Not running any more");
+fn kill(target: Option<u32>, shared: &Shared) -> Response {
+    let ended = rp_launch::end_processes(target, KILLABLE, ENGINES, rp_launch::CLOSE_GRACE);
+    // The page reads again straight after: don't answer from before the kill.
+    if let Ok(mut load) = shared.load.lock() {
+        load.stale();
     }
-    let names: Vec<&str> = ended.iter().map(|p| p.name.as_str()).collect();
-    log::warn!("Phone remote: ending {}", names.join(", "));
+    if ended.is_empty() {
+        let running = rp_launch::processes_named(KILLABLE).iter().any(|p| target.is_none_or(|t| p.pid == t));
+        return if running { text(500, "Couldn't end it (it runs as administrator)") } else { text(409, "Not running any more") };
+    }
+    let names: Vec<String> = ended.iter().map(|e| if e.forced { format!("{} (forced)", e.process.name) } else { e.process.name.clone() }).collect();
+    log::warn!("Phone remote: ended {}", names.join(", "));
     text(200, &names.join(", "))
 }
 
@@ -1095,7 +1105,7 @@ mod tests {
     #[test]
     fn killable_names() {
         let killable = |n: &str| KILLABLE.iter().any(|p| n.to_lowercase().starts_with(p));
-        for ok in ["VPinballX64.exe", "Future Pinball.exe", "PinUpMenu.exe", "PinUpMenuSetup.exe", "PinUpPlayer.exe", "PinUpDisplayer.exe", "PUPServer.exe", "PinUpPackEditor.exe", "dmdext.exe", "FlexDMDUI.exe", "B2SBackglassServerEXE.exe", "PinMAME32.exe"] {
+        for ok in ["VPinballX64.exe", "Future Pinball.exe", "PinUpMenu.exe", "PinUpMenuSetup.exe", "PinUpPlayer.exe", "PinUpDisplay.exe", "PinUpDisplayer.exe", "PUPServer.exe", "PinUpPackEditor.exe", "dmdext.exe", "FlexDMDUI.exe", "B2SBackglassServerEXE.exe", "PinMAME32.exe"] {
             assert!(killable(ok), "{ok}");
         }
         for never in ["rusty-popper.exe", "PinUpDOF.exe", "explorer.exe", "B2SServer.exe"] {
