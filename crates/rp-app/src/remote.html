@@ -448,6 +448,8 @@ function rate(b) {
 function bytes(b) {
   return b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.round(b / 1e6) + " MB";
 }
+const BUSY_HOLD = 5000;
+let busy = null; // the busiest-thread line last shown, and when it was read
 function showPerf(p) {
   const m = p.memory;
   meters($("perf-mem"), m ? [
@@ -462,9 +464,15 @@ function showPerf(p) {
   // pegged thread reads 100 / cores %; the sub line says how many cores' worth.
   // One thread can peg a core while its program's share of all cores looks
   // small, so the busiest thread is named (from 50% of a core up).
-  const busiest = (t) => t && t.pct >= 50 ? "busiest thread: " + t.name + " at " + Math.round(t.pct) + "% of a core" : "";
+  // It comes and goes from one reading to the next, so once shown it stays
+  // for at least BUSY_HOLD after its last reading at 50% or more.
+  const t = p.busiest_thread, now = Date.now();
+  const line = (t) => "busiest thread: " + t.name + " at " + Math.round(t.pct) + "% of a core";
+  if (t && t.pct >= 50) busy = { name: t.name, text: line(t), at: now };
+  else if (t && busy && t.name === busy.name) busy.text = line(t); // held: keep its number current
+  const busiest = () => busy && now - busy.at < BUSY_HOLD ? busy.text : "";
   const n = p.cores.length, worth = (v) => n && v > 0 ? (v * n / 100).toFixed(1) + " of " + n + " cores" : "";
-  meters($("perf-cpu"), [{ label: "All Cores", pct: p.cpu, sub: [n ? n + " logical cores" : "", busiest(p.busiest_thread)].filter(Boolean).join(" · ") }, ...(p.app_cpu == null ? [] : [{ label: "Rusty Popper", pct: p.app_cpu, sub: worth(p.app_cpu) }])], "big", "");
+  meters($("perf-cpu"), [{ label: "All Cores", pct: p.cpu, sub: [n ? n + " logical cores" : "", busiest()].filter(Boolean).join(" · ") }, ...(p.app_cpu == null ? [] : [{ label: "Rusty Popper", pct: p.app_cpu, sub: worth(p.app_cpu) }])], "big", "");
   meters($("perf-cores"), p.cores.map((v, i) => ({ label: String(i + 1), pct: v })), "", "");
   meters($("perf-gpu"), p.gpu == null ? [] : [{ label: "Overall", pct: p.gpu }, ...p.gpu_engines.map((e) => ({ label: e.name, pct: e.pct }))], "big", "No GPU counters.");
   meters($("perf-disks"), p.disks.map((d) => ({ label: d.name, pct: d.busy, sub: rate(d.bytes) })), "", "No disk counters.");
