@@ -56,12 +56,15 @@
   button.small { width: auto; min-height: 40px; padding: 0 16px; margin: 0; }
   button.back { margin: 0 0 12px; }
   #open-settings { margin-bottom: 14px; }
-  #open-procs { margin: -8px 0 14px; }
-  .proc { display: flex; align-items: center; gap: 12px; min-height: 52px; border-top: 1px solid var(--line); }
-  .proc:first-of-type { border-top: 0; }
-  .proc div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .proc small { display: block; color: var(--dim); }
-  #procs-empty { color: var(--dim); }
+  .proc { border-top: 1px solid var(--line); padding: 10px 0 2px; }
+  .proc:first-child { border-top: 0; }
+  .proc .head { display: flex; align-items: center; gap: 12px; }
+  .proc .head div { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 650; }
+  .proc .head small { display: block; color: var(--dim); font-weight: 400; font-size: 13px; }
+  .proc .meter { margin: 8px 0 6px; font-size: 14px; }
+  #procs-note { color: var(--dim); font-size: 14px; margin: 10px 0 4px; }
+  #procs-empty { color: var(--dim); padding: 6px 0 10px; }
+  #kill-all { margin: 10px 0 4px; }
   #open-perf { margin: -8px 0 14px; }
   .meter { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: baseline; margin: 8px 0 10px; }
   .meter span { overflow-wrap: anywhere; }
@@ -152,20 +155,18 @@
       <h2>Disks</h2>
       <div id="perf-disks"></div>
     </div>
+    <div class="card group" id="procs">
+      <h2>Pinball Processes</h2>
+      <p id="procs-note">If a table or one of its helpers hangs, kill it here. Rusty Popper then goes back to the wheel.</p>
+      <div id="proc-list"></div>
+      <div id="procs-empty" hidden>None running.</div>
+      <button id="kill-all" class="power" hidden>Kill All</button>
+    </div>
     <p id="perf-note">Reading…</p>
-  </section>
-  <section class="card" id="procs" hidden>
-    <button class="small back">‹ Back</button>
-    <h2>Pinball Processes</h2>
-    <p>If a table or one of its helpers hangs, kill it here. Rusty Popper then goes back to the wheel.</p>
-    <div id="proc-list"></div>
-    <div id="procs-empty" hidden>None running.</div>
-    <button id="kill-all" class="power" hidden>Kill All</button>
   </section>
   <section class="card" id="actions">
     <button id="open-settings" hidden>Settings</button>
-    <button id="open-perf">Real-time Performance</button>
-    <button id="open-procs">Pinball Processes</button>
+    <button id="open-perf">Performance &amp; Processes</button>
     <button data-cmd="exit">Exit Rusty Popper</button>
     <button data-cmd="restart" class="power">Restart Cabinet</button>
     <button data-cmd="shutdown" class="power">Shut Down Cabinet</button>
@@ -292,22 +293,20 @@ function updateText(st) {
   if (st.update_state === "none") return "No New Updates (v" + $("ver").textContent.slice(1) + ")";
   return st.update;
 }
-// Settings, Real-time Performance and Pinball Processes each replace the
-// main view. Each one gets its own history entry (#/settings and so on) so
+// Settings and Performance & Processes each replace the main view. Each one gets its own history entry (#/settings and so on) so
 // the browser's Back returns to the main view, and the page's own Back only
 // steps back through history when the entry before is this page's main view;
 // otherwise (opened straight on a sub-page, after a reload) it just shows the
 // main view, so it can never leave the page. The "#/" keeps the address from
 // naming an element, which made Safari jump to it and fight the scroll reset.
-const views = ["settings", "procs", "perf"];
-function view() { const v = location.hash.replace(/^#\/?/, ""); return views.includes(v) ? v : ""; }
+// #/procs (the old Pinball Processes page) now opens the merged page.
+const views = ["settings", "perf"];
+function view() { const v = location.hash.replace(/^#\/?/, "").replace(/^procs$/, "perf"); return views.includes(v) ? v : ""; }
 function route() {
-  const v = view(), settings = v === "settings" && haveSettings, procs = v === "procs", perf = v === "perf";
+  const v = view(), settings = v === "settings" && haveSettings, perf = v === "perf";
   $("settings").hidden = !settings;
-  $("procs").hidden = !procs;
   $("perf").hidden = !perf;
-  for (const id of ["game", "actions"]) $(id).hidden = settings || procs || perf;
-  if (procs) pollProcs();
+  for (const id of ["game", "actions"]) $(id).hidden = settings || perf;
   if (perf) pollPerf();
   window.scrollTo(0, 0);
 }
@@ -336,36 +335,42 @@ window.addEventListener("hashchange", navigated);
 // show the view the address names and read the cabinet straight away.
 window.addEventListener("pageshow", (e) => { if (e.persisted) { navigated(); poll(); } });
 $("open-settings").addEventListener("click", () => openView("settings"));
-$("open-procs").addEventListener("click", () => openView("procs"));
 $("open-perf").addEventListener("click", () => openView("perf"));
 for (const b of document.querySelectorAll("button.back")) b.addEventListener("click", back);
 
-// Pinball processes: read while that view is open; each Kill needs a second tap.
-let procsTimer = 0, procsArmed = null;
-async function pollProcs() {
-  clearTimeout(procsTimer);
-  if (view() !== "procs") return;
-  try {
-    const r = await fetch("/api/procs" + q, { cache: "no-store" });
-    if (r.ok) showProcs(await r.json());
-  } catch (e) {}
-  procsTimer = setTimeout(pollProcs, 2000);
-}
-function showProcs(list) {
-  if (procsArmed) return; // don't redraw under a pending second tap
-  $("proc-list").replaceChildren(...list.map((p) => {
-    const row = document.createElement("div"), info = document.createElement("div"), b = document.createElement("button");
-    row.className = "proc";
-    info.textContent = p.name;
-    const sm = document.createElement("small");
-    sm.textContent = "Running " + clock(p.secs) + " · PID " + p.pid;
-    info.appendChild(sm);
-    b.className = "small power";
-    b.textContent = "Kill";
-    b.addEventListener("click", () => kill(b, String(p.pid), "Kill"));
-    row.append(info, b);
-    return row;
-  }));
+// Pinball processes: one row per running program, oldest first, from the
+// same once-a-second reading as the meters. Rows are rebuilt only when the
+// programs change (and not under a pending second tap), so they hold still
+// while their numbers refresh. Each Kill needs a second tap.
+let procsArmed = null;
+function showProcs(list, cores) {
+  const box = $("proc-list"), pids = list.map((p) => p.pid).join(",");
+  if (box.dataset.pids !== pids && !procsArmed) {
+    box.dataset.pids = pids;
+    box.replaceChildren(...list.map((p) => {
+      const row = document.createElement("div"), head = document.createElement("div"), info = document.createElement("div"), b = document.createElement("button");
+      row.className = "proc";
+      head.className = "head";
+      info.append(document.createTextNode(""), document.createElement("small"));
+      b.className = "small power";
+      b.textContent = "Kill";
+      b.addEventListener("click", () => kill(b, String(p.pid), "Kill"));
+      head.append(info, b);
+      const ms = document.createElement("div");
+      row.append(head, ms);
+      return row;
+    }));
+  }
+  if (box.dataset.pids !== pids) return; // waiting on a second tap
+  list.forEach((p, i) => {
+    const [head, ms] = box.children[i].children, info = head.firstChild;
+    info.firstChild.textContent = p.name;
+    info.lastChild.textContent = "Running " + clock(p.secs) + " · PID " + p.pid;
+    meters(ms, [
+      { label: "CPU", pct: p.cpu, sub: cores && p.cpu * cores >= 5 ? (p.cpu * cores / 100).toFixed(1) + " of " + cores + " cores" : "" },
+      { label: "RAM", pct: memTotal ? p.ram * 100 / memTotal : 0, text: bytes(p.ram) },
+    ], "", "");
+  });
   $("procs-empty").hidden = list.length > 0;
   $("kill-all").hidden = list.length < 2;
 }
@@ -389,11 +394,11 @@ async function kill(b, pid, label) {
     say(r.ok ? "Killed " + t + "." : t, !r.ok);
   } catch (e) { say("Couldn't reach the cabinet.", true); }
   b.disabled = false;
-  pollProcs();
+  pollPerf();
 }
 $("kill-all").addEventListener("click", () => kill($("kill-all"), "all", "Kill All"));
 
-// Real-time Performance: read once a second while that view is open and the
+// Performance & Processes: read once a second while that view is open and the
 // phone is looking at it. The cabinet only reads its counters while asked.
 let perfTimer = 0, perfGen = 0;
 async function pollPerf() {
@@ -429,7 +434,7 @@ function meters(box, list, cls, empty) {
     const m = box.children[i], [name, val, bar, sub] = m.children, fill = bar.firstChild;
     m.className = "meter" + (cls && i === 0 ? " " + cls : "");
     name.textContent = x.label;
-    val.textContent = x.pct == null ? "–" : Math.round(x.pct) + "%";
+    val.textContent = x.text || (x.pct == null ? "–" : Math.round(x.pct) + "%");
     fill.style.width = (x.pct || 0) + "%";
     fill.className = x.pct >= 90 ? "hot" : "";
     sub.textContent = x.sub || "";
@@ -442,13 +447,15 @@ function rate(b) {
 function bytes(b) {
   return b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.round(b / 1e6) + " MB";
 }
+let memTotal = 0;
 function showPerf(p) {
   const m = p.memory;
+  memTotal = m ? m.total : 0;
   meters($("perf-mem"), m ? [
     { label: "In Use", pct: m.pct, sub: bytes(m.used) + " of " + bytes(m.total) },
     ...(m.app == null ? [] : [{ label: "Rusty Popper", pct: m.app * 100 / m.total, sub: bytes(m.app) }]),
-    ...(m.apps || []).map((a) => ({ label: a.name, pct: a.bytes * 100 / m.total, sub: bytes(a.bytes) })),
   ] : [], "big", "No memory reading.");
+  showProcs(p.procs || [], p.cores.length);
   if (!p.available) { $("perf-note").textContent = "Windows performance counters aren't available on the cabinet right now."; return; }
   $("perf-note").textContent = "";
   // A program's share is of the whole machine (as Task Manager), so one
@@ -457,7 +464,7 @@ function showPerf(p) {
   // small, so the busiest thread is named (from 50% of a core up).
   const busiest = (t) => t && t.pct >= 50 ? "busiest thread: " + t.name + " at " + Math.round(t.pct) + "% of a core" : "";
   const n = p.cores.length, worth = (v) => n && v > 0 ? (v * n / 100).toFixed(1) + " of " + n + " cores" : "";
-  meters($("perf-cpu"), [{ label: "All Cores", pct: p.cpu, sub: [n ? n + " logical cores" : "", busiest(p.busiest_thread)].filter(Boolean).join(" · ") }, ...(p.app_cpu == null ? [] : [{ label: "Rusty Popper", pct: p.app_cpu, sub: worth(p.app_cpu) }]), ...(p.apps || []).map((a) => ({ label: a.name, pct: a.pct, sub: worth(a.pct) }))], "big", "");
+  meters($("perf-cpu"), [{ label: "All Cores", pct: p.cpu, sub: [n ? n + " logical cores" : "", busiest(p.busiest_thread)].filter(Boolean).join(" · ") }, ...(p.app_cpu == null ? [] : [{ label: "Rusty Popper", pct: p.app_cpu, sub: worth(p.app_cpu) }])], "big", "");
   meters($("perf-cores"), p.cores.map((v, i) => ({ label: String(i + 1), pct: v })), "", "");
   meters($("perf-gpu"), p.gpu == null ? [] : [{ label: "Overall", pct: p.gpu }, ...p.gpu_engines.map((e) => ({ label: e.name, pct: e.pct }))], "big", "No GPU counters.");
   meters($("perf-disks"), p.disks.map((d) => ({ label: d.name, pct: d.busy, sub: rate(d.bytes) })), "", "No disk counters.");
