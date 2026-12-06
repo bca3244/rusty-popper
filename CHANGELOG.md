@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.9] - 2026-12-06
+
+### Changed
+- **Phone remote, Performance & Processes:** the separate Pinball Processes card is gone. Each running pinball program now has its **Kill** button right on its row in the CPU card (with its cores' worth, RAM and running time underneath), and **Kill All** sits under those rows when two or more are running. Each program's RAM is back on the Memory card too. Kills still need a second tap, and rows keep their order while the numbers refresh.
+
 ## [0.4.8] - 2026-12-06
 
 ### Changed
