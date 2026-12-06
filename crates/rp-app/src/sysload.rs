@@ -3,7 +3,7 @@
 //! same numbers Task Manager shows, and how much memory is in use.
 //!
 //! Nothing runs in the background. The counters are opened when the page's
-//! Real-time Performance view first asks, read at most about once a second
+//! Performance & Processes view first asks, read at most about once a second
 //! while it keeps asking, and closed again once it stops (see `Load::idle`).
 
 use serde::Serialize;
@@ -36,9 +36,9 @@ pub struct Stats {
     /// much of one core it uses (100 = a whole core). A program can peg one
     /// core while its share of all cores looks small.
     pub busiest_thread: Option<Named>,
-    /// The running pinball programs' share of all cores, by name, busiest
-    /// first (only those above zero).
-    pub apps: Vec<Named>,
+    /// The running pinball programs (those the page can end), one per
+    /// process, oldest first, with their RAM and CPU.
+    pub procs: Vec<Proc>,
     /// The busiest GPU: its busiest engine, as Task Manager's "GPU" column.
     pub gpu: Option<f64>,
     /// That GPU's main engines ("3D", "Video Decode", ...).
@@ -57,34 +57,28 @@ pub struct Memory {
     pub pct: f64,
     /// Rusty Popper's own working set, in bytes.
     pub app: Option<f64>,
-    /// The running pinball programs (those the page can end), by name, with
-    /// several copies of one program added up, biggest first.
-    pub apps: Vec<AppMemory>,
 }
 
+/// One running pinball program, which the page can end by `pid`.
 #[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct AppMemory {
+pub struct Proc {
+    pub pid: u32,
+    /// Its name without ".exe".
     pub name: String,
-    pub bytes: f64,
+    /// Seconds since it started.
+    pub secs: u64,
+    /// Working set, in bytes.
+    pub ram: f64,
+    /// Share of all cores, as Task Manager's CPU column.
+    pub cpu: f64,
 }
 
-/// Groups processes (name, value) by name without ".exe", adding up several
-/// copies of one program; drops zeros, biggest first.
-pub fn by_app(procs: impl IntoIterator<Item = (String, f64)>) -> Vec<(String, f64)> {
-    let mut out: Vec<(String, f64)> = Vec::new();
-    for (name, v) in procs {
-        let name = match name.len().checked_sub(4) {
-            Some(cut) if name.is_char_boundary(cut) && name[cut..].eq_ignore_ascii_case(".exe") => name[..cut].to_string(),
-            _ => name,
-        };
-        match out.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
-            Some((_, total)) => *total += v,
-            None => out.push((name, v)),
-        }
+/// `name` without a trailing ".exe" (any case).
+fn program_name(name: String) -> String {
+    match name.len().checked_sub(4) {
+        Some(cut) if name.is_char_boundary(cut) && name[cut..].eq_ignore_ascii_case(".exe") => name[..cut].to_string(),
+        _ => name,
     }
-    out.retain(|(_, v)| *v > 0.0);
-    out.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    out
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -148,10 +142,7 @@ impl Load {
         self.last.memory = memory();
         let rp_launch::ProcessSample { own, others: procs } = self.procs.get_or_insert_with(Default::default).sample(apps);
         self.last.app_cpu = own.map(|o| tidy(pct(o.cpu)));
-        if let Some(m) = self.last.memory.as_mut() {
-            m.apps = by_app(procs.iter().map(|p| (p.name.clone(), p.ram as f64))).into_iter().map(|(name, bytes)| AppMemory { name, bytes }).collect();
-        }
-        self.last.apps = by_app(procs.into_iter().map(|p| (p.name, p.cpu))).into_iter().map(|(name, v)| Named { name, pct: tidy(pct(v)) }).filter(|n| n.pct > 0.0).collect();
+        self.last.procs = procs.into_iter().map(|p| Proc { pid: p.pid, name: program_name(p.name), secs: p.secs, ram: p.ram as f64, cpu: tidy(pct(p.cpu)) }).collect();
         self.read_at = Some(Instant::now());
         self.last.clone()
     }
@@ -290,7 +281,7 @@ fn memory() -> Option<Memory> {
 #[cfg_attr(not(windows), allow(dead_code))]
 fn memory_from(total: u64, avail: u64, app: Option<f64>) -> Memory {
     let used = total.saturating_sub(avail) as f64;
-    Memory { used, total: total as f64, pct: tidy(pct(used * 100.0 / total.max(1) as f64)), app, apps: Vec::new() }
+    Memory { used, total: total as f64, pct: tidy(pct(used * 100.0 / total.max(1) as f64)), app }
 }
 
 #[cfg(windows)]
@@ -499,9 +490,11 @@ mod tests {
     }
 
     #[test]
-    fn apps_grouped_by_name() {
-        let a = by_app([("PinUpDisplay.exe".to_string(), 100.0), ("VPinballX64.exe".into(), 900.0), ("pinupdisplay.EXE".into(), 50.0), ("PuPServer".into(), 0.0), ("dmdext.exe".into(), 30.0)]);
-        assert_eq!(a, vec![("VPinballX64".into(), 900.0), ("PinUpDisplay".into(), 150.0), ("dmdext".into(), 30.0)]);
+    fn program_names_lose_exe() {
+        assert_eq!(program_name("VPinballX64.exe".into()), "VPinballX64");
+        assert_eq!(program_name("pinupdisplay.EXE".into()), "pinupdisplay");
+        assert_eq!(program_name("PuPServer".into()), "PuPServer");
+        assert_eq!(program_name("exe".into()), "exe");
     }
 
     #[test]

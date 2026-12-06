@@ -17,8 +17,9 @@
 //! without the browser asking first, so a link or form elsewhere can't press
 //! the buttons.
 //!
-//! The page's Real-time Performance view reads CPU, disk and GPU load from
-//! `/api/perf` once a second while it's open (see `sysload`).
+//! The page's Performance & Processes view reads CPU, disk and GPU load, and
+//! the running pinball programs it can end, from `/api/perf` once a second
+//! while it's open (see `sysload`).
 
 use anyhow::{Context, Result};
 use serde::Serialize;
@@ -209,7 +210,7 @@ struct Shared {
     pin: Option<String>,
     /// `[remote] address`, also accepted as a Host name.
     address: Option<String>,
-    /// The Real-time Performance counters, open only while a page reads them.
+    /// The Performance & Processes counters, open only while a page reads them.
     load: Mutex<crate::sysload::Load>,
 }
 
@@ -595,7 +596,6 @@ fn handle(req: &Req, shared: &Shared, tx: &Sender<Queued>) -> Response {
         "/" if get => page(),
         "/api/status" if get => status(shared),
         "/api/wheel.png" if get => wheel_image(shared),
-        "/api/procs" if get => procs(),
         "/api/perf" if get => perf(shared),
         // Ended here, not on the menu thread (taskkill takes a moment). A
         // game Rusty Popper started then ends as if it had exited.
@@ -728,15 +728,9 @@ fn wheel_image(shared: &Shared) -> Response {
     }
 }
 
-/// The processes a hung table may have left, as JSON.
-fn procs() -> Response {
-    let list: Vec<_> = rp_launch::processes_named(KILLABLE).into_iter().map(|p| serde_json::json!({ "pid": p.pid, "name": p.name, "secs": p.secs })).collect();
-    respond(200, "application/json", serde_json::to_vec(&list).unwrap_or_default())
-}
-
-/// The Real-time Performance reading, as JSON.
+/// The Performance & Processes reading, as JSON: the machine's load and
+/// each running pinball program (the ones `/api/kill` can end).
 fn perf(shared: &Shared) -> Response {
-    // The pinball programs' use comes from the same list as Pinball Processes.
     let stats = shared.load.lock().map(|mut l| l.read(KILLABLE)).unwrap_or_default();
     respond(200, "application/json", serde_json::to_vec(&stats).unwrap_or_default())
 }
@@ -1158,10 +1152,8 @@ mod tests {
         assert!(get("GET /api/status HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").starts_with("HTTP/1.1 403"));
         assert!(get("GET /?pin=9 HTTP/1.1\r\nHost: evil.example.com\r\nConnection: close\r\n\r\n").starts_with("HTTP/1.1 403"));
         assert!(get("POST /api/kill?pin=9&pid=all HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").starts_with("HTTP/1.1 403"), "a kill needs the header");
-        let list = get("GET /api/procs?pin=9 HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
-        assert!(list.starts_with("HTTP/1.1 200") && list.ends_with(']'), "{list}");
         let perf = get("GET /api/perf?pin=9 HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
-        assert!(perf.starts_with("HTTP/1.1 200") && perf.contains("\"cores\":"), "{perf}");
+        assert!(perf.starts_with("HTTP/1.1 200") && perf.contains("\"cores\":") && perf.contains("\"procs\":["), "{perf}");
         assert!(get("GET /api/perf HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").starts_with("HTTP/1.1 403"), "perf needs the PIN");
         assert!(get("POST /api/exit?pin=9 HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").starts_with("HTTP/1.1 403"), "a command needs the header");
         // A command reaches the menu thread, which answers it.

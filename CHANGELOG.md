@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.8] - 2026-12-06
+
+### Changed
+- **Phone remote:** *Real-time Performance* and *Pinball Processes* are now one page, **Performance & Processes**. The CPU, GPU, Memory and Disks cards are as before; below them each running pinball program has its own row with its CPU (and how many cores' worth), its RAM and a **Kill** button, plus **Kill All** at the bottom. Rows stay in a fixed order (oldest first) while the numbers refresh, and each kill still needs a second tap. The main page has one button for it instead of two; an old `#/procs` link opens the new page.
+
 ## [0.4.7] - 2026-12-04
 
 ### Fixed
