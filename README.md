@@ -31,7 +31,7 @@ https://github.com/user-attachments/assets/4efe295f-fe16-4aba-af7f-79a80fd171b3
 ## First run
 
 - **Close PinUP Popper's menu first.** Rusty Popper won't start while `PinUpMenu.exe` is running (it says so on screen), because two menus would fight over the screens and buttons. Setup doesn't offer to start it while Popper's menu is open either.
-- **To leave**, press Esc (or your Exit button) and choose *Exit Rusty Popper*, or press Q to quit at once.
+- **To leave**, press Exit (or Esc), Start, Start, or press Q to quit at once.
 - **On a desktop PC** rather than a cabinet, the menu takes the keyboard focus back whenever another window gets it, by design, so a cabinet never ends up stuck behind a window. Quit it to use the desktop.
 - **Windows may warn about it.** Rusty Popper isn't code-signed, and it updates itself, ends hung table processes and (if you turn the phone remote on) opens a network port, so SmartScreen or an antivirus may question the installer or the exe. The release files are built by GitHub Actions straight from this repository.
 
@@ -104,7 +104,7 @@ Rusty Popper uses the buttons you set up in **Popper's controller setup**, so yo
 
 **Rating stars**: a game's **My Rating** from Popper (1 to 5 stars) shows as copper stars in the top-left corner, across from the playlist name and game counter. Unrated games show no stars. Ratings are set in Popper or VPin Studio; Rusty Popper only shows them.
 
-**The exit menu** has *Back to Games*, *Options*, *Exit Rusty Popper*, *Restart Cabinet* and *Shut Down Cabinet*. It always opens on *Back to Games*, so a stray press can't power anything off.
+**The exit menu** works like PinUP Popper's. It has *Exit Rusty Popper*, *Shut Down Cabinet*, *Restart Cabinet*, *Options* and *Back to Games*, and always opens on *Exit Rusty Popper*. Exit, Shut Down and Restart each ask again: Start a second time to go ahead, or pick *Back* to return to the games. So **Exit, Start, Start** leaves Rusty Popper, from the wheel or from attract mode. Pressing Exit again while the menu is open never closes it; it puts the highlight back on *Exit Rusty Popper*.
 
 **Options** (Exit → Options) change things on the spot and save them. A fresh install starts with the arc wheel, attract mode after 3 minutes idle (12 seconds per game), video volume 50, sound effects 30 and game audio 50.
 

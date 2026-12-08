@@ -973,7 +973,14 @@ const FORCE_AFTER: Duration = Duration::from_secs(3);
 
 /// Exit menu entries. "Back" is first and selected on open so a stray press
 /// of Start never reboots or shuts down the cabinet.
-const EXIT_MENU: &[&str] = &["Back to Games", "Options", "Exit Rusty Popper", "Restart Cabinet", "Shut Down Cabinet"];
+/// The exit menu, in Popper's order. It always opens on the first row, so
+/// Exit, Start, Start leaves Rusty Popper as it leaves Popper: the first
+/// three rows each ask for a second Start on a confirm screen.
+const EXIT_MENU: &[&str] = &["Exit Rusty Popper", "Shut Down Cabinet", "Restart Cabinet", "Options", "Back to Games"];
+const EXIT_QUIT: usize = 0;
+const EXIT_SHUTDOWN: usize = 1;
+const EXIT_RESTART: usize = 2;
+const EXIT_OPTIONS: usize = 3;
 
 /// Choices the Options screen cycles through with Start.
 const ATTRACT_IDLE_CHOICES: &[u64] = &[60, 120, 180, 300, 600];
@@ -1076,6 +1083,9 @@ struct Playing {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MenuKind {
     Exit,
+    /// The second step for an exit-menu row (`EXIT_QUIT`, `EXIT_SHUTDOWN` or
+    /// `EXIT_RESTART`): the action (highlighted) and Back.
+    Confirm(usize),
     Options,
     /// Options → Attract mode: on/off and its timings.
     Attract,
