@@ -611,12 +611,16 @@ impl App {
         }
         // Leaving attract mode: a browsing button (flippers, magna-saves)
         // moves the wheel on from the game it's showing straight away.
-        // Anything else (Start, Exit, Info...) only wakes the menu, so
-        // a stray press never launches a game nobody picked. If attract mode
-        // was showing its own playlist, any button only brings the wheel
-        // back to where it was.
-        if self.attract_on && (self.end_attract() || !matches!(action, Prev | Next | PagePrev | PageNext | LetterPrev | LetterNext)) {
-            return;
+        // Start, Info and the rest only wake the menu, so a stray press
+        // never launches a game nobody picked. If attract mode was showing
+        // its own playlist, those only bring the wheel back to where it was.
+        // Exit also opens the exit menu straight away, as on the wheel, so
+        // Exit, Start, Start quits from attract mode too.
+        if self.attract_on {
+            let restored = self.end_attract();
+            if action != Menu && (restored || !matches!(action, Prev | Next | PagePrev | PageNext | LetterPrev | LetterNext)) {
+                return;
+            }
         }
         if self.gfx.is_none() {
             return;
@@ -632,6 +636,7 @@ impl App {
         if let Some(menu) = self.menu.as_mut() {
             let n = match menu.kind {
                 MenuKind::Exit => EXIT_MENU.len(),
+                MenuKind::Confirm(_) => 2,
                 MenuKind::Options => OPTION_ROWS,
                 MenuKind::Attract => attract_rows.len(),
                 MenuKind::Sound => sound_rows.len(),
@@ -645,6 +650,13 @@ impl App {
                 }
                 Next | PageNext | LetterNext => {
                     menu.selected = (menu.selected + 1) % n;
+                    self.sounds.play(sfx::Sfx::MenuMove);
+                }
+                // Like Popper, Exit never closes the exit menu: it puts the
+                // highlight back on Exit Rusty Popper (from its confirm
+                // screen too), so extra presses can't break Exit, Start, Start.
+                Menu if matches!(menu.kind, MenuKind::Exit | MenuKind::Confirm(_)) => {
+                    *menu = ExitMenu { kind: MenuKind::Exit, selected: EXIT_QUIT, opened: menu.opened };
                     self.sounds.play(sfx::Sfx::MenuMove);
                 }
                 Menu | Back => self.menu = None,
@@ -713,14 +725,19 @@ impl App {
                     }
                     self.menu = None;
                     match (kind, choice) {
-                        (MenuKind::Exit, 1) => {
+                        // Quit, shut down and restart each ask again first.
+                        (MenuKind::Exit, row @ (EXIT_QUIT | EXIT_SHUTDOWN | EXIT_RESTART)) => {
+                            self.menu = Some(ExitMenu { kind: MenuKind::Confirm(row), selected: 0, opened: Instant::now() });
+                        }
+                        (MenuKind::Exit, EXIT_OPTIONS) => {
                             self.menu = Some(ExitMenu { kind: MenuKind::Options, selected: 0, opened: Instant::now() });
                         }
-                        (MenuKind::Exit, 2) => el.exit(),
-                        (MenuKind::Exit, 3) => {
+                        // Confirmed. Back (row 1) closes the whole menu, as in Popper.
+                        (MenuKind::Confirm(EXIT_QUIT), 0) => el.exit(),
+                        (MenuKind::Confirm(EXIT_RESTART), 0) => {
                             let _ = self.power_off(el, "/r");
                         }
-                        (MenuKind::Exit, 4) => {
+                        (MenuKind::Confirm(EXIT_SHUTDOWN), 0) => {
                             let _ = self.power_off(el, "/s");
                         }
                         _ => {}
@@ -733,7 +750,7 @@ impl App {
         let g = self.gfx.as_mut().unwrap();
         match action {
             Menu => {
-                self.menu = Some(ExitMenu { kind: MenuKind::Exit, selected: 0, opened: Instant::now() });
+                self.menu = Some(ExitMenu { kind: MenuKind::Exit, selected: EXIT_QUIT, opened: Instant::now() });
                 self.sounds.play(sfx::Sfx::Select);
             }
             Info => self.open_card(overlay::CardKind::Info),
