@@ -2,7 +2,7 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
-## [0.4.12] - Unreleased
+## [0.4.12] - 2026-12-08
 
 ### Changed
 - **The exit menu now works like PinUP Popper's: Exit, Start, Start leaves Rusty Popper.** It always opens on *Exit Rusty Popper*, and the rows are now *Exit Rusty Popper*, *Shut Down Cabinet*, *Restart Cabinet*, *Options*, *Back to Games*. Exit, Shut Down and Restart each open a confirm screen with the action highlighted and *Back*: Start again to go ahead, or Start on *Back* to return to the games. Pressing Exit while the menu (or its confirm screen) is open no longer closes it; the highlight goes back to *Exit Rusty Popper*, so extra presses can't do anything unexpected.
