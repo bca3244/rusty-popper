@@ -2,6 +2,15 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.14] - 2026-12-09
+
+### Changed
+- **Phone remote, Tailscale and VPN addresses:** addresses in `100.64.0.0/10` now get an answer only when they reach the cabinet on its own Tailscale or VPN address. Internet providers use the same range for carrier-grade NAT, shared with their other customers.
+- **`Allow-RustyPopperRemote.ps1`** now opens the remote on Private and Domain networks only, not Public ones, and warns if the cabinet's network is set to Public. If you ran it before, run it again (right-click, *Run with PowerShell*) to update the rule it made, which also applied on Public networks.
+
+### Fixed
+- Game names and folders containing `%` (say `100% Pinball.vpx`) now reach the emulator's launch and close scripts unchanged, instead of being read by Windows as variables.
+
 ## [0.4.13] - 2026-12-09
 
 ### Added

@@ -4,7 +4,8 @@
 
 .DESCRIPTION
     Adds a Windows Firewall rule that allows incoming connections to
-    rusty-popper.exe on the phone remote's port, from the local subnet only.
+    rusty-popper.exe on the phone remote's port, from the local subnet only,
+    on networks Windows treats as Private (or Domain), never on Public ones.
     Run it once after turning the phone remote on. Without it, Windows may ask
     whether to allow Rusty Popper the first time the remote starts, and that
     prompt can end up hidden behind the cabinet's screens.
@@ -70,10 +71,17 @@ if (-not $Remove) {
         }
     }
 
-    if ($PSCmdlet.ShouldProcess($RuleName, "Allow TCP $Port to $ExePath from the local subnet")) {
+    # Private and domain networks only: on a network Windows calls Public
+    # (a cafe, a hotel), strangers share the "local subnet".
+    if ($PSCmdlet.ShouldProcess($RuleName, "Allow TCP $Port to $ExePath from the local subnet on private networks")) {
         New-NetFirewallRule -DisplayName $RuleName -Direction Inbound -Action Allow -Protocol TCP `
-            -LocalPort $Port -Program $ExePath -RemoteAddress LocalSubnet -Profile Any | Out-Null
-        Write-Host "Added '$RuleName': TCP $Port, local network only."
+            -LocalPort $Port -Program $ExePath -RemoteAddress LocalSubnet -Profile Private, Domain | Out-Null
+        Write-Host "Added '$RuleName': TCP $Port, local network only, on Private and Domain networks."
+    }
+    $public = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | Where-Object { $_.NetworkCategory -eq 'Public' })
+    foreach ($p in $public) {
+        Write-Warning ("'$($p.Name)' is set as a Public network, so phones on it can't reach the remote. " +
+            "If it's your home network, set it to Private: Settings > Network & internet > $($p.InterfaceAlias) > Private network.")
     }
 }
 } catch {

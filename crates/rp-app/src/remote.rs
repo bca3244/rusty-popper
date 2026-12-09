@@ -432,7 +432,7 @@ fn serve(listener: TcpListener, shared: Arc<Shared>, tx: Sender<Queued>, port: u
         match listener.accept() {
             Ok((stream, peer)) => {
                 // Nothing is read from anyone off the local network.
-                if !is_local(peer.ip()) {
+                if !is_local(peer.ip(), stream.local_addr().ok().map(|a| a.ip())) {
                     continue;
                 }
                 if shared.connections.fetch_add(1, Ordering::Relaxed) >= MAX_CONNECTIONS {
@@ -823,19 +823,30 @@ fn query_value<'a>(query: &'a str, key: &str) -> Option<&'a str> {
     query.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == key).map(|(_, v)| v))
 }
 
-/// Whether a request comes from this network (or this machine).
-fn is_local(ip: IpAddr) -> bool {
-    match ip {
-        // 100.64.0.0/10: carrier-grade NAT, which Tailscale uses for its own addresses.
-        IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local() || (v4.octets()[0] == 100 && (v4.octets()[1] & 0xC0) == 64),
+/// Whether a request from `peer`, arriving on this machine's address `local`,
+/// comes from this network (or this machine).
+fn is_local(peer: IpAddr, local: Option<IpAddr>) -> bool {
+    match peer {
+        // 100.64.0.0/10 is Tailscale's range, but also internet providers'
+        // carrier-grade NAT, shared with their other customers: only answered
+        // when it arrives on an address of ours in that range too (a Tailscale
+        // address), never on the home network's.
+        IpAddr::V4(v4) => {
+            v4.is_private() || v4.is_loopback() || v4.is_link_local() || (is_cgnat(v4) && local.is_some_and(|l| matches!(l.to_canonical(), IpAddr::V4(l) if is_cgnat(l))))
+        }
         IpAddr::V6(v6) => {
             if let Some(v4) = v6.to_ipv4_mapped() {
-                return is_local(IpAddr::V4(v4));
+                return is_local(IpAddr::V4(v4), local);
             }
             let seg = v6.segments()[0];
             v6.is_loopback() || (seg & 0xfe00) == 0xfc00 || (seg & 0xffc0) == 0xfe80
         }
     }
+}
+
+/// 100.64.0.0/10: carrier-grade NAT, which Tailscale also uses.
+fn is_cgnat(v4: Ipv4Addr) -> bool {
+    v4.octets()[0] == 100 && (v4.octets()[1] & 0xC0) == 64
 }
 
 /// Whether the Host header names this machine: an IP address, localhost, the
@@ -1079,12 +1090,23 @@ mod tests {
 
     #[test]
     fn only_lan_addresses() {
+        let home: Option<IpAddr> = Some("192.168.1.20".parse().unwrap());
         for ok in ["192.168.1.20", "10.0.0.5", "172.16.3.4", "127.0.0.1", "169.254.1.1", "::1", "fe80::1", "fd00::5", "::ffff:192.168.1.9"] {
-            assert!(is_local(ok.parse().unwrap()), "{ok}");
+            assert!(is_local(ok.parse().unwrap(), home), "{ok}");
         }
         for bad in ["8.8.8.8", "172.32.0.1", "2001:db8::1", "::ffff:1.1.1.1"] {
-            assert!(!is_local(bad.parse().unwrap()), "{bad}");
+            assert!(!is_local(bad.parse().unwrap(), home), "{bad}");
         }
+        // 100.64.0.0/10 only on a Tailscale address of ours, not from the
+        // provider's carrier-grade NAT to the home network's address.
+        let tailscale: Option<IpAddr> = Some("100.101.102.103".parse().unwrap());
+        for peer in ["100.64.0.1", "100.127.255.254", "::ffff:100.100.1.1"] {
+            assert!(is_local(peer.parse().unwrap(), tailscale), "{peer} on tailscale");
+            assert!(!is_local(peer.parse().unwrap(), home), "{peer} on the home network");
+            assert!(!is_local(peer.parse().unwrap(), None), "{peer} with no local address");
+        }
+        assert!(is_local("100.64.0.1".parse().unwrap(), Some("::ffff:100.64.0.9".parse().unwrap())), "mapped local address");
+        assert!(!is_local("100.128.0.1".parse().unwrap(), tailscale), "just outside 100.64.0.0/10");
     }
 
     #[test]

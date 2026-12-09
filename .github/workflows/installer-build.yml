@@ -79,11 +79,23 @@ jobs:
 
       - name: Install Inno Setup
         shell: pwsh
+        env:
+          # A fixed version from the author's own releases (linked from
+          # jrsoftware.org/isdl.php), checked against its SHA-256, so neither
+          # a new Inno Setup nor a changed download can alter the installer
+          # unnoticed. The hash matches the one in Chocolatey's InnoSetup 6.7.1
+          # package, and the file is signed by Pyrsys B.V. (Inno Setup's
+          # publisher). Raise both on purpose now and then.
+          INNO_URL: https://github.com/jrsoftware/issrc/releases/download/is-6_7_1/innosetup-6.7.1.exe
+          INNO_SHA256: 4d11e8050b6185e0d49bd9e8cc661a7a59f44959a621d31d11033124c4e8a7b0
         run: |
-          # A fixed version, so a new Inno Setup can't change the installer
-          # unnoticed. Raise it on purpose now and then.
-          choco install innosetup --version=6.7.1 --allow-downgrade -y --no-progress
-          if ($LASTEXITCODE -ne 0) { throw "choco failed ($LASTEXITCODE)" }
+          $ErrorActionPreference = 'Stop'
+          $exe = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest -Uri $env:INNO_URL -OutFile $exe
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $env:INNO_SHA256) { throw "Inno Setup download has SHA-256 $hash, expected $env:INNO_SHA256" }
+          $p = Start-Process $exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/ALLUSERS' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Inno Setup install failed ($($p.ExitCode))" }
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { throw "ISCC not found at $iscc" }
           "ISCC=$iscc" >> $env:GITHUB_ENV
