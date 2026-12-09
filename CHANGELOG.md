@@ -2,6 +2,12 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.13] - 2026-12-09
+
+### Added
+- **What's New before an update.** Exit → Options → Install Update now opens a card listing what the new version brings (and every version since yours, if you skipped some), with *Install Update* and *Back*. It shows as much as fits on the screen.
+- **What's New on the phone remote:** Settings → Updates → *What's New* shows the update on offer (if there is one), then the installed version and the nine before it, with a link to every version on GitHub.
+
 ## [0.4.12] - 2026-12-08
 
 ### Changed

@@ -53,7 +53,7 @@
   input[type=checkbox]:checked { background: var(--copper); }
   input[type=checkbox]:checked::after { left: 23px; }
   #update-status { color: var(--dim); font-size: 14px; }
-  button.small { width: auto; min-height: 40px; padding: 0 16px; margin: 0; }
+  button.small { width: auto; min-height: 40px; padding: 0 16px; margin: 0; white-space: nowrap; }
   button.back { margin: 0 0 12px; }
   #open-settings { margin-bottom: 14px; }
   /* A pinball program's row on the CPU card: name, share, Kill. */
@@ -75,6 +75,16 @@
   .cores .meter { margin: 0; font-size: 13px; }
   .cores .bar { height: 6px; }
   #perf-note { color: var(--dim); font-size: 14px; }
+  /* What's New: one card per version, its notes from the CHANGELOG. */
+  .group h2 small { float: right; color: var(--dim); font-weight: 400; letter-spacing: 0; }
+  .md { padding: 4px 0 8px; font-size: 15px; }
+  .md h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .1em; color: var(--dim); margin: 12px 0 2px; }
+  .md ul { margin: 4px 0; padding-left: 20px; }
+  .md li { margin: 6px 0; }
+  .md p { margin: 8px 0; }
+  .md code { font-size: 90%; background: #262c38; border-radius: 4px; padding: 0 4px; overflow-wrap: anywhere; }
+  #news-note { text-align: center; font-size: 14px; }
+  #news-note a { color: var(--copper); }
 </style>
 </head>
 <body>
@@ -130,6 +140,7 @@
     <div class="card group">
       <h2>Updates</h2>
       <div class="row"><span id="update-status"></span><button class="small" id="update"></button></div>
+      <div class="row"><span>Release Notes</span><button class="small" id="open-news">What's New</button></div>
     </div>
   </section>
   <section id="perf" hidden>
@@ -154,6 +165,11 @@
       <div id="perf-disks"></div>
     </div>
     <p id="perf-note">Reading…</p>
+  </section>
+  <section id="news" hidden>
+    <button class="small back">‹ Back</button>
+    <div id="news-list"></div>
+    <p id="news-note"><a id="news-all" target="_blank" rel="noopener" hidden>Every version on GitHub</a></p>
   </section>
   <section class="card" id="actions">
     <button id="open-settings" hidden>Settings</button>
@@ -291,14 +307,16 @@ function updateText(st) {
 // main view, so it can never leave the page. The "#/" keeps the address from
 // naming an element, which made Safari jump to it and fight the scroll reset.
 // #/procs (the old Pinball Processes page) now opens the merged page.
-const views = ["settings", "perf"];
+const views = ["settings", "perf", "news"];
 function view() { const v = location.hash.replace(/^#\/?/, "").replace(/^procs$/, "perf"); return views.includes(v) ? v : ""; }
 function route() {
-  const v = view(), settings = v === "settings" && haveSettings, perf = v === "perf";
+  const v = view(), settings = v === "settings" && haveSettings, perf = v === "perf", news = v === "news";
   $("settings").hidden = !settings;
   $("perf").hidden = !perf;
-  for (const id of ["game", "actions"]) $(id).hidden = settings || perf;
+  $("news").hidden = !news;
+  for (const id of ["game", "actions"]) $(id).hidden = settings || perf || news;
   if (perf) pollPerf();
+  if (news) loadNews();
   window.scrollTo(0, 0);
 }
 const home = () => location.pathname + location.search;
@@ -327,6 +345,54 @@ window.addEventListener("hashchange", navigated);
 window.addEventListener("pageshow", (e) => { if (e.persisted) { navigated(); poll(); } });
 $("open-settings").addEventListener("click", () => openView("settings"));
 $("open-perf").addEventListener("click", () => openView("perf"));
+$("open-news").addEventListener("click", () => openView("news"));
+
+// What's New: an update's notes (when one is on offer), then this version's
+// and the ones before, read once each time the page is opened. The notes are
+// Markdown from CHANGELOG.md (or the release page): headings, bullets, bold,
+// italics and code are shown; links as their text.
+function esc(s) { return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); }
+function inline(s) {
+  return esc(s).replace(/\[([^\]]+)\]\([^)\s]+\)/g, "$1").replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/\*([^*]+)\*/g, "<i>$1</i>");
+}
+function md(text) {
+  const out = [];
+  let list = null;
+  for (const raw of String(text || "").replace(/^\uFEFF/, "").split(/\r?\n/)) {
+    const l = raw.trim();
+    if (!l || l.startsWith("## [")) { list = null; continue; }
+    if (/^#{1,6} /.test(l)) { list = null; out.push("<h3>" + inline(l.replace(/^#+\s*/, "")) + "</h3>"); }
+    else if (/^[-*] /.test(l)) { if (!list) { list = []; out.push(list); } list.push(inline(l.slice(2))); }
+    else if (list && /^\s/.test(raw)) list[list.length - 1] += " " + inline(l);
+    else { list = null; out.push("<p>" + inline(l) + "</p>"); }
+  }
+  return out.map((x) => Array.isArray(x) ? "<ul>" + x.map((i) => "<li>" + i + "</li>").join("") + "</ul>" : x).join("");
+}
+function notesCard(title, date, body) {
+  const c = document.createElement("div"), h = document.createElement("h2"), d = document.createElement("div");
+  c.className = "card group";
+  h.textContent = title;
+  if (date) { const s = document.createElement("small"); s.textContent = date; h.append(s); }
+  d.className = "md";
+  d.innerHTML = md(body) || "<p>No notes.</p>";
+  c.append(h, d);
+  return c;
+}
+async function loadNews() {
+  const list = $("news-list");
+  if (!list.children.length) list.textContent = "Reading…";
+  try {
+    const r = await fetch("/api/news" + q, { cache: "no-store", signal: within(4000) });
+    if (!r.ok) { list.textContent = await r.text(); return; }
+    const n = await r.json(), installed = n.installed;
+    list.replaceChildren(
+      ...n.update.map((u) => notesCard("Version " + u.version + " · New Update", u.date, u.body)),
+      ...n.versions.map((v) => notesCard("Version " + v.version + (v.version === installed ? " · Installed" : ""), v.date, v.body)));
+    $("news-all").href = n.releases;
+    $("news-all").hidden = !n.releases;
+  } catch (e) { list.textContent = "Cabinet not reachable"; }
+}
 for (const b of document.querySelectorAll("button.back")) b.addEventListener("click", back);
 
 // Pinball programs: one row each on the CPU card (oldest first, from the

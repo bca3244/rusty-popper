@@ -157,6 +157,13 @@ pub struct SettingsView {
     /// Where updates stand: "idle", "checking", "none" (no new update),
     /// "available", "busy" (downloading or installing) or "failed".
     pub update_state: &'static str,
+    /// What's new in the update on offer (none when there isn't one), for
+    /// the What's New page.
+    #[serde(skip)]
+    pub update_notes: Arc<Vec<crate::news::Notes>>,
+    /// The page listing every release.
+    #[serde(skip)]
+    pub releases_url: String,
 }
 
 /// A command from the page, and where to say whether it was taken.
@@ -602,6 +609,7 @@ fn handle(req: &Req, shared: &Shared, tx: &Sender<Queued>) -> Response {
         "/api/status" if get => status(shared),
         "/api/wheel.png" if get => wheel_image(shared),
         "/api/perf" if get => perf(shared),
+        "/api/news" if get => news(shared),
         // Ended here, not on the menu thread (closing can take a few
         // seconds). A game Rusty Popper started then ends as if it had exited.
         "/api/kill" if post && !has_header => text(403, "Missing header"),
@@ -738,6 +746,25 @@ fn wheel_image(shared: &Shared) -> Response {
 fn perf(shared: &Shared) -> Response {
     let stats = shared.load.lock().map(|mut l| l.read(KILLABLE)).unwrap_or_default();
     respond(200, "application/json", serde_json::to_vec(&stats).unwrap_or_default())
+}
+
+/// How many of the installed version's newest CHANGELOG sections the What's
+/// New page shows.
+const NEWS_VERSIONS: usize = 10;
+
+/// The What's New page: an update's notes (if one is on offer), then this
+/// version's and the ones before it, newest first.
+fn news(shared: &Shared) -> Response {
+    #[derive(Serialize)]
+    struct News<'a> {
+        update: &'a [crate::news::Notes],
+        versions: Vec<crate::news::Notes>,
+        releases: String,
+        installed: &'static str,
+    }
+    let (update, releases) = shared.settings.lock().map(|s| (s.update_notes.clone(), s.releases_url.clone())).unwrap_or_default();
+    let body = News { update: &update, versions: crate::news::changelog(NEWS_VERSIONS), releases, installed: env!("CARGO_PKG_VERSION") };
+    respond(200, "application/json", serde_json::to_vec(&body).unwrap_or_default())
 }
 
 /// `pid=123` (one process) or `pid=all` (`Some(None)`).

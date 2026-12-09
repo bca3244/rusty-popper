@@ -40,6 +40,9 @@ pub struct Release {
     pub zip_url: String,
     pub sha256: Option<String>,
     pub size: u64,
+    /// What's new: the notes of each version since this one, newest first
+    /// (at least this release's own).
+    pub notes: Arc<Vec<crate::news::Notes>>,
 }
 
 #[derive(Debug, Clone)]
@@ -132,7 +135,7 @@ pub fn latest_release(repo: &str) -> Result<Release> {
 }
 
 /// A GitHub "owner/name".
-fn valid_repo(repo: &str) -> bool {
+pub fn valid_repo(repo: &str) -> bool {
     let ok = |s: &str| !s.is_empty() && s.len() <= 100 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
     matches!(repo.split_once('/'), Some((owner, name)) if ok(owner) && ok(name) && name != "." && name != "..")
 }
@@ -148,18 +151,91 @@ fn parse_release(json: &str) -> Result<Release> {
     if !safe_version(&version) {
         bail!("release tag {tag:?} isn't a plain version");
     }
+    let notes = Arc::new(vec![release_notes(&v, &version)]);
     Ok(Release {
         version,
         zip_url: asset["browser_download_url"].as_str().unwrap_or_default().to_string(),
         sha256: asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).map(str::to_lowercase),
         size: asset["size"].as_u64().unwrap_or(0),
+        notes,
     })
+}
+
+/// A release's notes are cut to this many bytes.
+const MAX_NOTES: usize = 8 << 10;
+
+fn release_notes(v: &serde_json::Value, version: &str) -> crate::news::Notes {
+    let mut body = v["body"].as_str().unwrap_or_default().trim();
+    if body.len() > MAX_NOTES {
+        let mut end = MAX_NOTES;
+        while !body.is_char_boundary(end) {
+            end -= 1;
+        }
+        body = &body[..end];
+    }
+    crate::news::Notes {
+        version: version.to_string(),
+        date: v["published_at"].as_str().and_then(|d| d.get(..10)).unwrap_or_default().to_string(),
+        body: body.to_string(),
+    }
+}
+
+/// The notes of every published release of `repo` newer than `current`, up
+/// to `latest`, newest first, so an update over several versions says what
+/// all of them brought.
+fn notes_since(repo: &str, current: &str, latest: &str) -> Result<Vec<crate::news::Notes>> {
+    let url = format!("https://api.github.com/repos/{repo}/releases?per_page=30");
+    let text = agent()
+        .get(&url)
+        .header("User-Agent", USER_AGENT)
+        .header("Accept", "application/vnd.github+json")
+        .call()
+        .with_context(|| format!("asking GitHub for {repo}'s releases"))?
+        .body_mut()
+        .read_to_string()?;
+    parse_notes_since(&text, current, latest)
+}
+
+fn parse_notes_since(json: &str, current: &str, latest: &str) -> Result<Vec<crate::news::Notes>> {
+    let v: serde_json::Value = serde_json::from_str(json)?;
+    let mut notes: Vec<crate::news::Notes> = v
+        .as_array()
+        .ok_or_else(|| anyhow!("releases isn't a list"))?
+        .iter()
+        .filter(|r| r["draft"].as_bool() != Some(true) && r["prerelease"].as_bool() != Some(true))
+        .filter_map(|r| {
+            let version = r["tag_name"].as_str()?.trim_start_matches(['v', 'V']);
+            // Plain versions only: a "-rc1" would sort as its release.
+            if !safe_version(version) || version.contains(['-', '+']) {
+                return None;
+            }
+            (is_newer(current, version) && !is_newer(latest, version)).then(|| release_notes(r, version))
+        })
+        .collect();
+    // Newest first.
+    notes.sort_by(|a, b| {
+        use std::cmp::Ordering::*;
+        if is_newer(&b.version, &a.version) {
+            Less
+        } else if is_newer(&a.version, &b.version) {
+            Greater
+        } else {
+            Equal
+        }
+    });
+    notes.dedup_by(|a, b| !is_newer(&a.version, &b.version) && !is_newer(&b.version, &a.version));
+    if notes.is_empty() {
+        bail!("no releases between {current} and {latest}");
+    }
+    Ok(notes)
 }
 
 /// Shared state between the menu and the background update work.
 #[derive(Clone)]
 pub struct Updater {
     status: Arc<Mutex<Status>>,
+    /// The last update found, kept while it downloads and installs.
+    offered: Arc<Mutex<Option<Release>>>,
     repo: String,
     exe_dir: PathBuf,
 }
@@ -168,6 +244,7 @@ impl Updater {
     pub fn new(enabled: bool, repo: &str, exe_dir: &Path) -> Updater {
         let u = Updater {
             status: Arc::new(Mutex::new(if enabled { Status::Checking } else { Status::Off })),
+            offered: Arc::default(),
             repo: repo.to_string(),
             exe_dir: exe_dir.to_path_buf(),
         };
@@ -175,6 +252,22 @@ impl Updater {
             u.check_with_retries(CHECK_RETRIES);
         }
         u
+    }
+
+    /// The GitHub repository updates come from ("owner/name").
+    pub fn repo(&self) -> &str {
+        &self.repo
+    }
+
+    /// The last update found (still there while it downloads and installs).
+    pub fn offered(&self) -> Option<Release> {
+        self.offered.lock().ok().and_then(|o| o.clone())
+    }
+
+    fn offer(&self, r: &Release) {
+        if let Ok(mut o) = self.offered.lock() {
+            *o = Some(r.clone());
+        }
     }
 
     pub fn status(&self) -> Status {
@@ -213,7 +306,23 @@ impl Updater {
                 let s = match latest_release(&me.repo) {
                     Ok(r) if is_newer(env!("CARGO_PKG_VERSION"), &r.version) => {
                         log::info!("Update available: {} (running {})", r.version, env!("CARGO_PKG_VERSION"));
-                        Status::Available(r)
+                        me.offer(&r);
+                        me.set(Status::Available(r.clone()));
+                        // Then the notes of any versions skipped too (until
+                        // they come, or if they can't, the latest's own).
+                        match notes_since(&me.repo, env!("CARGO_PKG_VERSION"), &r.version) {
+                            Ok(notes) => {
+                                let r = Release { notes: Arc::new(notes), ..r };
+                                me.offer(&r);
+                                if let Ok(mut g) = me.status.lock() {
+                                    if matches!(&*g, Status::Available(a) if a.version == r.version) {
+                                        *g = Status::Available(r);
+                                    }
+                                }
+                            }
+                            Err(e) => log::warn!("Reading the notes of the releases since this one: {e:#}"),
+                        }
+                        return;
                     }
                     Ok(_) => Status::UpToDate,
                     Err(e) => {
@@ -603,6 +712,18 @@ mod tests {
         .unwrap();
         assert_eq!((r.version.as_str(), r.sha256.as_deref(), r.size), ("0.2.14", Some("abcd"), 123));
         assert!(parse_release(r#"{"tag_name":"v1","assets":[]}"#).is_err());
+        let r = parse_release(r####"{"tag_name":"v1.2.0","published_at":"2026-12-09T10:00:00Z","body":"### Added\n- X\n","assets":[{"name":"a-windows-x64.zip"}]}"####).unwrap();
+        assert_eq!(*r.notes, vec![crate::news::Notes { version: "1.2.0".into(), date: "2026-12-09".into(), body: "### Added\n- X".into() }]);
+    }
+
+    #[test]
+    fn notes_of_the_versions_in_between() {
+        let json = r#"[{"tag_name":"v0.5.0","body":"c"},{"tag_name":"v0.6.0","body":"pre","prerelease":true},{"tag_name":"v0.4.13","body":"b"},
+            {"tag_name":"v0.4.12","body":"a"},{"tag_name":"v0.5.1","body":"draft","draft":true},
+            {"tag_name":"v0.5.0-rc1","body":"rc"},{"tag_name":"0.5.0","body":"again"}]"#;
+        let n = parse_notes_since(json, "0.4.12", "0.5.0").unwrap();
+        assert_eq!(n.iter().map(|n| (n.version.as_str(), n.body.as_str())).collect::<Vec<_>>(), [("0.5.0", "c"), ("0.4.13", "b")]);
+        assert!(parse_notes_since(json, "0.5.0", "0.5.0").is_err());
     }
 
     #[test]

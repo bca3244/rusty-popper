@@ -24,6 +24,7 @@ mod library;
 mod logging;
 mod menu;
 mod mpv;
+mod news;
 mod overlay;
 mod perf;
 mod reload;
@@ -545,6 +546,7 @@ fn run() -> Result<()> {
         notice: settings.problem_notice().map(|m| (m, now)),
         updater: updater::Updater::new(settings.update.check, &settings.update.repo, &exe_dir()),
         update_confirmed: false,
+        whats_new: None,
         sounds: sfx::Sounds::load(
             &settings.sound.dir.clone().unwrap_or_else(|| popper.join("PUPVideos").join("PinUpMenu").join("PuPSounds")),
             settings.sound.enabled,
@@ -1095,6 +1097,9 @@ enum MenuKind {
     Layout,
     /// Options → DOF: on/off and its Rate Cap.
     Dof,
+    /// Options → Install Update: what's new in the update, then Install
+    /// Update (highlighted) and Back.
+    WhatsNew,
 }
 
 struct ExitMenu {
@@ -1136,6 +1141,8 @@ struct App {
     updater: updater::Updater,
     /// Whether a fresh update has been confirmed as working (or there was none).
     update_confirmed: bool,
+    /// The update the What's New card shows, and its lines, while it's open.
+    whats_new: Option<(updater::Release, Vec<news::Line>)>,
     /// The games and playlists, as last read from Popper's database.
     lib: Library,
     bindings: input::Bindings,
