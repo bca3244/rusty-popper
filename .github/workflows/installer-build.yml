@@ -77,13 +77,33 @@ jobs:
           "VERSION=$($tag.TrimStart('v'))" >> $env:GITHUB_ENV
           "PAYLOAD=$($exe.DirectoryName)" >> $env:GITHUB_ENV
 
-      - name: Install Inno Setup
+      - name: TEMP find Inno Setup hash
         shell: pwsh
         run: |
-          # A fixed version, so a new Inno Setup can't change the installer
-          # unnoticed. Raise it on purpose now and then.
-          choco install innosetup --version=6.7.1 --allow-downgrade -y --no-progress
-          if ($LASTEXITCODE -ne 0) { throw "choco failed ($LASTEXITCODE)" }
+          $exe = "$env:RUNNER_TEMP\inno-probe.exe"
+          Invoke-WebRequest -Uri https://files.jrsoftware.org/is/6/innosetup-6.7.1.exe -OutFile $exe
+          "OFFICIAL SHA256: " + (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          Get-AuthenticodeSignature $exe | Format-List Status, StatusMessage, @{n='Signer';e={$_.SignerCertificate.Subject}}
+          Invoke-WebRequest -Uri https://community.chocolatey.org/api/v2/package/InnoSetup/6.7.1 -OutFile "$env:RUNNER_TEMP\inno.zip"
+          Expand-Archive "$env:RUNNER_TEMP\inno.zip" "$env:RUNNER_TEMP\innopkg"
+          Get-ChildItem "$env:RUNNER_TEMP\innopkg\tools" | ForEach-Object { "== $($_.Name)"; Get-Content $_.FullName }
+
+      - name: Install Inno Setup
+        shell: pwsh
+        env:
+          # A fixed version, checked against its SHA-256 (from the author's
+          # site, matching Chocolatey's package), so neither a new Inno Setup
+          # nor a changed download can alter the installer unnoticed. Raise
+          # both on purpose now and then.
+          INNO_URL: https://files.jrsoftware.org/is/6/innosetup-6.7.1.exe
+          INNO_SHA256: PENDING
+        run: |
+          $exe = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest -Uri $env:INNO_URL -OutFile $exe
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $env:INNO_SHA256) { throw "Inno Setup download has SHA-256 $hash, expected $env:INNO_SHA256" }
+          $p = Start-Process $exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/ALLUSERS' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Inno Setup install failed ($($p.ExitCode))" }
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { throw "ISCC not found at $iscc" }
           "ISCC=$iscc" >> $env:GITHUB_ENV

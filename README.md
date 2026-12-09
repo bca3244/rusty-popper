@@ -121,7 +121,7 @@ Rusty Popper uses the buttons you set up in **Popper's controller setup**, so yo
 
 - The address is `http://<cabinet's IP>:8642/`. The port stays the same (change it with `port` under `[remote]`). To keep the IP the same too, give the cabinet a fixed address (a DHCP reservation) in your router. Rusty Popper finds its own address, and you can set the one the QR code shows with `address`.
 - Run `Allow-RustyPopperRemote.ps1` once (right-click, *Run with PowerShell*) so Windows Firewall lets phones in. Otherwise Windows may ask the first time, and the question can be hidden behind the cabinet's screens.
-- Only devices on your local network get an answer, including Tailscale and other VPN addresses in `100.64.0.0/10`. Open it by the IP, by the cabinet's computer name (`http://<computer-name>:8642/`), or by that name with your router's domain (`<computer-name>.fritz.box`, `.lan`, `.home` and so on). Other web sites can't read its answers or send it commands.
+- Only devices on your local network get an answer, including Tailscale and other VPN addresses in `100.64.0.0/10` when they reach the cabinet on its own VPN address in that range (not when your internet provider's carrier-grade NAT uses the same range). Open it by the IP, by the cabinet's computer name (`http://<computer-name>:8642/`), or by that name with your router's domain (`<computer-name>.fritz.box`, `.lan`, `.home` and so on). Other web sites can't read its answers or send it commands.
 - For a PIN, set `pin` (letters and digits) under `[remote]`; the QR code includes it. The PIN keeps housemates and guests out. It isn't encryption: the page is plain HTTP on your home network and the PIN is in its address. **Never forward port 8642 from your router** to reach the remote from the internet.
 - If Options shows `localhost` as the address, Rusty Popper couldn't work out its address (a network with no internet route, say): set `address` under `[remote]`.
 
@@ -192,7 +192,7 @@ Nothing else of Popper's is changed. Rusty Popper notices when the database chan
 - **A game launches but Rusty Popper doesn't come back:** a helper program from the emulator's folder may still be running. Add it to `ignore_processes` under `[launch]`.
 - **Buttons do the wrong thing:** they come from Popper's controller setup, so fix them there (PinUP Popper Setup → Controller Setup). Keyboard keys follow your keyboard layout (AZERTY, QWERTZ...); a key Rusty Popper doesn't know is named in the log.
 - **Exit doesn't close a stuck table:** if the emulator runs as administrator, Rusty Popper (a normal program) isn't allowed to end it. See [Known limitations](#known-limitations).
-- **The phone remote page doesn't open:** check that `Allow-RustyPopperRemote.ps1` was run, that the phone is on the same network (not a guest network), and, with a VPN on the cabinet, set `address` under `[remote]` to the cabinet's home-network IP.
+- **The phone remote page doesn't open:** check that `Allow-RustyPopperRemote.ps1` was run, that Windows treats the cabinet's network as *Private* (the firewall rule doesn't open the remote on *Public* networks), that the phone is on the same network (not a guest network), and, with a VPN on the cabinet, set `address` under `[remote]` to the cabinet's home-network IP.
 
 Still stuck? [Report a bug](https://github.com/bca3244/rusty-popper/issues/new?template=bug_report.yml) with your `rusty-popper.log`. What changed in each version is in the [changelog](CHANGELOG.md).
 

@@ -221,12 +221,19 @@ impl Script {
     }
 }
 
+/// `timeout` in milliseconds for a Win32 wait: capped just under INFINITE
+/// (u32::MAX), so a long timeout neither wraps nor waits forever.
+#[cfg(any(windows, test))]
+fn wait_ms(timeout: Duration) -> u32 {
+    timeout.as_millis().min(u32::MAX as u128 - 1) as u32
+}
+
 /// Sleeps up to `timeout`, waking early when `child` exits.
 fn wait_for_child(child: &Child, timeout: Duration) {
     #[cfg(windows)]
     {
         use std::os::windows::io::AsRawHandle;
-        unsafe { windows_sys::Win32::System::Threading::WaitForSingleObject(child.as_raw_handle(), timeout.as_millis() as u32) };
+        unsafe { windows_sys::Win32::System::Threading::WaitForSingleObject(child.as_raw_handle(), wait_ms(timeout)) };
     }
     #[cfg(not(windows))]
     {
@@ -307,7 +314,7 @@ impl ExitWatch {
             use windows_sys::Win32::System::Threading::WaitForMultipleObjects;
             // At most 64 handles in one wait; more than that is no game.
             let hs: Vec<_> = self.handles.iter().take(64).map(|&(_, h)| h).collect();
-            unsafe { WaitForMultipleObjects(hs.len() as u32, hs.as_ptr(), 0, timeout.as_millis() as u32) };
+            unsafe { WaitForMultipleObjects(hs.len() as u32, hs.as_ptr(), 0, wait_ms(timeout)) };
             return;
         }
         std::thread::sleep(timeout);
@@ -787,12 +794,13 @@ impl LaunchJob {
 
     /// Fills `[TOKEN]` placeholders (case-insensitive); unknown tokens are left as-is.
     pub fn fill(&self, script: &str) -> String {
-        self.fill_noting(script, &mut Vec::new())
+        self.fill_noting(script, &mut Vec::new(), false)
     }
 
     /// Like [`fill`](Self::fill), also collecting bracketed names that look
     /// like Popper tokens (capitals, digits, `_`, `?`) but aren't known.
-    fn fill_noting(&self, script: &str, unknown: &mut Vec<String>) -> String {
+    /// With `for_batch`, values are escaped for a .bat file (see `batch_escape`).
+    fn fill_noting(&self, script: &str, unknown: &mut Vec<String>, for_batch: bool) -> String {
         let tokens = self.tokens();
         let mut out = String::with_capacity(script.len());
         let mut rest = script;
@@ -803,6 +811,7 @@ impl LaunchJob {
                 Some(close) => {
                     let name = &after[..close];
                     match tokens.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)) {
+                        Some((_, v)) if for_batch => out.push_str(&batch_escape(v)),
                         Some((_, v)) => out.push_str(v),
                         None => {
                             let token_like = name.len() >= 3
@@ -832,7 +841,7 @@ impl LaunchJob {
     /// file in the OEM code page and mangles accented file names).
     fn batch_body(&self, label: &str, script: &str) -> String {
         let mut unknown = Vec::new();
-        let filled = self.fill_noting(script, &mut unknown);
+        let filled = self.fill_noting(script, &mut unknown, true);
         if !unknown.is_empty() {
             log::warn!("{label} script for {} uses tokens Rusty Popper doesn't fill: [{}]", self.emulator.name, unknown.join("], ["));
         }
@@ -1003,6 +1012,15 @@ impl LaunchJob {
     }
 }
 
+/// A token's value as it must appear in a .bat file to come out unchanged:
+/// cmd reads `%` there as the start of a variable (`100% Pinball.vpx` would
+/// lose its `%`, `%PATH%.vpx` would become the PATH), so it is doubled.
+/// Other special characters (`&`, `^`, `|`, ...) are left alone: escaping them
+/// would break the usual quoted use (`"[GAMEFULLNAME]"`), where they're safe.
+fn batch_escape(value: &str) -> String {
+    value.replace('%', "%%")
+}
+
 /// Writes `body` to a temp .bat and starts it hidden in `cwd`.
 fn start_bat(label: &'static str, body: &str, cwd: &Path) -> Result<Script> {
     let seq = BAT_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -1037,6 +1055,7 @@ fn global_batch_body(popper_dir: &Path, script: &str) -> String {
     if !start_dir.ends_with('\\') {
         start_dir.push('\\');
     }
+    let start_dir = batch_escape(&start_dir);
     let mut out = String::with_capacity(script.len());
     let mut rest = script;
     while let Some(at) = rest.to_ascii_lowercase().find("[startdir]") {
@@ -1161,7 +1180,7 @@ mod tests {
     fn fills_tokens_case_insensitively_and_keeps_unknown_ones() {
         let j = job();
         let mut unknown = Vec::new();
-        let out = j.fill_noting(r#"cd /d "[DIREMU]" & START "" x.exe "[gamename]" [GAMEEXT] [Rom] [ALTEXE]|[STARTDIR]x [NOPE] [a] [open"#, &mut unknown);
+        let out = j.fill_noting(r#"cd /d "[DIREMU]" & START "" x.exe "[gamename]" [GAMEEXT] [Rom] [ALTEXE]|[STARTDIR]x [NOPE] [a] [open"#, &mut unknown, false);
         assert_eq!(out, r#"cd /d "C:\vPinball\VisualPinball" & START "" x.exe "Attack from Mars" .vpx afm_113b |C:\vPinball\PinUPSystem\x [NOPE] [a] [open"#);
         assert_eq!(unknown, ["NOPE"]);
         assert_eq!(j.fill("[GAMENAME][GAMEEXT]"), "Attack from Mars.vpx");
@@ -1182,6 +1201,24 @@ mod tests {
         assert_eq!(j.batch_body("launch", "echo [ROM]\necho b\r\n"), "echo afm_113b\r\necho b\r\n");
         j.game.rom = Some("café".into());
         assert_eq!(j.batch_body("launch", "echo [ROM]"), "@chcp 65001 >nul\r\necho café");
+    }
+
+    #[test]
+    fn wait_timeouts_never_wrap_or_mean_forever() {
+        assert_eq!(wait_ms(Duration::from_millis(250)), 250);
+        assert_eq!(wait_ms(Duration::from_secs(60 * 24 * 3600)), u32::MAX - 1);
+    }
+
+    #[test]
+    fn percent_signs_in_values_survive_cmd() {
+        let mut j = job();
+        j.game.file_name = "100% %PATH% Pinball.vpx".into();
+        // The script's own % (its variables) are kept; the value's are doubled.
+        assert_eq!(j.batch_body("launch", "echo %CD% \"[GAMENAME]\""), "echo %CD% \"100%% %%PATH%% Pinball\"");
+        // The log shows the plain value.
+        assert_eq!(j.fill("[GAMENAME]"), "100% %PATH% Pinball");
+        let body = global_batch_body(Path::new(r"C:\50%off"), "cd [STARTDIR]");
+        assert_eq!(body, "cd C:\\50%%off\\");
     }
 
     #[test]
