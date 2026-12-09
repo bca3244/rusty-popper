@@ -487,11 +487,13 @@ impl App {
                 Checking | Downloading { .. } | Staged { .. } | Restarting(_) => "",
                 _ => "check",
             },
+            // Kept while it downloads and installs.
             update_notes: match &status {
                 Available(r) => r.notes.clone(),
-                _ => Vec::new(),
+                Downloading { .. } | Staged { .. } | Restarting(_) => self.updater.offered().map(|r| r.notes).unwrap_or_default(),
+                _ => Default::default(),
             },
-            releases_url: format!("https://github.com/{}/releases", self.updater.repo()),
+            releases_url: if updater::valid_repo(self.updater.repo()) { format!("https://github.com/{}/releases", self.updater.repo()) } else { String::new() },
         }
     }
 
@@ -715,12 +717,20 @@ impl App {
                         }
                         // An update shows what's new first; Install Update is on that card.
                         (MenuKind::Options, UPDATE_ROW) if matches!(self.updater.status(), updater::Status::Available(_)) => {
+                            if let updater::Status::Available(rel) = self.updater.status() {
+                                let lines = news::lines(&rel.notes);
+                                self.whats_new = Some((rel, lines));
+                            }
                             self.menu = Some(ExitMenu { kind: MenuKind::WhatsNew, selected: 0, opened: Instant::now() });
                             return;
                         }
                         (MenuKind::WhatsNew, c) => {
+                            // Only if it's still on offer (the phone may have started it).
+                            let shown = self.whats_new.take().map(|(r, _)| r.version);
                             if let (0, updater::Status::Available(rel)) = (c, self.updater.status()) {
-                                self.updater.download(rel);
+                                if shown.as_deref() == Some(rel.version.as_str()) {
+                                    self.updater.download(rel);
+                                }
                             }
                             self.menu = Some(ExitMenu { kind: MenuKind::Options, selected: UPDATE_ROW, opened: Instant::now() });
                             return;

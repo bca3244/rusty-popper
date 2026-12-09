@@ -362,7 +362,7 @@ function md(text) {
   for (const raw of String(text || "").replace(/^\uFEFF/, "").split(/\r?\n/)) {
     const l = raw.trim();
     if (!l || l.startsWith("## [")) { list = null; continue; }
-    if (l.startsWith("#")) { list = null; out.push("<h3>" + inline(l.replace(/^#+\s*/, "")) + "</h3>"); }
+    if (/^#{1,6} /.test(l)) { list = null; out.push("<h3>" + inline(l.replace(/^#+\s*/, "")) + "</h3>"); }
     else if (/^[-*] /.test(l)) { if (!list) { list = []; out.push(list); } list.push(inline(l.slice(2))); }
     else if (list && /^\s/.test(raw)) list[list.length - 1] += " " + inline(l);
     else { list = null; out.push("<p>" + inline(l) + "</p>"); }
@@ -385,7 +385,7 @@ async function loadNews() {
   try {
     const r = await fetch("/api/news" + q, { cache: "no-store", signal: within(4000) });
     if (!r.ok) { list.textContent = await r.text(); return; }
-    const n = await r.json(), installed = $("ver").textContent.slice(1);
+    const n = await r.json(), installed = n.installed;
     list.replaceChildren(
       ...n.update.map((u) => notesCard("Version " + u.version + " · New Update", u.date, u.body)),
       ...n.versions.map((v) => notesCard("Version " + v.version + (v.version === installed ? " · Installed" : ""), v.date, v.body)));

@@ -816,6 +816,7 @@ pub struct MenuView<'a> {
 
 /// A wrapped line of a What's New card: where it sits below the notes' top,
 /// and how it's drawn.
+#[derive(Clone)]
 struct NoteRow {
     x: f32,
     y: f32,
@@ -831,6 +832,25 @@ struct NoteRow {
 /// that don't fit are cut, with a last line saying where to read them all.
 /// Returns the rows and their height.
 fn wrap_notes(cv: &mut Cv, notes: &[crate::news::Line], width: f32, room: f32, fonts: &Fonts) -> (Vec<NoteRow>, f32) {
+    // Laid out once: the card is drawn every frame while it's open.
+    thread_local! {
+        static LAID_OUT: RefCell<Option<(u64, Vec<NoteRow>, f32)>> = const { RefCell::new(None) };
+    }
+    let key = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (notes, width.to_bits(), room.to_bits(), fonts.body, fonts.display, fonts.mono).hash(&mut h);
+        h.finish()
+    };
+    if let Some(hit) = LAID_OUT.with_borrow(|c| c.as_ref().filter(|c| c.0 == key).map(|c| (c.1.clone(), c.2))) {
+        return hit;
+    }
+    let out = lay_out_notes(cv, notes, width, room, fonts);
+    LAID_OUT.set(Some((key, out.0.clone(), out.1)));
+    out
+}
+
+fn lay_out_notes(cv: &mut Cv, notes: &[crate::news::Line], width: f32, room: f32, fonts: &Fonts) -> (Vec<NoteRow>, f32) {
     use crate::news::Line;
     const BULLET_INDENT: f32 = 34.0;
     let text_c = Color::rgbaf(0.88, 0.9, 0.95, 0.92);
@@ -843,6 +863,19 @@ fn wrap_notes(cv: &mut Cv, notes: &[crate::news::Line], width: f32, room: f32, f
         let fits = |cv: &mut Cv, s: &str| cv.measure_text(0.0, 0.0, s, &paint).map_or(true, |m| m.width() <= width - x);
         let mut line = String::new();
         for word in text.split_whitespace() {
+            // A word wider than the column (a bare link) is broken up.
+            let mut word = word.to_string();
+            while line.is_empty() && word.chars().count() > 1 && !fits(cv, &word) {
+                let mut cut = word.chars().count() - 1;
+                while cut > 1 && !fits(cv, &word.chars().take(cut).collect::<String>()) {
+                    cut -= 1;
+                }
+                let rest = word.chars().skip(cut).collect::<String>();
+                rows.push(NoteRow { x, y: *y, text: word.chars().take(cut).collect(), font, size, color, item });
+                *y += size * 1.3;
+                word = rest;
+            }
+            let word = word.as_str();
             let candidate = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
             if line.is_empty() || fits(cv, &candidate) {
                 line = candidate;

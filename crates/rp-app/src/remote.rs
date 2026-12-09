@@ -160,7 +160,7 @@ pub struct SettingsView {
     /// What's new in the update on offer (none when there isn't one), for
     /// the What's New page.
     #[serde(skip)]
-    pub update_notes: Vec<crate::news::Notes>,
+    pub update_notes: Arc<Vec<crate::news::Notes>>,
     /// The page listing every release.
     #[serde(skip)]
     pub releases_url: String,
@@ -756,13 +756,14 @@ const NEWS_VERSIONS: usize = 10;
 /// version's and the ones before it, newest first.
 fn news(shared: &Shared) -> Response {
     #[derive(Serialize)]
-    struct News {
-        update: Vec<crate::news::Notes>,
+    struct News<'a> {
+        update: &'a [crate::news::Notes],
         versions: Vec<crate::news::Notes>,
         releases: String,
+        installed: &'static str,
     }
     let (update, releases) = shared.settings.lock().map(|s| (s.update_notes.clone(), s.releases_url.clone())).unwrap_or_default();
-    let body = News { update, versions: crate::news::changelog(NEWS_VERSIONS), releases };
+    let body = News { update: &update, versions: crate::news::changelog(NEWS_VERSIONS), releases, installed: env!("CARGO_PKG_VERSION") };
     respond(200, "application/json", serde_json::to_vec(&body).unwrap_or_default())
 }
 

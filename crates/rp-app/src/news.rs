@@ -46,7 +46,7 @@ fn sections(text: &str) -> Vec<Notes> {
 }
 
 /// A line of the cabinet's card, before wrapping.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Hash)]
 pub enum Line {
     /// "v0.4.13", when the card holds more than one version.
     Version(String),
@@ -68,7 +68,8 @@ pub fn lines(notes: &[Notes]) -> Vec<Line> {
             if l.is_empty() || l.starts_with("## [") {
                 continue;
             }
-            if l.starts_with('#') {
+            let hashes = l.chars().take_while(|&c| c == '#').count();
+            if (1..=6).contains(&hashes) && l[hashes..].starts_with(' ') {
                 out.push(Line::Heading(plain(l.trim_start_matches('#').trim())));
             } else if let Some(b) = l.strip_prefix("- ").or_else(|| l.strip_prefix("* ")) {
                 out.push(Line::Bullet(plain(b)));
