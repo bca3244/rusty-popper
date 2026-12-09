@@ -24,6 +24,7 @@ mod library;
 mod logging;
 mod menu;
 mod mpv;
+mod news;
 mod overlay;
 mod perf;
 mod reload;
@@ -1095,6 +1096,9 @@ enum MenuKind {
     Layout,
     /// Options → DOF: on/off and its Rate Cap.
     Dof,
+    /// Options → Install Update: what's new in the update, then Install
+    /// Update (highlighted) and Back.
+    WhatsNew,
 }
 
 struct ExitMenu {

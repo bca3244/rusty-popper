@@ -810,6 +810,97 @@ pub struct MenuView<'a> {
     pub options: &'a [&'a str],
     pub selected: usize,
     pub t: f32,
+    /// What's new in an update, shown between the title and the rows.
+    pub notes: &'a [crate::news::Line],
+}
+
+/// A wrapped line of a What's New card: where it sits below the notes' top,
+/// and how it's drawn.
+struct NoteRow {
+    x: f32,
+    y: f32,
+    text: String,
+    font: FontId,
+    size: f32,
+    color: Color,
+    /// Which note it belongs to (a bullet's dot and lines share one).
+    item: usize,
+}
+
+/// Lays `notes` out in a column `width` wide, at most `room` tall; notes
+/// that don't fit are cut, with a last line saying where to read them all.
+/// Returns the rows and their height.
+fn wrap_notes(cv: &mut Cv, notes: &[crate::news::Line], width: f32, room: f32, fonts: &Fonts) -> (Vec<NoteRow>, f32) {
+    use crate::news::Line;
+    const BULLET_INDENT: f32 = 34.0;
+    let text_c = Color::rgbaf(0.88, 0.9, 0.95, 0.92);
+    let copper = Color::rgbaf(0.82, 0.54, 0.31, 1.0);
+    let accent = Color::rgbaf(0.325, 0.827, 1.0, 0.9);
+    let mut rows = Vec::new();
+    let mut y = 0.0f32;
+    let wrap = |cv: &mut Cv, rows: &mut Vec<NoteRow>, y: &mut f32, item: usize, x: f32, text: &str, font: FontId, size: f32, color: Color| {
+        let paint = Paint::color(color).with_font(&font_chain(font)).with_font_size(size);
+        let fits = |cv: &mut Cv, s: &str| cv.measure_text(0.0, 0.0, s, &paint).map_or(true, |m| m.width() <= width - x);
+        let mut line = String::new();
+        for word in text.split_whitespace() {
+            let candidate = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+            if line.is_empty() || fits(cv, &candidate) {
+                line = candidate;
+            } else {
+                rows.push(NoteRow { x, y: *y, text: std::mem::replace(&mut line, word.to_string()), font, size, color, item });
+                *y += size * 1.3;
+            }
+        }
+        if !line.is_empty() {
+            rows.push(NoteRow { x, y: *y, text: line, font, size, color, item });
+            *y += size * 1.3;
+        }
+    };
+    for (i, line) in notes.iter().enumerate() {
+        match line {
+            Line::Version(v) => {
+                if i > 0 {
+                    y += 22.0;
+                }
+                wrap(cv, &mut rows, &mut y, i, 0.0, v, fonts.display, 34.0, copper);
+            }
+            Line::Heading(h) => {
+                if i > 0 {
+                    y += 10.0;
+                }
+                wrap(cv, &mut rows, &mut y, i, 0.0, &h.to_uppercase(), fonts.mono, 22.0, accent);
+                y += 2.0;
+            }
+            Line::Bullet(b) => {
+                rows.push(NoteRow { x: 8.0, y, text: "\u{2022}".into(), font: fonts.body, size: 27.0, color: copper, item: i });
+                wrap(cv, &mut rows, &mut y, i, BULLET_INDENT, b, fonts.body, 27.0, text_c);
+                y += 6.0;
+            }
+            Line::Text(t) => {
+                wrap(cv, &mut rows, &mut y, i, 0.0, t, fonts.body, 27.0, text_c);
+                y += 6.0;
+            }
+        }
+    }
+    if y > room {
+        // Cut whole notes until the line below fits, and never end on a
+        // version or heading with nothing under it.
+        let more_h = 27.0 * 1.3 + 12.0;
+        let fit = rows.iter().take_while(|r| r.y + r.size * 1.3 <= room - more_h).count();
+        let cut = rows.get(fit).map(|r| r.item);
+        rows.truncate(fit);
+        while let Some(r) = rows.last() {
+            if Some(r.item) == cut || matches!(notes[r.item], Line::Version(_) | Line::Heading(_)) {
+                rows.pop();
+            } else {
+                break;
+            }
+        }
+        y = rows.last().map_or(0.0, |r| r.y + r.size * 1.3) + 12.0;
+        rows.push(NoteRow { x: 0.0, y, text: "More on the phone remote: Settings \u{2192} What's New".into(), font: fonts.body, size: 25.0, color: Color::rgbaf(0.88, 0.9, 0.95, 0.6), item: notes.len() });
+        y += 25.0 * 1.3;
+    }
+    (rows, y)
 }
 
 /// Height of one menu row: 96 when the panel fits, smaller when the screen is
@@ -830,8 +921,17 @@ pub fn draw_menu(cv: &mut Cv, w: f32, h: f32, m: &MenuView, fonts: &Fonts) {
 
     // Rows shrink to fit a short (landscape) screen; a portrait playfield has room.
     let row_h = menu_row_height(m.options.len(), dh);
-    let pw = (vw - 160.0).min(820.0);
-    let ph = 150.0 + m.options.len() as f32 * row_h + 40.0;
+    // A What's New card is wider, with the notes between title and rows.
+    let pw = if m.notes.is_empty() { (vw - 160.0).min(820.0) } else { (vw - 80.0).min(1000.0) };
+    let notes_x = 56.0;
+    let (notes, notes_h) = if m.notes.is_empty() {
+        (Vec::new(), 0.0)
+    } else {
+        let room = dh - 80.0 - 150.0 - m.options.len() as f32 * row_h - 40.0 - 30.0;
+        let (rows, h) = wrap_notes(cv, m.notes, pw - 2.0 * notes_x, room, fonts);
+        (rows, h + 30.0)
+    };
+    let ph = 150.0 + notes_h + m.options.len() as f32 * row_h + 40.0;
     let (px, py) = ((vw - pw) / 2.0, (dh - ph) / 2.0 + (1.0 - a) * 40.0);
     let mut p = Path::new();
     p.rounded_rect(px, py, pw, ph, 28.0);
@@ -840,13 +940,26 @@ pub fn draw_menu(cv: &mut Cv, w: f32, h: f32, m: &MenuView, fonts: &Fonts) {
 
     // The text comes from pictures (see `textcache`) that slide and fade with the panel.
     let mut cache = fonts.text.borrow_mut();
+    // A long title (What's New in v...) shrinks to fit the panel.
+    let probe = Paint::color(Color::white()).with_font(&font_chain(fonts.display)).with_font_size(64.0);
+    let title_w = cv.measure_text(0.0, 0.0, m.title, &probe).map_or(0.0, |t| t.width());
+    let title_size = if title_w > pw - 80.0 { 64.0 * (pw - 80.0) / title_w } else { 64.0 };
     let mut title = Group::new(vw / 2.0, py);
-    title.text(vw / 2.0, py + 104.0, m.title, fonts.display, 64.0, Color::rgbaf(0.9, 0.92, 0.96, 1.0), Align::Center, Baseline::Alphabetic);
+    title.text(vw / 2.0, py + 104.0, m.title, fonts.display, title_size, Color::rgbaf(0.9, 0.92, 0.96, 1.0), Align::Center, Baseline::Alphabetic);
     cache.draw(cv, ("menu title", 0), &title, 0.0, 0.0, a, 1.0);
+
+    if !notes.is_empty() {
+        let (nx, ny) = (px + notes_x, py + 150.0);
+        let mut g = Group::new(nx, ny);
+        for r in &notes {
+            g.text(nx + r.x, ny + r.y, r.text.as_str(), r.font, r.size, r.color, Align::Left, Baseline::Top);
+        }
+        cache.draw(cv, ("menu notes", 0), &g, 0.0, 0.0, a, 1.0);
+    }
 
     let accent = Color::rgbaf(0.325, 0.827, 1.0, a);
     for (i, opt) in m.options.iter().enumerate() {
-        let y = py + 150.0 + i as f32 * row_h;
+        let y = py + 150.0 + notes_h + i as f32 * row_h;
         let sel = i == m.selected;
         if sel {
             let mut p = Path::new();

@@ -322,7 +322,20 @@ impl App {
             Some(MenuKind::Attract) => self.attract_labels(),
             Some(MenuKind::Dof) => self.dof_labels(),
             Some(MenuKind::Options) => self.option_labels(),
+            Some(MenuKind::WhatsNew) => vec![
+                match &self.updater.status() {
+                    updater::Status::Available(r) => format!("Install Update v{}", r.version),
+                    _ => "Install Update".to_string(),
+                },
+                "Back".to_string(),
+            ],
             Some(MenuKind::Exit | MenuKind::Confirm(_)) | None => Vec::new(),
+        };
+        // The update's notes, for its What's New card.
+        let (news_title, news) = match (self.menu.as_ref().map(|m| m.kind), self.updater.status()) {
+            (Some(MenuKind::WhatsNew), updater::Status::Available(r)) => (format!("What's New in v{}", r.version), news::lines(&r.notes)),
+            (Some(MenuKind::WhatsNew), _) => ("What's New".to_string(), Vec::new()),
+            _ => (String::new(), Vec::new()),
         };
         let ui_rotation = self.ui_rotation();
         // Menu, letter and card animations all finish within a second of the
@@ -564,7 +577,7 @@ impl App {
             let names: Vec<&str> = match menu.kind {
                 MenuKind::Exit => EXIT_MENU.to_vec(),
                 MenuKind::Confirm(row) => vec![EXIT_MENU[row], "Back"],
-                MenuKind::Options | MenuKind::Attract | MenuKind::Sound | MenuKind::Layout | MenuKind::Dof => option_labels.iter().map(String::as_str).collect(),
+                MenuKind::Options | MenuKind::Attract | MenuKind::Sound | MenuKind::Layout | MenuKind::Dof | MenuKind::WhatsNew => option_labels.iter().map(String::as_str).collect(),
             };
             let title = match menu.kind {
                 MenuKind::Exit => "Exit",
@@ -576,8 +589,9 @@ impl App {
                 MenuKind::Sound => "Sound",
                 MenuKind::Layout => "Layout",
                 MenuKind::Dof => "DOF",
+                MenuKind::WhatsNew => &news_title,
             };
-            let view = wheel::MenuView { title, options: &names, selected: menu.selected, t: menu.opened.elapsed().as_secs_f32() };
+            let view = wheel::MenuView { title, options: &names, selected: menu.selected, t: menu.opened.elapsed().as_secs_f32(), notes: &news };
             wheel::draw_menu(&mut g.canvas, lw, lh, &view, &g.fonts);
         }
         if let Some(card) = self.card.as_ref().filter(|c| c.out == 0) {

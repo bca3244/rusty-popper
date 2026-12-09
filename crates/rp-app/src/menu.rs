@@ -487,6 +487,11 @@ impl App {
                 Checking | Downloading { .. } | Staged { .. } | Restarting(_) => "",
                 _ => "check",
             },
+            update_notes: match &status {
+                Available(r) => r.notes.clone(),
+                _ => Vec::new(),
+            },
+            releases_url: format!("https://github.com/{}/releases", self.updater.repo()),
         }
     }
 
@@ -636,7 +641,7 @@ impl App {
         if let Some(menu) = self.menu.as_mut() {
             let n = match menu.kind {
                 MenuKind::Exit => EXIT_MENU.len(),
-                MenuKind::Confirm(_) => 2,
+                MenuKind::Confirm(_) | MenuKind::WhatsNew => 2,
                 MenuKind::Options => OPTION_ROWS,
                 MenuKind::Attract => attract_rows.len(),
                 MenuKind::Sound => sound_rows.len(),
@@ -706,6 +711,18 @@ impl App {
                         }
                         (MenuKind::Dof, _) => {
                             self.menu = Some(ExitMenu { kind: MenuKind::Options, selected: DOF_ROW, opened: Instant::now() });
+                            return;
+                        }
+                        // An update shows what's new first; Install Update is on that card.
+                        (MenuKind::Options, UPDATE_ROW) if matches!(self.updater.status(), updater::Status::Available(_)) => {
+                            self.menu = Some(ExitMenu { kind: MenuKind::WhatsNew, selected: 0, opened: Instant::now() });
+                            return;
+                        }
+                        (MenuKind::WhatsNew, c) => {
+                            if let (0, updater::Status::Available(rel)) = (c, self.updater.status()) {
+                                self.updater.download(rel);
+                            }
+                            self.menu = Some(ExitMenu { kind: MenuKind::Options, selected: UPDATE_ROW, opened: Instant::now() });
                             return;
                         }
                         (MenuKind::Options, c) if c < OPTION_ROWS - 1 => {
