@@ -2,6 +2,13 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.16] - 2026-12-09
+
+### Security
+- **Signed build provenance:** each release's zip, installer and `rusty-popper.exe` now come with a GitHub attestation proving they were built by this repository's Release workflow from the tagged commit. To check a download: `gh attestation verify RustyPopper-Setup.exe --repo bca3244/rusty-popper`.
+- **Dependency audit:** a new Audit workflow checks `Cargo.lock` against the RustSec advisory database (cargo-deny) whenever dependencies change and once a week.
+- Dependabot now waits 7 days before proposing a new crate or Action version, and CI jobs have time limits and cancel superseded pull request runs. Nothing in the app itself changed.
+
 ## [0.4.15] - 2026-12-09
 
 ### Fixed

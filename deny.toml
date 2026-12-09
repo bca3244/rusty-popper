@@ -1,0 +1,24 @@
+# cargo-deny config for the Audit workflow (.github/workflows/audit.yml).
+# Licenses are checked at release by cargo-about (about.toml), so only
+# advisories and crate sources are checked here.
+
+[graph]
+# Rusty Popper ships for Windows only.
+targets = ["x86_64-pc-windows-msvc"]
+all-features = true
+
+[advisories]
+# Fail on any RustSec advisory (vulnerable, unmaintained, unsound, yanked)
+# for a crate in Cargo.lock. To accept one on purpose, list its id here with
+# a reason: { id = "RUSTSEC-0000-0000", reason = "..." }
+ignore = [
+    # Unmaintained, not a vulnerability. Only used for local-time stamps in
+    # the log and backup file names; replacing it (jiff or time) is a
+    # separate change.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; only formats local timestamps" },
+]
+
+[sources]
+# Crates come from crates.io only: no git or other registries.
+unknown-registry = "deny"
+unknown-git = "deny"

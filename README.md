@@ -33,7 +33,7 @@ https://github.com/user-attachments/assets/4efe295f-fe16-4aba-af7f-79a80fd171b3
 - **Close PinUP Popper's menu first.** Rusty Popper won't start while `PinUpMenu.exe` is running (it says so on screen), because two menus would fight over the screens and buttons. Setup doesn't offer to start it while Popper's menu is open either.
 - **To leave**, press Exit (or Esc), Start, Start, or press Q to quit at once.
 - **On a desktop PC** rather than a cabinet, the menu takes the keyboard focus back whenever another window gets it, by design, so a cabinet never ends up stuck behind a window. Quit it to use the desktop.
-- **Windows may warn about it.** Rusty Popper isn't code-signed, and it updates itself, ends hung table processes and (if you turn the phone remote on) opens a network port, so SmartScreen or an antivirus may question the installer or the exe. The release files are built by GitHub Actions straight from this repository.
+- **Windows may warn about it.** Rusty Popper isn't code-signed, and it updates itself, ends hung table processes and (if you turn the phone remote on) opens a network port, so SmartScreen or an antivirus may question the installer or the exe. The release files are built by GitHub Actions straight from this repository. You can check that a download came from there: see [Checking a download](#checking-a-download-optional).
 
 ### Tested with
 
@@ -73,6 +73,14 @@ Setup also adds a Start menu entry and an uninstaller under *Settings → Apps*.
    - It finds Popper by itself: the default `C:\vPinball\PinUPSystem` first, then where Windows has PinUpPlayer registered, then the usual install folders on every drive. If it had to search, the folder it found is saved to `rusty-popper.toml` so the next start goes straight there.
    - If it can't start (Popper not found, `libmpv-2.dll` missing), it shows an error screen on the playfield saying why (any button closes it). More detail is in `rusty-popper.log` next to the exe.
 4. **Start it at boot (optional).** Right-click `Enable-RustyPopperStartup.ps1` and choose *Run with PowerShell*. It asks for administrator rights. It creates a "Run Rusty Popper" logon task and disables Popper's own "Run Pinup Popper" task, so only one front end starts. If Popper is started from a shortcut in a Startup folder instead (yours, `%AppData%\Microsoft\Windows\Start Menu\Programs\Startup`, or the all-users one), that shortcut is moved into a `disabled-startup` folder next to the script.
+
+### Checking a download (optional)
+
+Every release file since v0.4.16 (the zip, `RustyPopper-Setup.exe`, and the `rusty-popper.exe` inside the zip) has a signed [build provenance attestation](https://github.com/bca3244/rusty-popper/attestations) showing it was built by this repository's Release workflow from the tagged commit. With the [GitHub CLI](https://cli.github.com/) installed:
+
+```
+gh attestation verify RustyPopper-Setup.exe --repo bca3244/rusty-popper
+```
 
 ### Going back to Popper
 

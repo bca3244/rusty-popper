@@ -7,11 +7,12 @@ name: Release
 #               remapped (no runner or user folders end up in the exe), and the
 #               rusty-popper-vX.Y.Z-windows-x64.zip
 # 3. installer  RustyPopper-Setup.exe from that zip, tested (installer-build.yml)
-# 4. publish    a draft release with both files and the CHANGELOG section,
-#               published only once everything is attached (so it works with
-#               immutable releases)
+# 4. publish    build provenance attestations for the zip, the installer and
+#               the exe, then a draft release with both files and the
+#               CHANGELOG section, published only once everything is attached
+#               (so it works with immutable releases)
 #
-# Only the publish job can write to the repository. Run it by hand (on main)
+# Only the publish job can write to the repository or make attestations. Run it by hand (on main)
 # with a tag to make a release without pushing the tag first, or to retry one
 # that failed before it was published.
 
@@ -47,6 +48,7 @@ env:
 jobs:
   notices:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       # A run by hand from another branch would tag and publish that
       # branch's commit as the latest release.
@@ -75,6 +77,7 @@ jobs:
   build:
     needs: notices
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -220,8 +223,13 @@ jobs:
   publish:
     needs: [build, installer]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
+      # Signed build provenance for the release files (Sigstore, via the
+      # run's OIDC token).
+      id-token: write
+      attestations: write
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -251,6 +259,22 @@ jobs:
           ' CHANGELOG.md > notes.md
           if ! grep -q '[^[:space:]]' notes.md; then echo "no CHANGELOG.md notes for $version"; exit 1; fi
           cat notes.md
+
+      # Proves each file was built by this workflow from this commit. Check a
+      # download with: gh attestation verify <file> --repo bca3244/rusty-popper
+      # Made before publishing, so a release never goes out without them.
+      - name: Take rusty-popper.exe out of the zip
+        run: |
+          set -euo pipefail
+          mkdir -p dist/exe
+          unzip -j "dist/rusty-popper-$TAG-windows-x64.zip" '*/rusty-popper.exe' -d dist/exe
+          sha256sum dist/exe/rusty-popper.exe dist/*.zip dist/RustyPopper-Setup.exe
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/rusty-popper-*-windows-x64.zip
+            dist/RustyPopper-Setup.exe
+            dist/exe/rusty-popper.exe
 
       - name: Publish the release
         run: |

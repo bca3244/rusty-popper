@@ -29,6 +29,7 @@ permissions:
 jobs:
   installer:
     runs-on: windows-latest
+    timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
       ARTIFACT: ${{ inputs.artifact }}
