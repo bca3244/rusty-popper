@@ -80,13 +80,23 @@ jobs:
       - name: TEMP find Inno Setup hash
         shell: pwsh
         run: |
-          $exe = "$env:RUNNER_TEMP\inno-probe.exe"
-          Invoke-WebRequest -Uri https://files.jrsoftware.org/is/6/innosetup-6.7.1.exe -OutFile $exe
-          "OFFICIAL SHA256: " + (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          Get-AuthenticodeSignature $exe | Format-List Status, StatusMessage, @{n='Signer';e={$_.SignerCertificate.Subject}}
+          $ErrorActionPreference = 'Continue'
           Invoke-WebRequest -Uri https://community.chocolatey.org/api/v2/package/InnoSetup/6.7.1 -OutFile "$env:RUNNER_TEMP\inno.zip"
           Expand-Archive "$env:RUNNER_TEMP\inno.zip" "$env:RUNNER_TEMP\innopkg"
-          Get-ChildItem "$env:RUNNER_TEMP\innopkg\tools" | ForEach-Object { "== $($_.Name)"; Get-Content $_.FullName }
+          Get-ChildItem "$env:RUNNER_TEMP\innopkg" -Recurse -File | Where-Object { $_.Extension -in '.ps1','.txt','.nuspec','.md' } | ForEach-Object { "== $($_.FullName)"; Get-Content $_.FullName }
+          $page = (Invoke-WebRequest -Uri https://jrsoftware.org/isdl.php -UseBasicParsing).Content
+          "ISDL LINKS:"; [regex]::Matches($page, 'href="([^"]*innosetup[^"]*\.exe)"') | ForEach-Object { $_.Groups[1].Value }
+          foreach ($u in 'https://files.jrsoftware.org/is/6/innosetup-6.7.1.exe', 'https://jrsoftware.org/download.php/is.exe?site=1', 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_1/innosetup-6.7.1.exe') {
+            $exe = "$env:RUNNER_TEMP\probe.exe"; Remove-Item $exe -ErrorAction SilentlyContinue
+            try {
+              $r = Invoke-WebRequest -Uri $u -OutFile $exe -PassThru
+              "URL $u -> SHA256 " + (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() + " size " + (Get-Item $exe).Length
+              $sig = Get-AuthenticodeSignature $exe
+              "  sig $($sig.Status) $($sig.SignerCertificate.Subject)"
+              "  version " + (Get-Item $exe).VersionInfo.ProductVersion
+            } catch { "URL $u failed: $($_.Exception.Message)" }
+          }
+          exit 1
 
       - name: Install Inno Setup
         shell: pwsh
