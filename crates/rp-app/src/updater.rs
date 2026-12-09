@@ -500,7 +500,7 @@ pub fn apply_and_restart(staged: &Path, exe_dir: &Path, to_version: &str) -> Res
     // 2. Mark probation before touching the live files, so an interrupted
     //    swap is rolled back on the next start.
     let marker = serde_json::json!({ "from": env!("CARGO_PKG_VERSION"), "to": to_version, "attempts": 0, "files": names });
-    if let Err(e) = std::fs::write(exe_dir.join(MARKER), marker.to_string()) {
+    if let Err(e) = crate::settings::replace_file(&exe_dir.join(MARKER), marker.to_string().as_bytes()) {
         undo_copies(&names);
         return Err(e).context("writing the update marker");
     }
@@ -631,7 +631,7 @@ pub fn start_probation(exe_dir: &Path) -> Probation {
     }
     let attempts = v["attempts"].as_u64().unwrap_or(0) + 1;
     v["attempts"] = attempts.into();
-    let _ = std::fs::write(&path, v.to_string());
+    let _ = crate::settings::replace_file(&path, v.to_string().as_bytes());
     if attempts as u32 > MAX_ATTEMPTS { Probation::GiveUp } else { Probation::OnProbation }
 }
 
@@ -670,7 +670,7 @@ pub fn forgive_attempt(exe_dir: &Path) {
     let Ok(mut v) = std::fs::read_to_string(&path).map_err(|_| ()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).map_err(|_| ())) else { return };
     if let Some(n) = v["attempts"].as_u64().filter(|n| *n > 0) {
         v["attempts"] = (n - 1).into();
-        let _ = std::fs::write(&path, v.to_string());
+        let _ = crate::settings::replace_file(&path, v.to_string().as_bytes());
     }
 }
 

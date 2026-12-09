@@ -452,7 +452,18 @@ pub struct StatsWriter {
     warned: bool,
 }
 
-/// A consistent copy of `live` (VACUUM INTO) in `dir`, keeping the newest 10 there.
+/// Whether `name` is one of the backups `backup_into` makes
+/// ("PUPDatabase-YYYYMMDD-HHMMSS.db"). Only these are pruned: the folder is
+/// shared with other tools (vpx-migrate's "PUPDatabase-before-...db", say),
+/// whose backups must neither be deleted nor crowd ours out of the newest 10.
+fn is_own_backup(name: &str) -> bool {
+    let Some(stamp) = name.strip_prefix("PUPDatabase-").and_then(|n| n.strip_suffix(".db")) else { return false };
+    let b = stamp.as_bytes();
+    b.len() == 15 && b[8] == b'-' && b.iter().enumerate().all(|(i, c)| i == 8 || c.is_ascii_digit())
+}
+
+/// A consistent copy of `live` (VACUUM INTO) in `dir`, keeping the newest 10
+/// of its own backups there (other files are left alone).
 fn backup_into(live: &Path, dir: &Path) -> Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let name = format!("PUPDatabase-{}.db", chrono::Local::now().format("%Y%m%d-%H%M%S"));
@@ -462,7 +473,7 @@ fn backup_into(live: &Path, dir: &Path) -> Result<PathBuf> {
     conn.execute("VACUUM INTO ?1", [dest.to_string_lossy()]).with_context(|| format!("backing up to {}", dest.display()))?;
     let mut old: Vec<PathBuf> = std::fs::read_dir(dir)?
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("PUPDatabase-")))
+        .filter(|p| p.file_name().is_some_and(|n| is_own_backup(&n.to_string_lossy())))
         .collect();
     old.sort();
     while old.len() > 10 {
@@ -543,6 +554,37 @@ impl StatsWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_our_own_backups_are_pruned() {
+        assert!(is_own_backup("PUPDatabase-20261209-101010.db"));
+        assert!(!is_own_backup("PUPDatabase-before-add-emu7-109-20261207.db"));
+        assert!(!is_own_backup("PUPDatabase-20261209-101010-manual.db"));
+        assert!(!is_own_backup("PUPDatabase-2026120x-101010.db"));
+        assert!(!is_own_backup("PUPDatabase.db"));
+
+        let dir = std::env::temp_dir().join(format!("rp-db-prune-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("b")).unwrap();
+        let live = dir.join("PUPDatabase.db");
+        Connection::open(&live).unwrap().execute_batch("CREATE TABLE t (x INTEGER);").unwrap();
+        let b = dir.join("b");
+        // Another tool's backups (sorting after ours) and 10 old ones of ours.
+        for i in 0..12 {
+            std::fs::write(b.join(format!("PUPDatabase-before-change-{i:02}.db")), b"x").unwrap();
+        }
+        for i in 0..10 {
+            std::fs::write(b.join(format!("PUPDatabase-20200101-0000{i:02}.db")), b"x").unwrap();
+        }
+        let dest = backup_into(&live, &b).unwrap();
+        assert!(dest.is_file(), "the new backup is kept");
+        assert!(!b.join("PUPDatabase-20200101-000000.db").exists(), "the oldest of ours goes");
+        assert!(b.join("PUPDatabase-20200101-000001.db").exists());
+        for i in 0..12 {
+            assert!(b.join(format!("PUPDatabase-before-change-{i:02}.db")).exists(), "other backups stay");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn record_play_updates_or_inserts_and_backs_up() {

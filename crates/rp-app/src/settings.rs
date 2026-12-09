@@ -784,10 +784,24 @@ fn read_existing(path: &Path) -> anyhow::Result<String> {
 pub fn save(path: &Path, v: &Editable) -> anyhow::Result<()> {
     let text = read_existing(path)?;
     let new = updated(&text, v)?;
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, new)?;
-    std::fs::rename(&tmp, path)?;
+    replace_file(path, new.as_bytes())?;
     Ok(())
+}
+
+/// Replaces `path` with `contents` all or nothing: written to a `.tmp` beside
+/// it, flushed to disk, then renamed over it. Without the flush, a cabinet
+/// switched off at the wall soon after can be left with an empty file (NTFS
+/// may record the rename before the data).
+pub(crate) fn replace_file(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = std::path::PathBuf::from(tmp);
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(contents)?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, path)
 }
 
 /// Remembers a folder that was found (`[paths] popper_dir`, `vpx_dir`...):
@@ -801,9 +815,7 @@ pub fn save_path(path: &Path, key: &str, val: &str) -> anyhow::Result<()> {
         doc.insert("paths", Item::Table(Table::new()));
     }
     doc["paths"][key] = value(val);
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, doc.to_string())?;
-    std::fs::rename(&tmp, path)?;
+    replace_file(path, doc.to_string().as_bytes())?;
     Ok(())
 }
 
