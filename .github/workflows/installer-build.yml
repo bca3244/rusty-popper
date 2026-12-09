@@ -77,37 +77,19 @@ jobs:
           "VERSION=$($tag.TrimStart('v'))" >> $env:GITHUB_ENV
           "PAYLOAD=$($exe.DirectoryName)" >> $env:GITHUB_ENV
 
-      - name: TEMP find Inno Setup hash
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Continue'
-          Invoke-WebRequest -Uri https://community.chocolatey.org/api/v2/package/InnoSetup/6.7.1 -OutFile "$env:RUNNER_TEMP\inno.zip"
-          Expand-Archive "$env:RUNNER_TEMP\inno.zip" "$env:RUNNER_TEMP\innopkg"
-          Get-ChildItem "$env:RUNNER_TEMP\innopkg" -Recurse -File | Where-Object { $_.Extension -in '.ps1','.txt','.nuspec','.md' } | ForEach-Object { "== $($_.FullName)"; Get-Content $_.FullName }
-          $page = (Invoke-WebRequest -Uri https://jrsoftware.org/isdl.php -UseBasicParsing).Content
-          "ISDL LINKS:"; [regex]::Matches($page, 'href="([^"]*innosetup[^"]*\.exe)"') | ForEach-Object { $_.Groups[1].Value }
-          foreach ($u in 'https://files.jrsoftware.org/is/6/innosetup-6.7.1.exe', 'https://jrsoftware.org/download.php/is.exe?site=1', 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_1/innosetup-6.7.1.exe') {
-            $exe = "$env:RUNNER_TEMP\probe.exe"; Remove-Item $exe -ErrorAction SilentlyContinue
-            try {
-              $r = Invoke-WebRequest -Uri $u -OutFile $exe -PassThru
-              "URL $u -> SHA256 " + (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() + " size " + (Get-Item $exe).Length
-              $sig = Get-AuthenticodeSignature $exe
-              "  sig $($sig.Status) $($sig.SignerCertificate.Subject)"
-              "  version " + (Get-Item $exe).VersionInfo.ProductVersion
-            } catch { "URL $u failed: $($_.Exception.Message)" }
-          }
-          exit 1
-
       - name: Install Inno Setup
         shell: pwsh
         env:
-          # A fixed version, checked against its SHA-256 (from the author's
-          # site, matching Chocolatey's package), so neither a new Inno Setup
-          # nor a changed download can alter the installer unnoticed. Raise
-          # both on purpose now and then.
-          INNO_URL: https://files.jrsoftware.org/is/6/innosetup-6.7.1.exe
-          INNO_SHA256: PENDING
+          # A fixed version from the author's own releases (linked from
+          # jrsoftware.org/isdl.php), checked against its SHA-256, so neither
+          # a new Inno Setup nor a changed download can alter the installer
+          # unnoticed. The hash matches the one in Chocolatey's InnoSetup 6.7.1
+          # package, and the file is signed by Pyrsys B.V. (Inno Setup's
+          # publisher). Raise both on purpose now and then.
+          INNO_URL: https://github.com/jrsoftware/issrc/releases/download/is-6_7_1/innosetup-6.7.1.exe
+          INNO_SHA256: 4d11e8050b6185e0d49bd9e8cc661a7a59f44959a621d31d11033124c4e8a7b0
         run: |
+          $ErrorActionPreference = 'Stop'
           $exe = "$env:RUNNER_TEMP\innosetup.exe"
           Invoke-WebRequest -Uri $env:INNO_URL -OutFile $exe
           $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
