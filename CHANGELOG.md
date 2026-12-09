@@ -2,6 +2,15 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.15] - 2026-12-09
+
+### Fixed
+- **Database backups:** Rusty Popper now prunes only its own backups (`PUPDatabase-YYYYMMDD-HHMMSS.db`) in its `backups` folder. Other tools' backups there, such as vpx-migrate's `PUPDatabase-before-….db`, are left alone; before, ten or more of them made Rusty Popper delete each new backup of its own as soon as it was made.
+- **Power cuts:** `rusty-popper.toml` and the update marker are flushed to disk before they replace the old file, so switching the cabinet off at the wall right after a change can't leave an empty settings file.
+
+### Security
+- `serde_json` updated to 1.0.157 (RUSTSEC-2026-0649, -0650, -0659); yanked `serde` 1.0.229 and `pin-project-lite` 0.2.18 updated.
+
 ## [0.4.14] - 2026-12-09
 
 ### Changed
