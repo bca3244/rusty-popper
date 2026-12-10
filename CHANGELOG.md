@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.17] - 2026-12-09
+
+### Changed
+- **Timestamps now use `jiff` instead of `chrono`**, which is no longer maintained (RUSTSEC-2026-0543). This covers the log file, database backup names and Popper's *Last Played* time, which all keep exactly the same format. The dependency audit no longer needs an exception.
+
 ## [0.4.16] - 2026-12-09
 
 ### Security

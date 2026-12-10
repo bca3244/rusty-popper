@@ -466,7 +466,7 @@ fn is_own_backup(name: &str) -> bool {
 /// of its own backups there (other files are left alone).
 fn backup_into(live: &Path, dir: &Path) -> Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
-    let name = format!("PUPDatabase-{}.db", chrono::Local::now().format("%Y%m%d-%H%M%S"));
+    let name = format!("PUPDatabase-{}.db", jiff::ZonedDateTime::now().strftime("%Y%m%d-%H%M%S"));
     let dest = dir.join(name);
     let conn = Connection::open_with_flags(live, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
@@ -534,7 +534,7 @@ impl StatsWriter {
         self.ensure_backup();
         let mut conn = Connection::open(&self.live)?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string();
+        let now = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S%.3f").to_string();
         let tx = conn.transaction()?;
         let updated = tx.execute(
             "UPDATE GamesStats SET LastPlayed = ?1, NumberPlays = COALESCE(NumberPlays, 0) + 1,
