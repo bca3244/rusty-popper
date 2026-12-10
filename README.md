@@ -114,7 +114,7 @@ Rusty Popper uses the buttons you set up in **Popper's controller setup**, so yo
 
 **The exit menu** works like PinUP Popper's. It has *Exit Rusty Popper*, *Shut Down Cabinet*, *Restart Cabinet*, *Options* and *Back to Games*, and always opens on *Exit Rusty Popper*. Exit, Shut Down and Restart each ask again: Start a second time to go ahead, or pick *Back* to return to the games. So **Exit, Start, Start** leaves Rusty Popper, from the wheel or from attract mode. Pressing Exit again while the menu is open never closes it; it puts the highlight back on *Exit Rusty Popper*.
 
-**Options** (Exit → Options) change things on the spot and save them. A fresh install starts with the arc wheel, attract mode after 3 minutes idle (12 seconds per game), video volume 50, sound effects 30 and game audio 50.
+**Options** (Exit → Options) change things on the spot and save them. A fresh install starts with the Wheel style, attract mode after 3 minutes idle (12 seconds per game), video volume 50, sound effects 30 and game audio 50.
 
 - **Layout ›**, a submenu for how the wheel looks. *Style* picks Wheel (flat logos, arc on) or Cover Flow (turned covers, arc off) and sets the rest to that style's defaults (the row says *(Changed)* once you've changed any of them). *Wheel Size* (60% to 150%), *Position* (Bottom, Left or Right), *Wheels Each Side* (0 to 5), *Wheel Spacing* (50% to 200%) and *Arc* (curve the row round a big wheel off the screen edge) can then be changed one by one. *Reset to Defaults* puts them back to the style's defaults. You always get exactly the number of wheels you set; more than fit will overlap or run off the screen edge. W on a keyboard switches the style, which resets the layout too.
 - **Attract Mode ›**, a submenu with attract mode on or off, how long until it starts, how long it stays on each game, and which playlist it shows (Current, or any playlist)
@@ -128,7 +128,7 @@ Rusty Popper uses the buttons you set up in **Popper's controller setup**, so yo
 **Phone remote** is optional and off until you turn it on in Options. **Once it's on, anyone on your network can use it unless you set a PIN**: they can exit games, restart or shut down the cabinet, end pinball processes, change settings and install updates. Set a PIN if your network is shared or has guests on it. It's a small web page on your home network that shows the game being played (or the one on the wheel) with its rating stars, details and play time, has a **Settings** card with everything in Options (except the phone remote's own switch) plus checking for and installing updates and a *What's New* page with each version's notes, and has *Exit Rusty Popper*, *Restart Cabinet* and *Shut Down Cabinet* buttons. Each button needs a second tap to confirm. *Performance & Processes*, below the Settings button, shows how busy each CPU core, the GPU (with its 3D and video-decode engines) and each disk are, and how much memory (RAM) is in use, in all and by Rusty Popper, refreshed every second, the same numbers as Task Manager. The CPU card also lists each running VPinball, Future Pinball, PinMAME, PinUP Popper/PuP, dmdext, FlexDMD and B2S backglass process with its CPU, RAM and a *Kill* button (and *Kill All*) for a table that hangs. Kill first asks the program to close normally, so tables can save their scores, and forces it only if it's still running 10 seconds later; Rusty Popper then goes back to the wheel. The cabinet only reads these while that page is open on a phone. *Exit* is greyed out while a game is running; *Restart* and *Shut down* close the game properly first (its close script and play statistics), then power off. A small QR code in the top-right corner of the wheel, beside the game counter, opens the page. The address is also shown in Options, on the *Phone Remote* row.
 
 - The address is `http://<cabinet's IP>:8642/`. The port stays the same (change it with `port` under `[remote]`). To keep the IP the same too, give the cabinet a fixed address (a DHCP reservation) in your router. Rusty Popper finds its own address, and you can set the one the QR code shows with `address`.
-- Run `Allow-RustyPopperRemote.ps1` once (right-click, *Run with PowerShell*) so Windows Firewall lets phones in. Otherwise Windows may ask the first time, and the question can be hidden behind the cabinet's screens.
+- Run `Allow-RustyPopperRemote.ps1` once (right-click, *Run with PowerShell*) so Windows Firewall lets phones in on Private and Domain networks (not Public ones). If you ran it before v0.4.14, run it again to update its rule. Otherwise Windows may ask the first time, and the question can be hidden behind the cabinet's screens.
 - Only devices on your local network get an answer, including Tailscale and other VPN addresses in `100.64.0.0/10` when they reach the cabinet on its own VPN address in that range (not when your internet provider's carrier-grade NAT uses the same range). Open it by the IP, by the cabinet's computer name (`http://<computer-name>:8642/`), or by that name with your router's domain (`<computer-name>.fritz.box`, `.lan`, `.home` and so on). Other web sites can't read its answers or send it commands.
 - For a PIN, set `pin` (letters and digits) under `[remote]`; the QR code includes it. The PIN keeps housemates and guests out. It isn't encryption: the page is plain HTTP on your home network and the PIN is in its address. **Never forward port 8642 from your router** to reach the remote from the internet.
 - If Options shows `localhost` as the address, Rusty Popper couldn't work out its address (a network with no internet route, say): set `address` under `[remote]`.
@@ -211,7 +211,7 @@ cargo build --release -p rusty-popper
 cargo test --workspace
 ```
 
-Releases are built by the [Release workflow](.github/workflows/release.yml) when a version tag is pushed.
+Releases are built by the [Release workflow](.github/workflows/release.yml) for a version tag, pushed or given when it is run by hand, and publish the zip, the installer and the release notes from CHANGELOG.md.
 
 The app is Windows-only and needs Rust stable with the MSVC toolchain. At run time it needs `libmpv-2.dll` from the `mpv-dev-x86_64` build of zhongfly/mpv-winbuild. The DLL is loaded at run time, so building needs no import library. You can point to it with `[paths] mpv_dll`, the `RUSTY_POPPER_MPV` environment variable, or `--mpv PATH`.
 
@@ -264,6 +264,8 @@ crates/
     news.rs       release notes for the What's New card and page
     remote.rs     the optional phone remote (web page, QR code)
     sysload.rs    CPU, GPU and disk load for the phone remote (Windows counters)
+    textcache.rs  text drawn once and reused (the menu is drawn rotated)
+    perf.rs       timing notes in the log when something is slow
     win.rs, logging.rs  Win32 helpers, rusty-popper.log
   rp-db/      PUPDatabase.db access
   rp-config/  PinUpPlayer.ini and POPMedia path resolution
