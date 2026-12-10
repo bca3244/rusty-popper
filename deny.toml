@@ -11,12 +11,7 @@ all-features = true
 # Fail on any RustSec advisory (vulnerable, unmaintained, unsound, yanked)
 # for a crate in Cargo.lock. To accept one on purpose, list its id here with
 # a reason: { id = "RUSTSEC-0000-0000", reason = "..." }
-ignore = [
-    # Unmaintained, not a vulnerability. Only used for local-time stamps in
-    # the log and backup file names; replacing it (jiff or time) is a
-    # separate change.
-    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; only formats local timestamps" },
-]
+ignore = []
 
 [sources]
 # Crates come from crates.io only: no git or other registries.

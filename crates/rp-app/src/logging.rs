@@ -60,7 +60,7 @@ impl log::Log for Logger {
         if !self.enabled(record.metadata()) {
             return;
         }
-        let line = format!("{} {:5} {}\n", chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f"), record.level(), record.args());
+        let line = format!("{} {:5} {}\n", jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S%.3f"), record.level(), record.args());
         // Write errors are ignored on purpose: with no console attached,
         // println! would panic, and logging must never take the menu down.
         if let Ok(mut f) = self.file.lock() {
