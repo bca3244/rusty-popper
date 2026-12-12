@@ -2,6 +2,12 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.18] - 2026-12-12
+
+### Added
+- **Update icon:** when a new release is out, a small copper icon (a ring with a down arrow, like the RP monogram) sits at the top centre of the wheel, level with the rating stars, with a slow copper glow. It never flashes, hides in attract mode and while a game runs, and goes away once the update is installed. It replaces the *UPDATE vX AVAILABLE* text in the corner.
+- **Options → Update Icon** (and the same switch on the phone remote's Settings) turns the icon off. Saved as `icon` under `[update]` in `rusty-popper.toml`.
+
 ## [0.4.17] - 2026-12-09
 
 ### Changed

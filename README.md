@@ -121,6 +121,7 @@ Rusty Popper uses the buttons you set up in **Popper's controller setup**, so yo
 - **Sound ›**, a submenu with video sound, sound effects and game audio, each on or off with its own volume (a volume only shows while its sound is on). Game audio is the game's Popper Audio media (`POPMedia\<emulator>\Audio`), looped once the wheel rests on it for about a second. *Back* in either submenu returns to Options.
 - **DOF ›**, a submenu with DOF on or off (off by default; see below) and, while it's on, its **Rate Cap**: the fewest ms between wheel/page pulses, Off or 50 to 500 ms (default 100)
 - **Phone Remote** on or off (off by default; see below)
+- **Update Icon** on or off (on by default): the copper update icon at the top of the wheel when a new release is out (see Updating)
 - Install Update / Check for Updates
 
 **DOF (cabinet lights, flashers, shakers and other toys)** is optional and off until you turn it on in Options. Rusty Popper drives DOF the way Popper's menu does, using the **PinUP Menu** table (ROM `pinupmenu`) from the DOF Config Tool, so your existing config works as it is: flashes for wheel and page moves (`E800`, `E801`, `E804`, `E805`), a random effect (`E901` to `E990`) for each game the wheel stops on, DOF handed to the table while a game runs, and everything off when the menu exits. It uses Popper's DOF bridge (`PinUPDOF.DOFLink`) if it's there, otherwise DOF's own COM object (`DirectOutput.ComObject`, registered for 64-bit). If neither is installed, nothing happens. There's no lighting setup in Rusty Popper itself; change effects in the DOF Config Tool.
@@ -145,7 +146,7 @@ Rusty Popper can show the tables of Visual Pinball X 10.9 (the BGFX builds with 
 
 ## Updating
 
-When Rusty Popper starts, it checks GitHub for a newer release. If there is one, a small **UPDATE vX AVAILABLE** note appears in the corner of the wheel.
+When Rusty Popper starts, it checks GitHub for a newer release. If there is one, a small copper **update icon** (a ring with a down arrow, like the RP monogram) appears at the top centre of the wheel, level with the rating stars, glowing up and down slowly. It never flashes, and it's hidden in attract mode and while a game runs. Turn it off with **Options → Update Icon** (or on the phone remote's Settings) if you'd rather not see it; the Options update row still says when there's one. While an update downloads, the corner shows its progress.
 
 To install it, go to **Exit → Options → Install Update vX**. A **What's New** card first lists what the new version (and any you skipped) brings; pick *Install Update vX* there, or *Back*. Rusty Popper then:
 

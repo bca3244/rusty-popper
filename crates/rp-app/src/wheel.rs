@@ -154,8 +154,11 @@ pub struct Frame<'a> {
     pub fonts: &'a Fonts,
     /// Letter jump indicator: the letter and seconds since the jump.
     pub letter: Option<(char, f32)>,
-    /// "Update v… available" note, shown small in the corner.
+    /// "Downloading update" progress, shown small in the corner.
     pub update_note: Option<String>,
+    /// The update icon at the top centre, with how bright its glow is now
+    /// (0 to 1); none when there's no update or it's hidden.
+    pub update_icon: Option<f32>,
     /// The phone remote's QR code (one pixel per module, and its size in
     /// pixels), shown in the top-right corner beside the counter.
     pub qr: Option<(ImageId, usize)>,
@@ -802,6 +805,67 @@ fn draw_info(cv: &mut Cv, vw: f32, f: &Frame, track: &Track) {
     let counter = format!("{:02} / {}", idx + 1, f.order.len());
     corner.text(right, y, &counter, f.fonts.mono, 28.0, Color::rgbaf(0.9, 0.92, 0.96, 0.7), ar, ab);
     cache.draw(cv, ("info corner", 0), &corner, 0.0, 0.0, 1.0, 1.0);
+    if let Some(glow) = f.update_icon {
+        // Top centre, level with the stars, so it never moves; only a
+        // playlist name long enough to reach it pushes it left of the name.
+        let mut cx = vw / 2.0;
+        let name = cv.measure_text(0.0, 0.0, f.playlist.to_uppercase(), &text(f.fonts.mono, 24.0, Color::white(), ar)).map(|m| m.width()).unwrap_or(0.0);
+        let r = UPDATE_ICON_R;
+        if right - name < cx + r + 24.0 {
+            cx = right - name - r - 24.0;
+        }
+        draw_update_icon(cv, cx, y - 50.0, glow);
+    }
+}
+
+/// Seconds for one rise and fall of the update icon's glow.
+pub const UPDATE_GLOW_SECS: f64 = 3.0;
+
+/// Radius of the update icon in design units (the rating stars are 17).
+const UPDATE_ICON_R: f32 = 22.0;
+
+/// The update icon: a copper ring like the RP monogram's around a down
+/// arrow, with a soft copper halo whose brightness is `glow` (0 to 1).
+fn draw_update_icon(cv: &mut Cv, cx: f32, cy: f32, glow: f32) {
+    let r = UPDATE_ICON_R;
+    let circle = |rad: f32| {
+        let mut p = Path::new();
+        p.circle(cx, cy, rad);
+        p
+    };
+    if glow > 0.01 {
+        let halo = 2.0 * r;
+        cv.fill_path(&circle(halo), &Paint::radial_gradient(cx, cy, r * 0.8, halo, Color::rgbaf(1.0, 0.67, 0.35, 0.55 * glow), Color::rgbaf(1.0, 0.67, 0.35, 0.0)));
+    }
+    // A dark rim keeps it readable over bright playfields, then the dark face.
+    cv.fill_path(&circle(r), &Paint::color(Color::rgbaf(0.0, 0.0, 0.0, 0.6)));
+    cv.fill_path(&circle(r * 0.9), &Paint::color(Color::rgbaf(0.1, 0.047, 0.024, 0.92)));
+    // The copper ring, lit from above.
+    let ring = circle(r * 0.835);
+    let mut paint = Paint::linear_gradient(cx, cy - r, cx, cy + r, Color::rgbaf(0.94, 0.72, 0.47, 1.0), Color::rgbaf(0.42, 0.24, 0.1, 1.0));
+    paint.set_line_width(r * 0.19);
+    cv.stroke_path(&ring, &paint);
+    // The arrow down into a tray.
+    let white = Color::rgbaf(0.96, 0.965, 0.98, 1.0);
+    let (top, tip, hw) = (cy - r * 0.42, cy + r * 0.2, r * 0.27);
+    let mut shaft = Path::new();
+    shaft.move_to(cx, top);
+    shaft.line_to(cx, tip - hw * 0.3);
+    let mut line = Paint::color(white);
+    line.set_line_width(r * 0.15);
+    cv.stroke_path(&shaft, &line);
+    let mut head = Path::new();
+    head.move_to(cx - hw, tip - hw * 0.55);
+    head.line_to(cx + hw, tip - hw * 0.55);
+    head.line_to(cx, tip + hw * 0.45);
+    head.close();
+    cv.fill_path(&head, &Paint::color(white));
+    let mut tray = Path::new();
+    tray.move_to(cx - r * 0.32, cy + r * 0.42);
+    tray.line_to(cx + r * 0.32, cy + r * 0.42);
+    let mut tray_paint = Paint::color(Color::rgbaf(0.94, 0.72, 0.47, 1.0));
+    tray_paint.set_line_width(r * 0.13);
+    cv.stroke_path(&tray, &tray_paint);
 }
 
 /// The exit menu as drawn: options, which is selected, and seconds since it opened.
