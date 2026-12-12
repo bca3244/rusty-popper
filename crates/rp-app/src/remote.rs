@@ -150,6 +150,8 @@ pub struct SettingsView {
     /// DOF's Rate Cap (ms between wheel pulses) and its choices.
     pub dof_rate_cap: u64,
     pub rate_cap_choices: &'static [u64],
+    /// The copper update icon on the playfield (Options → Update Icon).
+    pub update_icon: bool,
     /// Where updates stand, as Options words it.
     pub update: String,
     /// What the update button does now: "install", "check" or "" (busy).

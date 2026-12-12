@@ -599,6 +599,7 @@ fn run() -> Result<()> {
         quiet_until: now,
         remote: None,
         remote_cfg: settings.remote,
+        update_icon: settings.update.icon,
         remote_error: None,
         pending_power: None,
         exit_after_game: false,
@@ -987,7 +988,7 @@ const EXIT_OPTIONS: usize = 3;
 /// Choices the Options screen cycles through with Start.
 const ATTRACT_IDLE_CHOICES: &[u64] = &[60, 120, 180, 300, 600];
 const ATTRACT_INTERVAL_CHOICES: &[u64] = &[6, 12, 20, 30];
-const OPTION_ROWS: usize = 7; // layout, attract, sound, DOF (submenus), phone remote, update, back
+const OPTION_ROWS: usize = 8; // layout, attract, sound, DOF (submenus), phone remote, update icon, update, back
 /// The Options rows, in the order `option_labels` lists them (Back is last).
 /// The rows that open the Layout, Attract mode, Sound and DOF submenus.
 const LAYOUT_ROW: usize = 0;
@@ -995,7 +996,8 @@ const ATTRACT_ROW: usize = 1;
 const SOUND_ROW: usize = 2;
 const DOF_ROW: usize = 3;
 const REMOTE_ROW: usize = 4;
-const UPDATE_ROW: usize = 5;
+const UPDATE_ICON_ROW: usize = 5;
+const UPDATE_ROW: usize = 6;
 
 /// The rows of Options → Attract mode (see `App::attract_rows`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1226,6 +1228,8 @@ struct App {
     remote: Option<remote::Remote>,
     /// `[remote]` from rusty-popper.toml (`enabled` follows Options).
     remote_cfg: settings::RemoteSettings,
+    /// Show the update icon on the playfield when a new release is out.
+    update_icon: bool,
     /// Why the phone remote couldn't start, for Options.
     remote_error: Option<String>,
     /// A restart (`/r`) or shutdown (`/s`) from the phone, waiting for the

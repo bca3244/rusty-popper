@@ -353,6 +353,10 @@ pub struct UpdateSettings {
     /// GitHub repository the releases come from.
     #[serde(default = "default_repo")]
     pub repo: String,
+    /// Show the copper update icon at the top of the playfield when a new
+    /// release is out (Options → Update Icon).
+    #[serde(default = "yes")]
+    pub icon: bool,
 }
 
 fn default_repo() -> String {
@@ -361,7 +365,7 @@ fn default_repo() -> String {
 
 impl Default for UpdateSettings {
     fn default() -> Self {
-        UpdateSettings { check: true, repo: default_repo() }
+        UpdateSettings { check: true, repo: default_repo(), icon: true }
     }
 }
 
@@ -673,6 +677,7 @@ pub struct Editable {
     pub dof: bool,
     pub dof_rate_cap_ms: u64,
     pub remote: bool,
+    pub update_icon: bool,
 }
 
 /// `text` (the current file contents) with the editable values set, keeping
@@ -701,6 +706,7 @@ fn updated(text: &str, v: &Editable) -> anyhow::Result<String> {
     set("dof", "enabled", v.dof.into());
     set("dof", "rate_cap_ms", (v.dof_rate_cap_ms as i64).into());
     set("remote", "enabled", v.remote.into());
+    set("update", "icon", v.update_icon.into());
     match &v.attract_playlist {
         Some(name) => doc["attract"]["playlist"] = value(name.as_str()),
         None => {
@@ -902,7 +908,7 @@ mod tests {
     #[test]
     fn save_keeps_comments_and_other_keys() {
         let before = "# my notes\n[playfield]\nui_rotation = 270 # turned\n\n[wheel]\nstyle = \"arc\"\n";
-        let v = Editable { style: WheelStyle::Flow, layout: Layout { size: 60, position: WheelPosition::Left, side_wheels: 4, spacing: 70, arc: true }, attract_enabled: false, attract_idle_secs: 60, attract_interval_secs: 6, attract_playlist: Some("Gold Standard".into()), video_sound: false, volume: 40, sound_enabled: false, sound_volume: 30, game_audio: false, game_audio_volume: 50, dof: true, dof_rate_cap_ms: 350, remote: true };
+        let v = Editable { style: WheelStyle::Flow, layout: Layout { size: 60, position: WheelPosition::Left, side_wheels: 4, spacing: 70, arc: true }, attract_enabled: false, attract_idle_secs: 60, attract_interval_secs: 6, attract_playlist: Some("Gold Standard".into()), video_sound: false, volume: 40, sound_enabled: false, sound_volume: 30, game_audio: false, game_audio_volume: 50, dof: true, dof_rate_cap_ms: 350, remote: true, update_icon: false };
         let after = updated(before, &v).unwrap();
         assert!(after.contains("# my notes") && after.contains("ui_rotation = 270 # turned"));
         let s = Settings::parse(&after);
@@ -918,6 +924,7 @@ mod tests {
         assert!(s.dof.enabled);
         assert_eq!(s.dof.rate_cap_ms, 350);
         assert!(s.remote.enabled);
+        assert!(!s.update.icon);
         assert!(!s.audio.enabled);
         // The old default-playlist setting is taken out.
         let again = updated(&format!("{after}\n[playlists]\ndefault = 'Most Played'\n"), &v).unwrap();
@@ -943,6 +950,7 @@ mod tests {
             dof: false,
             dof_rate_cap_ms: 200,
             remote: true,
+            update_icon: true,
         };
         let s = Settings::parse(&updated(before, &v).unwrap());
         assert!(s.remote.enabled);
@@ -951,7 +959,7 @@ mod tests {
     }
 
     fn editable(style: WheelStyle, layout: Layout) -> Editable {
-        Editable { style, layout, attract_enabled: true, attract_idle_secs: 180, attract_interval_secs: 12, attract_playlist: None, video_sound: true, volume: 50, sound_enabled: true, sound_volume: 30, game_audio: true, game_audio_volume: 50, dof: false, dof_rate_cap_ms: 200, remote: false }
+        Editable { style, layout, attract_enabled: true, attract_idle_secs: 180, attract_interval_secs: 12, attract_playlist: None, video_sound: true, volume: 50, sound_enabled: true, sound_volume: 30, game_audio: true, game_audio_volume: 50, dof: false, dof_rate_cap_ms: 200, remote: false, update_icon: true }
     }
 
     #[test]

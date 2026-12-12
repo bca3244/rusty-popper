@@ -162,6 +162,7 @@ impl App {
                 (None, true) => format!("Phone Remote: On \u{b7} {}", self.remote.as_ref().map_or(String::new(), |r| remote::short_url(&r.url().0).to_string())),
                 (None, false) => "Phone Remote: Off".to_string(),
             },
+            format!("Update Icon: {}", if self.update_icon { "On" } else { "Off" }),
             self.update_label(),
             "Back".to_string(),
         ];
@@ -354,6 +355,7 @@ impl App {
                 let on = !self.remote_cfg.enabled;
                 self.set_remote(on, Duration::ZERO);
             }
+            UPDATE_ICON_ROW => self.update_icon = !self.update_icon,
             UPDATE_ROW => {
                 match self.updater.status() {
                     updater::Status::Available(rel) => self.updater.download(rel),
@@ -473,6 +475,7 @@ impl App {
             dof: self.dof.enabled,
             dof_rate_cap: self.dof.rate_cap_ms,
             rate_cap_choices: dof::RATE_CAP_CHOICES,
+            update_icon: self.update_icon,
             update: update_label_for(&status),
             update_state: match &status {
                 Off => "idle",
@@ -556,6 +559,7 @@ impl App {
                 self.dof_shown = None;
             }
             "dof_rate_cap" => self.dof.rate_cap_ms = choice(dof::RATE_CAP_CHOICES)?,
+            "update_icon" => self.update_icon = on()?,
             // Installs only when the menu is up (never mid-game), as from Options.
             "update" => {
                 match (value, self.updater.status()) {
@@ -591,6 +595,7 @@ impl App {
             dof: self.dof.enabled,
             dof_rate_cap_ms: self.dof.rate_cap_ms,
             remote: self.remote_cfg.enabled,
+            update_icon: self.update_icon,
         };
         if let Err(e) = settings::save(&exe_dir().join("rusty-popper.toml"), &v) {
             log::warn!("Couldn't save settings: {e:#}");

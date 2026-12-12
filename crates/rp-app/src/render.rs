@@ -562,11 +562,15 @@ impl App {
             playlist: self.lib.playlist_name(self.playlist),
             fonts: &g.fonts,
             letter,
-            update_note: match update_status {
-                updater::Status::Available(r) => Some(format!("UPDATE v{} AVAILABLE", r.version)),
+            update_note: match &update_status {
                 updater::Status::Downloading { percent, .. } => Some(format!("DOWNLOADING UPDATE {percent}%")),
                 _ => None,
             },
+            // Not in attract mode (nobody's at the cabinet to see it). It
+            // glows up and down every few seconds, never flashing; it moves
+            // on with the playfield's video frames, so it costs no extra frames.
+            update_icon: (self.update_icon && !self.attract_on && matches!(update_status, updater::Status::Available(_)))
+                .then(|| 0.5 - 0.5 * (std::f64::consts::TAU * now / wheel::UPDATE_GLOW_SECS).cos() as f32),
             qr: g.qr.as_ref().filter(|_| self.remote.is_some()).map(|q| (q.img, q.modules)),
         };
         wheel::draw(&mut g.canvas, lw, lh, &frame);
