@@ -152,6 +152,8 @@ pub struct SettingsView {
     pub rate_cap_choices: &'static [u64],
     /// The copper update icon on the playfield (Options → Update Icon).
     pub update_icon: bool,
+    /// The QR code in the corner of the wheel (Options → Phone Remote).
+    pub show_qr: bool,
     /// Where updates stand, as Options words it.
     pub update: String,
     /// What the update button does now: "install", "check" or "" (busy).

@@ -988,9 +988,9 @@ const EXIT_OPTIONS: usize = 3;
 /// Choices the Options screen cycles through with Start.
 const ATTRACT_IDLE_CHOICES: &[u64] = &[60, 120, 180, 300, 600];
 const ATTRACT_INTERVAL_CHOICES: &[u64] = &[6, 12, 20, 30];
-const OPTION_ROWS: usize = 8; // layout, attract, sound, DOF (submenus), phone remote, update icon, update, back
+const OPTION_ROWS: usize = 8; // layout, attract, sound, DOF, phone remote (submenus), update icon, update, back
 /// The Options rows, in the order `option_labels` lists them (Back is last).
-/// The rows that open the Layout, Attract mode, Sound and DOF submenus.
+/// The rows that open the Layout, Attract mode, Sound, DOF and Phone Remote submenus.
 const LAYOUT_ROW: usize = 0;
 const ATTRACT_ROW: usize = 1;
 const SOUND_ROW: usize = 2;
@@ -1014,6 +1014,14 @@ enum AttractRow {
 enum DofRow {
     Toggle,
     RateCap,
+    Back,
+}
+
+/// The rows of Options → Phone Remote (see `App::remote_rows`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RemoteRow {
+    Toggle,
+    Qr,
     Back,
 }
 
@@ -1099,6 +1107,8 @@ enum MenuKind {
     Layout,
     /// Options → DOF: on/off and its Rate Cap.
     Dof,
+    /// Options → Phone Remote: on/off and whether its QR code shows.
+    Remote,
     /// Options → Install Update: what's new in the update, then Install
     /// Update (highlighted) and Back.
     WhatsNew,

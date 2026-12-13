@@ -321,6 +321,7 @@ impl App {
             Some(MenuKind::Layout) => self.layout_labels(),
             Some(MenuKind::Attract) => self.attract_labels(),
             Some(MenuKind::Dof) => self.dof_labels(),
+            Some(MenuKind::Remote) => self.remote_labels(),
             Some(MenuKind::Options) => self.option_labels(),
             Some(MenuKind::WhatsNew) => vec![
                 self.whats_new.as_ref().map_or_else(|| "Install Update".to_string(), |(r, _)| format!("Install Update v{}", r.version)),
@@ -571,14 +572,14 @@ impl App {
             // on with the playfield's video frames, so it costs no extra frames.
             update_icon: (self.update_icon && !self.attract_on && matches!(update_status, updater::Status::Available(_)))
                 .then(|| 0.5 - 0.5 * (std::f64::consts::TAU * now / wheel::UPDATE_GLOW_SECS).cos() as f32),
-            qr: g.qr.as_ref().filter(|_| self.remote.is_some()).map(|q| (q.img, q.modules)),
+            qr: g.qr.as_ref().filter(|_| self.remote.is_some() && self.remote_cfg.show_qr).map(|q| (q.img, q.modules)),
         };
         wheel::draw(&mut g.canvas, lw, lh, &frame);
         if let Some(menu) = &self.menu {
             let names: Vec<&str> = match menu.kind {
                 MenuKind::Exit => EXIT_MENU.to_vec(),
                 MenuKind::Confirm(row) => vec![EXIT_MENU[row], "Back"],
-                MenuKind::Options | MenuKind::Attract | MenuKind::Sound | MenuKind::Layout | MenuKind::Dof | MenuKind::WhatsNew => option_labels.iter().map(String::as_str).collect(),
+                MenuKind::Options | MenuKind::Attract | MenuKind::Sound | MenuKind::Layout | MenuKind::Dof | MenuKind::Remote | MenuKind::WhatsNew => option_labels.iter().map(String::as_str).collect(),
             };
             let title = match menu.kind {
                 MenuKind::Exit => "Exit",
@@ -590,6 +591,7 @@ impl App {
                 MenuKind::Sound => "Sound",
                 MenuKind::Layout => "Layout",
                 MenuKind::Dof => "DOF",
+                MenuKind::Remote => "Phone Remote",
                 MenuKind::WhatsNew => &news_title,
             };
             let view = wheel::MenuView { title, options: &names, selected: menu.selected, t: menu.opened.elapsed().as_secs_f32(), notes: news };

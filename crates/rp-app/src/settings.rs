@@ -470,6 +470,10 @@ pub struct RemoteSettings {
     /// Optional: the host the QR code links to (default: this machine's
     /// address on the home network).
     pub address: Option<String>,
+    /// Show the QR code in the corner of the wheel (Options → Phone Remote
+    /// → Show QR Code). Off keeps the remote running without it.
+    #[serde(default = "yes")]
+    pub show_qr: bool,
     /// Part of `[remote]` couldn't be read (a PIN among it, maybe), so the
     /// remote stays off rather than start without it.
     #[serde(skip)]
@@ -496,7 +500,7 @@ fn default_remote_port() -> u16 {
 
 impl Default for RemoteSettings {
     fn default() -> Self {
-        RemoteSettings { enabled: false, port: default_remote_port(), pin: None, address: None, unreadable: false }
+        RemoteSettings { enabled: false, port: default_remote_port(), pin: None, address: None, show_qr: true, unreadable: false }
     }
 }
 
@@ -678,6 +682,7 @@ pub struct Editable {
     pub dof_rate_cap_ms: u64,
     pub remote: bool,
     pub update_icon: bool,
+    pub show_qr: bool,
 }
 
 /// `text` (the current file contents) with the editable values set, keeping
@@ -707,6 +712,7 @@ fn updated(text: &str, v: &Editable) -> anyhow::Result<String> {
     set("dof", "rate_cap_ms", (v.dof_rate_cap_ms as i64).into());
     set("remote", "enabled", v.remote.into());
     set("update", "icon", v.update_icon.into());
+    set("remote", "show_qr", v.show_qr.into());
     match &v.attract_playlist {
         Some(name) => doc["attract"]["playlist"] = value(name.as_str()),
         None => {
@@ -908,7 +914,7 @@ mod tests {
     #[test]
     fn save_keeps_comments_and_other_keys() {
         let before = "# my notes\n[playfield]\nui_rotation = 270 # turned\n\n[wheel]\nstyle = \"arc\"\n";
-        let v = Editable { style: WheelStyle::Flow, layout: Layout { size: 60, position: WheelPosition::Left, side_wheels: 4, spacing: 70, arc: true }, attract_enabled: false, attract_idle_secs: 60, attract_interval_secs: 6, attract_playlist: Some("Gold Standard".into()), video_sound: false, volume: 40, sound_enabled: false, sound_volume: 30, game_audio: false, game_audio_volume: 50, dof: true, dof_rate_cap_ms: 350, remote: true, update_icon: false };
+        let v = Editable { style: WheelStyle::Flow, layout: Layout { size: 60, position: WheelPosition::Left, side_wheels: 4, spacing: 70, arc: true }, attract_enabled: false, attract_idle_secs: 60, attract_interval_secs: 6, attract_playlist: Some("Gold Standard".into()), video_sound: false, volume: 40, sound_enabled: false, sound_volume: 30, game_audio: false, game_audio_volume: 50, dof: true, dof_rate_cap_ms: 350, remote: true, update_icon: false, show_qr: false };
         let after = updated(before, &v).unwrap();
         assert!(after.contains("# my notes") && after.contains("ui_rotation = 270 # turned"));
         let s = Settings::parse(&after);
@@ -925,6 +931,7 @@ mod tests {
         assert_eq!(s.dof.rate_cap_ms, 350);
         assert!(s.remote.enabled);
         assert!(!s.update.icon);
+        assert!(!s.remote.show_qr);
         assert!(!s.audio.enabled);
         // The old default-playlist setting is taken out.
         let again = updated(&format!("{after}\n[playlists]\ndefault = 'Most Played'\n"), &v).unwrap();
@@ -951,6 +958,7 @@ mod tests {
             dof_rate_cap_ms: 200,
             remote: true,
             update_icon: true,
+            show_qr: true,
         };
         let s = Settings::parse(&updated(before, &v).unwrap());
         assert!(s.remote.enabled);
@@ -959,7 +967,7 @@ mod tests {
     }
 
     fn editable(style: WheelStyle, layout: Layout) -> Editable {
-        Editable { style, layout, attract_enabled: true, attract_idle_secs: 180, attract_interval_secs: 12, attract_playlist: None, video_sound: true, volume: 50, sound_enabled: true, sound_volume: 30, game_audio: true, game_audio_volume: 50, dof: false, dof_rate_cap_ms: 200, remote: false, update_icon: true }
+        Editable { style, layout, attract_enabled: true, attract_idle_secs: 180, attract_interval_secs: 12, attract_playlist: None, video_sound: true, volume: 50, sound_enabled: true, sound_volume: 30, game_audio: true, game_audio_volume: 50, dof: false, dof_rate_cap_ms: 200, remote: false, update_icon: true, show_qr: true }
     }
 
     #[test]

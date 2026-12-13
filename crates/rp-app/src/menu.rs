@@ -156,12 +156,7 @@ impl App {
             "Attract Mode \u{203a}".to_string(),
             "Sound \u{203a}".to_string(),
             "DOF \u{203a}".to_string(),
-            match (&self.remote_error, self.remote.is_some()) {
-                (Some(why), _) => format!("Phone Remote: Can't Start ({why})"),
-                // The address, for typing in when the QR code won't scan.
-                (None, true) => format!("Phone Remote: On \u{b7} {}", self.remote.as_ref().map_or(String::new(), |r| remote::short_url(&r.url().0).to_string())),
-                (None, false) => "Phone Remote: Off".to_string(),
-            },
+            "Phone Remote \u{203a}".to_string(),
             format!("Update Icon: {}", if self.update_icon { "On" } else { "Off" }),
             self.update_label(),
             "Back".to_string(),
@@ -268,6 +263,46 @@ impl App {
             .collect()
     }
 
+    /// The rows of Options → Phone Remote: Show QR Code only while it's on.
+    pub(crate) fn remote_rows(&self) -> Vec<RemoteRow> {
+        use RemoteRow::*;
+        if self.remote_cfg.enabled {
+            vec![Toggle, Qr, Back]
+        } else {
+            vec![Toggle, Back]
+        }
+    }
+
+    pub(crate) fn remote_labels(&self) -> Vec<String> {
+        self.remote_rows()
+            .into_iter()
+            .map(|row| match row {
+                RemoteRow::Toggle => match (&self.remote_error, self.remote.is_some()) {
+                    (Some(why), _) => format!("Phone Remote: Can't Start ({why})"),
+                    // The address, for typing in when the QR code won't scan
+                    // (or is hidden).
+                    (None, true) => format!("Phone Remote: On \u{b7} {}", self.remote.as_ref().map_or(String::new(), |r| remote::short_url(&r.url().0).to_string())),
+                    (None, false) => "Phone Remote: Off".to_string(),
+                },
+                RemoteRow::Qr => format!("Show QR Code: {}", if self.remote_cfg.show_qr { "On" } else { "Off" }),
+                RemoteRow::Back => "Back".to_string(),
+            })
+            .collect()
+    }
+
+    /// Cycles the value on Options → Phone Remote row `row`, applies it, and saves it.
+    pub(crate) fn change_remote(&mut self, row: RemoteRow) {
+        match row {
+            RemoteRow::Toggle => {
+                let on = !self.remote_cfg.enabled;
+                self.set_remote(on, Duration::ZERO);
+            }
+            RemoteRow::Qr => self.remote_cfg.show_qr = !self.remote_cfg.show_qr,
+            RemoteRow::Back => return,
+        }
+        self.save_settings();
+    }
+
     /// Cycles the value on Options → DOF row `row`, applies it, and saves it.
     pub(crate) fn change_dof(&mut self, row: DofRow) {
         match row {
@@ -325,6 +360,7 @@ impl App {
             Some(MenuKind::Attract) => self.attract_rows().len(),
             Some(MenuKind::Sound) => self.sound_rows().len(),
             Some(MenuKind::Dof) => self.dof_rows().len(),
+            Some(MenuKind::Remote) => self.remote_rows().len(),
             _ => return,
         };
         if let Some(m) = self.menu.as_mut() {
@@ -351,10 +387,6 @@ impl App {
     /// Cycles the value on Options row `row`, applies it, and saves it.
     pub(crate) fn change_option(&mut self, row: usize) {
         match row {
-            REMOTE_ROW => {
-                let on = !self.remote_cfg.enabled;
-                self.set_remote(on, Duration::ZERO);
-            }
             UPDATE_ICON_ROW => self.update_icon = !self.update_icon,
             UPDATE_ROW => {
                 match self.updater.status() {
@@ -476,6 +508,7 @@ impl App {
             dof_rate_cap: self.dof.rate_cap_ms,
             rate_cap_choices: dof::RATE_CAP_CHOICES,
             update_icon: self.update_icon,
+            show_qr: self.remote_cfg.show_qr,
             update: update_label_for(&status),
             update_state: match &status {
                 Off => "idle",
@@ -560,6 +593,7 @@ impl App {
             }
             "dof_rate_cap" => self.dof.rate_cap_ms = choice(dof::RATE_CAP_CHOICES)?,
             "update_icon" => self.update_icon = on()?,
+            "show_qr" => self.remote_cfg.show_qr = on()?,
             // Installs only when the menu is up (never mid-game), as from Options.
             "update" => {
                 match (value, self.updater.status()) {
@@ -596,6 +630,7 @@ impl App {
             dof_rate_cap_ms: self.dof.rate_cap_ms,
             remote: self.remote_cfg.enabled,
             update_icon: self.update_icon,
+            show_qr: self.remote_cfg.show_qr,
         };
         if let Err(e) = settings::save(&exe_dir().join("rusty-popper.toml"), &v) {
             log::warn!("Couldn't save settings: {e:#}");
@@ -643,7 +678,7 @@ impl App {
             return;
         }
         // The submenus' rows depend on what's switched on.
-        let (attract_rows, sound_rows, dof_rows) = (self.attract_rows(), self.sound_rows(), self.dof_rows());
+        let (attract_rows, sound_rows, dof_rows, remote_rows) = (self.attract_rows(), self.sound_rows(), self.dof_rows(), self.remote_rows());
         // While a menu is open, browsing buttons move its highlight.
         if let Some(menu) = self.menu.as_mut() {
             let n = match menu.kind {
@@ -654,6 +689,7 @@ impl App {
                 MenuKind::Sound => sound_rows.len(),
                 MenuKind::Layout => LAYOUT_ROWS.len(),
                 MenuKind::Dof => dof_rows.len(),
+                MenuKind::Remote => remote_rows.len(),
             };
             match action {
                 Prev | PagePrev | LetterPrev => {
@@ -718,6 +754,18 @@ impl App {
                         }
                         (MenuKind::Dof, _) => {
                             self.menu = Some(ExitMenu { kind: MenuKind::Options, selected: DOF_ROW, opened: Instant::now() });
+                            return;
+                        }
+                        (MenuKind::Options, REMOTE_ROW) => {
+                            self.menu = Some(ExitMenu { kind: MenuKind::Remote, selected: 0, opened: Instant::now() });
+                            return;
+                        }
+                        (MenuKind::Remote, c) if remote_rows.get(c).is_some_and(|r| *r != RemoteRow::Back) => {
+                            self.change_remote(remote_rows[c]);
+                            return;
+                        }
+                        (MenuKind::Remote, _) => {
+                            self.menu = Some(ExitMenu { kind: MenuKind::Options, selected: REMOTE_ROW, opened: Instant::now() });
                             return;
                         }
                         // An update shows what's new first; Install Update is on that card.
