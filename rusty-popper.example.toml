@@ -97,6 +97,7 @@ style = "wheel"        # "wheel" (flat logos, arc on) or "flow" (cover flow, arc
 # port = 8642
 # pin = '1234'            # optional; the QR code includes it
 # address = '192.168.1.20'  # optional; default: this PC's own address
+# show_qr = true          # false hides the QR code; the remote keeps running
 
 [update]
 # Look for a newer release on GitHub at startup; install from Exit -> Options.

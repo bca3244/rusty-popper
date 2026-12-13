@@ -2,6 +2,14 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.19] - 2026-12-13
+
+### Added
+- **Show QR Code:** the phone remote's QR code on the wheel can be turned off while the remote keeps running, from **Options → Phone Remote → Show QR Code** or the same switch on the phone remote's Settings. Saved as `show_qr` under `[remote]` in `rusty-popper.toml` (on by default).
+
+### Changed
+- **Options → Phone Remote** is now a submenu (like DOF) holding the on/off switch with the remote's address, and Show QR Code while the remote is on.
+
 ## [0.4.18] - 2026-12-12
 
 ### Added
