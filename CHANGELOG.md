@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.21] - 2026-12-14
+
+### Added
+- **Phone remote → Live Screens:** a new button under *Performance & Processes* shows a live picture of every cabinet screen (Topper, Backglass, DMD, Full DMD and Playfield), refreshed about once a second, on the wheel and during a game. Each picture is turned to face someone standing at the cabinet. The cabinet captures the screens only while that page is open on a phone (it stops a few seconds after you leave it or lock the phone), using Windows' own Desktop Duplication and shrinking each picture on the graphics card. The page warns that it may slow a game down a little while it's open.
+
 ## [0.4.20] - 2026-12-14
 
 ### Changed

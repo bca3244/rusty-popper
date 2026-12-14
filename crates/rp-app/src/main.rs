@@ -30,6 +30,7 @@ mod perf;
 mod reload;
 mod remote;
 mod render;
+mod screencap;
 mod session;
 mod settings;
 mod sfx;
