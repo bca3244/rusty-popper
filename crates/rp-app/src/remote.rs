@@ -637,7 +637,7 @@ fn handle(req: &Req, shared: &Shared, tx: &Sender<Queued>) -> Response {
         "/api/news" if get => news(shared),
         "/api/screens" if get => live_screens(shared),
         "/api/screen.jpg" if get => match query_value(query, "n").and_then(|n| n.parse().ok()) {
-            Some(n) => screen_jpeg(shared, n),
+            Some(n) => screen_jpeg(shared, n, query_value(query, "full") == Some("1")),
             None => text(400, "Bad screen"),
         },
         // Ended here, not on the menu thread (closing can take a few
@@ -785,8 +785,9 @@ fn live_screens(shared: &Shared) -> Response {
     respond(200, "application/json", serde_json::to_vec(&listing).unwrap_or_default())
 }
 
-fn screen_jpeg(shared: &Shared, n: usize) -> Response {
-    match shared.capture.lock().ok().and_then(|c| c.jpeg(n)) {
+/// Screen `n`'s latest picture, or (`full`) one taken now at its full size.
+fn screen_jpeg(shared: &Shared, n: usize, full: bool) -> Response {
+    match shared.capture.lock().ok().and_then(|mut c| if full { c.full(n) } else { c.jpeg(n) }) {
         Some(bytes) => respond(200, "image/jpeg", bytes),
         None => text(404, "No picture"),
     }
