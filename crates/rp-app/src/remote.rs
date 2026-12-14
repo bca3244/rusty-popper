@@ -19,7 +19,9 @@
 //!
 //! The page's Performance & Processes view reads CPU, disk and GPU load, and
 //! the running pinball programs it can end, from `/api/perf` once a second
-//! while it's open (see `sysload`).
+//! while it's open (see `sysload`). Its Live Screens view shows a small
+//! picture of each cabinet screen about once a second, captured only while
+//! it's open (see `screencap`).
 
 use anyhow::{Context, Result};
 use serde::Serialize;
@@ -64,6 +66,8 @@ const PIN_FORGET: Duration = Duration::from_secs(60 * 60);
 const ADDRESS_EVERY: Duration = Duration::from_secs(20);
 /// How often to look whether the performance counters can be closed.
 const LOAD_CHECK_EVERY: Duration = Duration::from_secs(5);
+/// How often to look whether the screen capture can be closed.
+const CAPTURE_CHECK_EVERY: Duration = Duration::from_secs(1);
 /// How long a command waits for the menu thread to take it.
 const REPLY_WAIT: Duration = Duration::from_secs(3);
 /// A command the menu thread gets to later than this is dropped: the page
@@ -228,6 +232,8 @@ struct Shared {
     address: Option<String>,
     /// The Performance & Processes counters, open only while a page reads them.
     load: Mutex<crate::sysload::Load>,
+    /// The Live Screens capture, open only while a page reads it.
+    capture: Mutex<crate::screencap::Capture>,
 }
 
 /// The running web server.
@@ -273,6 +279,7 @@ impl Remote {
             pin,
             address,
             load: Mutex::new(crate::sysload::Load::default()),
+            capture: Mutex::new(crate::screencap::Capture::default()),
         });
         let (tx, rx) = std::sync::mpsc::channel();
         let worker = shared.clone();
@@ -286,6 +293,13 @@ impl Remote {
     pub fn url(&self) -> (String, u64) {
         let url = self.shared.url.lock().map(|u| u.clone()).unwrap_or_default();
         (url, self.shared.url_version.load(Ordering::Relaxed))
+    }
+
+    /// Sets the cabinet screens the Live Screens view shows.
+    pub fn set_screens(&self, screens: Vec<crate::screencap::LiveScreen>) {
+        if let Ok(mut c) = self.shared.capture.lock() {
+            c.set_screens(screens);
+        }
     }
 
     /// Publishes what's on screen. `key` identifies it (state and item):
@@ -413,6 +427,7 @@ impl PinGuard {
 fn serve(listener: TcpListener, shared: Arc<Shared>, tx: Sender<Queued>, port: u16) {
     let mut address_checked = std::time::Instant::now();
     let mut load_checked = std::time::Instant::now();
+    let mut capture_checked = std::time::Instant::now();
     while !shared.stop.load(Ordering::Relaxed) {
         // Closes the performance counters once no page is reading them (a
         // busy lock means one is).
@@ -420,6 +435,12 @@ fn serve(listener: TcpListener, shared: Arc<Shared>, tx: Sender<Queued>, port: u
             load_checked = std::time::Instant::now();
             if let Ok(mut load) = shared.load.try_lock() {
                 load.idle();
+            }
+        }
+        if capture_checked.elapsed() >= CAPTURE_CHECK_EVERY {
+            capture_checked = std::time::Instant::now();
+            if let Ok(mut c) = shared.capture.try_lock() {
+                c.idle();
             }
         }
         if address_checked.elapsed() >= ADDRESS_EVERY {
@@ -614,6 +635,11 @@ fn handle(req: &Req, shared: &Shared, tx: &Sender<Queued>) -> Response {
         "/api/wheel.png" if get => wheel_image(shared),
         "/api/perf" if get => perf(shared),
         "/api/news" if get => news(shared),
+        "/api/screens" if get => live_screens(shared),
+        "/api/screen.jpg" if get => match query_value(query, "n").and_then(|n| n.parse().ok()) {
+            Some(n) => screen_jpeg(shared, n),
+            None => text(400, "Bad screen"),
+        },
         // Ended here, not on the menu thread (closing can take a few
         // seconds). A game Rusty Popper started then ends as if it had exited.
         "/api/kill" if post && !has_header => text(403, "Missing header"),
@@ -724,7 +750,7 @@ fn text(code: u16, body: &str) -> Response {
 
 fn page() -> Response {
     respond(200, "text/html; charset=utf-8", PAGE.as_bytes().to_vec())
-        .with_header("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'")
+        .with_header("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob:; frame-ancestors 'none'")
 }
 
 fn status(shared: &Shared) -> Response {
@@ -750,6 +776,20 @@ fn wheel_image(shared: &Shared) -> Response {
 fn perf(shared: &Shared) -> Response {
     let stats = shared.load.lock().map(|mut l| l.read(KILLABLE)).unwrap_or_default();
     respond(200, "application/json", serde_json::to_vec(&stats).unwrap_or_default())
+}
+
+/// The Live Screens reading: which screens there are and whether each has
+/// a picture (taking a new one if the last is over most of a second old).
+fn live_screens(shared: &Shared) -> Response {
+    let listing = shared.capture.lock().map(|mut c| c.read()).unwrap_or_default();
+    respond(200, "application/json", serde_json::to_vec(&listing).unwrap_or_default())
+}
+
+fn screen_jpeg(shared: &Shared, n: usize) -> Response {
+    match shared.capture.lock().ok().and_then(|c| c.jpeg(n)) {
+        Some(bytes) => respond(200, "image/jpeg", bytes),
+        None => text(404, "No picture"),
+    }
 }
 
 /// How many of the installed version's newest CHANGELOG sections the What's
@@ -980,13 +1020,33 @@ impl crate::App {
         }
         let c = &self.remote_cfg;
         match Remote::start(c.port, c.pin.clone(), c.address.clone(), wait) {
-            Ok(r) => self.remote = Some(r),
+            Ok(r) => {
+                r.set_screens(self.live_screens());
+                self.remote = Some(r);
+            }
             Err(e) => {
                 log::warn!("Phone remote: {e:#}");
                 let pin_bad = e.chain().any(|c| c.to_string().contains("PIN"));
                 self.remote_error = Some(if pin_bad { "PIN: letters and digits only".into() } else { format!("port {} busy", c.port) });
             }
         }
+    }
+
+    /// The cabinet's screens for Live Screens, the playfield first, then the
+    /// rest from the top of the cabinet down,
+    /// each turned to face someone looking at it: the playfield as the menu
+    /// faces the player, the others undoing Popper's rotation.
+    fn live_screens(&self) -> Vec<crate::screencap::LiveScreen> {
+        use rp_config::Slot;
+        let order = [(Slot::PlayField, "Playfield"), (Slot::Topper, "Topper"), (Slot::BackGlass, "Backglass"), (Slot::Dmd, "DMD"), (Slot::FullDmd, "Full DMD")];
+        order
+            .iter()
+            .filter_map(|&(slot, name)| {
+                let s = self.screens.iter().find(|s| s.slot == slot)?;
+                let shown = s.rotation + if slot == Slot::PlayField { self.ui_rotation() } else { 0 };
+                Some(crate::screencap::LiveScreen { name, x: s.x, y: s.y, w: s.width, h: s.height, turn: (360 - shown).rem_euclid(360) })
+            })
+            .collect()
     }
 
     /// Carries out the page's commands. Runs every tick, also during a game.

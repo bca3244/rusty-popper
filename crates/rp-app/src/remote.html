@@ -61,7 +61,12 @@
   button.kill { width: auto; min-height: 30px; margin: 0; padding: 0 12px; border-radius: 8px; font-size: 14px; border-color: #5a2a2a; background: transparent; color: #ff8a80; }
   button.kill.armed { background: var(--danger); border-color: var(--danger); color: #fff; }
   #kill-all { min-height: 44px; margin: 2px 0 12px; }
-  #open-perf { margin: -8px 0 14px; }
+  #open-perf { margin: -8px 0 6px; }
+  #open-live { margin: 0 0 14px; }
+  /* Live Screens: one card per cabinet screen with its picture. */
+  .shot { display: block; width: 100%; margin: 12px 0 8px; border-radius: 6px; background: #000; min-height: 40px; }
+  #live-warn { color: var(--dim); font-size: 14px; margin: 0 0 12px; }
+  #live-note { color: var(--dim); font-size: 14px; text-align: center; }
   .meter { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: baseline; margin: 8px 0 10px; }
   .meter span { overflow-wrap: anywhere; }
   .meter output { color: var(--dim); font-variant-numeric: tabular-nums; text-align: right; }
@@ -168,6 +173,12 @@
     </div>
     <p id="perf-note">Reading…</p>
   </section>
+  <section id="live" hidden>
+    <button class="small back">‹ Back</button>
+    <p id="live-warn">Taking these pictures may slow a game down a little while this page is open. Nothing is captured once you leave it.</p>
+    <div id="live-list"></div>
+    <p id="live-note">Reading…</p>
+  </section>
   <section id="news" hidden>
     <button class="small back">‹ Back</button>
     <div id="news-list"></div>
@@ -176,6 +187,7 @@
   <section class="card" id="actions">
     <button id="open-settings" hidden>Settings</button>
     <button id="open-perf">Performance &amp; Processes</button>
+    <button id="open-live">Live Screens</button>
     <button data-cmd="exit">Exit Rusty Popper</button>
     <button data-cmd="restart" class="power">Restart Cabinet</button>
     <button data-cmd="shutdown" class="power">Shut Down Cabinet</button>
@@ -314,15 +326,17 @@ function updateText(st) {
 // main view, so it can never leave the page. The "#/" keeps the address from
 // naming an element, which made Safari jump to it and fight the scroll reset.
 // #/procs (the old Pinball Processes page) now opens the merged page.
-const views = ["settings", "perf", "news"];
+const views = ["settings", "perf", "live", "news"];
 function view() { const v = location.hash.replace(/^#\/?/, "").replace(/^procs$/, "perf"); return views.includes(v) ? v : ""; }
 function route() {
-  const v = view(), settings = v === "settings" && haveSettings, perf = v === "perf", news = v === "news";
+  const v = view(), settings = v === "settings" && haveSettings, perf = v === "perf", live = v === "live", news = v === "news";
   $("settings").hidden = !settings;
   $("perf").hidden = !perf;
+  $("live").hidden = !live;
   $("news").hidden = !news;
-  for (const id of ["game", "actions"]) $(id).hidden = settings || perf || news;
+  for (const id of ["game", "actions"]) $(id).hidden = settings || perf || live || news;
   if (perf) pollPerf();
+  pollLive(); // starts, or stops, the pictures
   if (news) loadNews();
   window.scrollTo(0, 0);
 }
@@ -352,6 +366,7 @@ window.addEventListener("hashchange", navigated);
 window.addEventListener("pageshow", (e) => { if (e.persisted) { navigated(); poll(); } });
 $("open-settings").addEventListener("click", () => openView("settings"));
 $("open-perf").addEventListener("click", () => openView("perf"));
+$("open-live").addEventListener("click", () => openView("live"));
 $("open-news").addEventListener("click", () => openView("news"));
 
 // What's New: an update's notes (when one is on offer), then this version's
@@ -487,7 +502,62 @@ async function pollPerf() {
   } catch (e) { if (gen === perfGen) $("perf-note").textContent = "Cabinet not reachable"; }
   if (gen === perfGen) perfTimer = setTimeout(pollPerf, 1000);
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) pollPerf(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { pollPerf(); pollLive(); } });
+
+// Live Screens: a picture of each cabinet screen, about once a second while
+// that view is open and the phone is looking at it. The cabinet captures
+// only while asked, and stops a few seconds after the asking stops.
+let liveTimer = 0, liveGen = 0, liveNames = "", liveSeq = -1;
+const liveUrls = [];
+async function pollLive() {
+  clearTimeout(liveTimer);
+  const gen = ++liveGen; // a newer call takes over this loop
+  if (view() !== "live" || document.hidden) return;
+  const started = Date.now();
+  try {
+    const r = await fetch("/api/screens" + q, { cache: "no-store", signal: within(5000) });
+    if (gen !== liveGen) return;
+    if (r.ok) await showLive(await r.json(), gen);
+    else $("live-note").textContent = await r.text();
+  } catch (e) { if (gen === liveGen) $("live-note").textContent = "Cabinet not reachable"; }
+  if (gen === liveGen) liveTimer = setTimeout(pollLive, Math.max(200, 1000 - (Date.now() - started)));
+}
+async function showLive(l, gen) {
+  const box = $("live-list"), names = l.screens.map((s) => s.name).join("|");
+  if (names !== liveNames) {
+    liveNames = names;
+    liveSeq = -1;
+    box.textContent = "";
+    for (const s of l.screens) {
+      const card = document.createElement("div"), h = document.createElement("h2"), img = document.createElement("img");
+      card.className = "card group";
+      h.textContent = s.name;
+      img.className = "shot";
+      img.alt = s.name;
+      card.append(h, img);
+      box.appendChild(card);
+    }
+  }
+  $("live-note").textContent = !l.available ? "Can't capture the cabinet's screens: " + (l.error || "unknown reason") : l.screens.length ? "" : "No screens set up.";
+  // Nothing new on the cabinet: keep the pictures shown.
+  if (l.seq === liveSeq) return;
+  let all = true;
+  // Each picture is fetched, then swapped in whole, so nothing flickers.
+  await Promise.all(l.screens.map(async (s, i) => {
+    if (!s.ok) return;
+    try {
+      const r = await fetch("/api/screen.jpg" + q + (q ? "&" : "?") + "n=" + i + "&s=" + l.seq, { cache: "no-store", signal: within(5000) });
+      if (!r.ok) { all = false; return; }
+      if (gen !== liveGen) return;
+      const url = URL.createObjectURL(await r.blob()), img = box.querySelectorAll("img")[i];
+      if (!img || gen !== liveGen) { URL.revokeObjectURL(url); return; }
+      img.src = url;
+      if (liveUrls[i]) URL.revokeObjectURL(liveUrls[i]);
+      liveUrls[i] = url;
+    } catch (e) { all = false; }
+  }));
+  if (all && gen === liveGen) liveSeq = l.seq;
+}
 // Meters are updated in place (so the bars glide); rebuilt only when the
 // list changes.
 function meter() {
