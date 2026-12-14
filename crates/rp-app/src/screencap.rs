@@ -552,7 +552,7 @@ mod tests {
         // Desktop (2,2)-(6,6) at half size is picture (1,1)-(3,3).
         let c = p.crop(2, 2, 4, 4, 2).unwrap();
         assert_eq!((c.w, c.h, reds(&c)), (2, 2, vec![5, 6, 9, 10]));
-        let c = p.crop(-4, 6, 100, 100, 1).unwrap();
+        let c = p.crop(-4, 2, 100, 100, 1).unwrap();
         assert_eq!((c.w, c.h), (4, 2));
         assert!(p.crop(10, 0, 5, 5, 1).is_none());
     }
