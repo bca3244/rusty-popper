@@ -263,7 +263,7 @@ impl App {
             .collect()
     }
 
-    /// The rows of Options → Phone Remote: Show QR Code only while it's on.
+    /// The rows of Options → Phone Remote: Show Web QR Code only while it's on.
     pub(crate) fn remote_rows(&self) -> Vec<RemoteRow> {
         use RemoteRow::*;
         if self.remote_cfg.enabled {
@@ -284,7 +284,7 @@ impl App {
                     (None, true) => format!("Phone Remote: On \u{b7} {}", self.remote.as_ref().map_or(String::new(), |r| remote::short_url(&r.url().0).to_string())),
                     (None, false) => "Phone Remote: Off".to_string(),
                 },
-                RemoteRow::Qr => format!("Show QR Code: {}", if self.remote_cfg.show_qr { "On" } else { "Off" }),
+                RemoteRow::Qr => format!("Show Web QR Code: {}", if self.remote_cfg.show_qr { "On" } else { "Off" }),
                 RemoteRow::Back => "Back".to_string(),
             })
             .collect()

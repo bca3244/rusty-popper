@@ -2,6 +2,12 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.20] - 2026-12-14
+
+### Changed
+- **Show QR Code** is now called **Show Web QR Code**, on the cabinet and the phone, so it's clear which QR code it means.
+- **Phone remote:** after Rusty Popper is updated, the phone page reloads itself (it notices the new version), so new settings and buttons show up without a manual refresh.
+
 ## [0.4.19] - 2026-12-13
 
 ### Added

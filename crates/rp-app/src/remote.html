@@ -136,7 +136,7 @@
       <h2>Cabinet</h2>
       <div class="row"><label for="dof">DOF</label><input type="checkbox" id="dof" data-key="dof"></div>
       <div class="row" data-parent="dof"><label for="dof_rate_cap">Rate Cap</label><select id="dof_rate_cap" data-key="dof_rate_cap"></select></div>
-      <div class="row"><label for="show_qr">Show QR Code</label><input type="checkbox" id="show_qr" data-key="show_qr"></div>
+      <div class="row"><label for="show_qr">Show Web QR Code</label><input type="checkbox" id="show_qr" data-key="show_qr"></div>
     </div>
     <div class="card group">
       <h2>Updates</h2>
@@ -191,6 +191,9 @@ const $ = (id) => document.getElementById(id);
 const within = (ms) => AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined;
 const labels = { menu: "On the wheel", launching: "Launching", playing: "Playing", exiting: "Exiting", other: "A table is running" };
 let imageShown = -1, offline = false;
+// The cabinet's version when this page loaded: after an update it changes,
+// and the page reloads itself so new settings and buttons show up.
+let loadedVersion = null;
 
 function clock(s) {
   const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60;
@@ -209,6 +212,8 @@ function fact(name, value) {
 }
 
 function show(s) {
+  if (loadedVersion === null) loadedVersion = s.version;
+  else if (s.version !== loadedVersion) { location.reload(); return; }
   $("ver").textContent = "v" + s.version;
   const live = s.state !== "menu";
   $("state").textContent = (labels[s.state] || s.state) + (s.secs != null && live ? " · " + clock(s.secs) : "");

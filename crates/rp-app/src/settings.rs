@@ -471,7 +471,7 @@ pub struct RemoteSettings {
     /// address on the home network).
     pub address: Option<String>,
     /// Show the QR code in the corner of the wheel (Options → Phone Remote
-    /// → Show QR Code). Off keeps the remote running without it.
+    /// → Show Web QR Code). Off keeps the remote running without it.
     #[serde(default = "yes")]
     pub show_qr: bool,
     /// Part of `[remote]` couldn't be read (a PIN among it, maybe), so the
