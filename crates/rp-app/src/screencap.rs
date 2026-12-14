@@ -181,7 +181,7 @@ impl Rgb {
     pub fn from_bgra(data: &[u8], w: usize, h: usize, pitch: usize) -> Rgb {
         let mut px = Vec::with_capacity(w * h * 3);
         for row in data.chunks(pitch).take(h) {
-            for p in row[..w * 4].chunks_exact(4) {
+            for p in row[..w * 4].as_chunks::<4>().0 {
                 px.extend_from_slice(&[p[2], p[1], p[0]]);
             }
         }
