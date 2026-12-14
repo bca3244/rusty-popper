@@ -112,17 +112,30 @@ impl Capture {
             }
         }
         let Some(gpu) = self.gpu.as_mut() else { return };
-        let monitors = gpu.grab();
+        let monitors = match gpu.grab() {
+            Ok(m) => m,
+            Err(e) => {
+                // The graphics card was reset or removed: open it all again.
+                log::warn!("Live Screens: {e}");
+                self.gpu = None;
+                return;
+            }
+        };
+        let mut changed = false;
         for (s, jpeg) in self.screens.iter().zip(self.jpegs.iter_mut()) {
             // The monitor holding the screen's centre.
             let (cx, cy) = (s.x + s.w / 2, s.y + s.h / 2);
             let Some(m) = monitors.iter().find(|m| cx >= m.x && cy >= m.y && cx < m.x + m.w && cy < m.y + m.h) else { continue };
-            let Some(pic) = m.pic.as_ref() else { continue };
+            // Unchanged since the last reading: keep its picture.
+            let (Some(pic), true) = (m.pic, m.changed || jpeg.is_none()) else { continue };
             if let Some(cut) = pic.crop(s.x - m.x, s.y - m.y, s.w, s.h, m.scale) {
                 *jpeg = cut.turned(s.turn).jpeg();
+                changed = true;
             }
         }
-        self.seq += 1;
+        if changed {
+            self.seq += 1;
+        }
         self.taken_at = Some(Instant::now());
     }
 
@@ -142,7 +155,7 @@ impl Capture {
 }
 
 /// One monitor's latest picture, in desktop orientation.
-pub struct Monitor {
+pub struct Monitor<'a> {
     /// Its rectangle on the desktop.
     pub x: i32,
     pub y: i32,
@@ -150,7 +163,9 @@ pub struct Monitor {
     pub h: i32,
     /// Desktop pixels per picture pixel (a power of two).
     pub scale: i32,
-    pub pic: Option<Rgb>,
+    pub pic: Option<&'a Rgb>,
+    /// A new picture since the last reading.
+    pub changed: bool,
 }
 
 /// A small RGB picture.
@@ -255,11 +270,13 @@ mod gpu {
         output: IDXGIOutput1,
         dup: Option<IDXGIOutputDuplication>,
         rect: (i32, i32, i32, i32),
-        /// Clockwise quarter turns from the duplicated image to the desktop.
+        /// Degrees clockwise from the duplicated image to the desktop.
         turn: i32,
         shrink: Option<Shrink>,
         last: Option<Rgb>,
         scale: i32,
+        /// Just duplicated: the next frame is taken whole, waiting for it a little.
+        fresh: bool,
     }
 
     /// A copy of the desktop with mipmaps, and a CPU-readable copy of one level.
@@ -297,7 +314,7 @@ mod gpu {
                         continue;
                     }
                     let r = desc.DesktopCoordinates;
-                    let mut out = Out { ctx: ctx.clone(), device: device.clone(), output, dup: None, rect: (r.left, r.top, r.right - r.left, r.bottom - r.top), turn: 0, shrink: None, last: None, scale: 1 };
+                    let mut out = Out { ctx: ctx.clone(), device: device.clone(), output, dup: None, rect: (r.left, r.top, r.right - r.left, r.bottom - r.top), turn: 0, shrink: None, last: None, scale: 1, fresh: true };
                     if let Err(e) = out.duplicate() {
                         last_err = Some(e);
                     }
@@ -314,24 +331,41 @@ mod gpu {
             self.outs.iter().filter(|o| o.dup.is_some()).count()
         }
 
-        /// Every monitor's newest picture (the last one again where nothing changed).
-        pub fn grab(&mut self) -> Vec<Monitor> {
-            self.outs
-                .iter_mut()
-                .map(|o| {
-                    if let Err(e) = o.grab() {
-                        log::debug!("Live Screens: {e}");
+        /// Every monitor's newest picture (the last one again where nothing
+        /// changed). An error means the graphics card was reset or removed.
+        pub fn grab(&mut self) -> Result<Vec<Monitor<'_>>, String> {
+            let mut changed = Vec::with_capacity(self.outs.len());
+            for o in &mut self.outs {
+                changed.push(match o.grab() {
+                    Ok(c) => c,
+                    Err(e) if e.code() == DXGI_ERROR_DEVICE_REMOVED || e.code() == DXGI_ERROR_DEVICE_RESET => return Err(format!("graphics card reset: {}", e.message())),
+                    Err(e) => {
+                        log::debug!("Live Screens: {}", e.message());
+                        false
                     }
+                });
+            }
+            Ok(self
+                .outs
+                .iter()
+                .zip(changed)
+                .map(|(o, changed)| {
                     let (x, y, w, h) = o.rect;
-                    Monitor { x, y, w, h, scale: o.scale, pic: o.last.clone() }
+                    Monitor { x, y, w, h, scale: o.scale, pic: o.last.as_ref(), changed }
                 })
-                .collect()
+                .collect())
         }
     }
 
     impl Out {
         fn duplicate(&mut self) -> Result<(), String> {
             let dup = unsafe { self.output.DuplicateOutput(&self.device) }.map_err(|e| format!("Desktop Duplication: {}", e.message()))?;
+            // The monitor may have moved or changed mode since it was last duplicated.
+            if let Ok(d) = unsafe { self.output.GetDesc() } {
+                let r = d.DesktopCoordinates;
+                self.rect = (r.left, r.top, r.right - r.left, r.bottom - r.top);
+            }
+            self.fresh = true;
             let desc = unsafe { dup.GetDesc() };
             self.turn = match desc.Rotation {
                 DXGI_MODE_ROTATION_ROTATE90 => 90,
@@ -343,37 +377,49 @@ mod gpu {
             Ok(())
         }
 
-        fn grab(&mut self) -> Result<(), String> {
+        /// Takes the newest frame; whether the picture changed.
+        fn grab(&mut self) -> windows::core::Result<bool> {
             if self.dup.is_none() {
                 // Lost (a mode change, a full-screen switch, the lock screen): try again.
-                self.duplicate()?;
+                if let Err(e) = self.duplicate() {
+                    log::debug!("Live Screens: {e}");
+                    return Ok(false);
+                }
             }
-            let Some(dup) = self.dup.clone() else { return Ok(()) };
+            let Some(dup) = self.dup.clone() else { return Ok(false) };
             let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
             let mut res = None;
             // The first frame takes a moment; after that, take whatever is new.
-            let wait = if self.last.is_none() { 300 } else { 0 };
+            let wait = if self.fresh { 300 } else { 0 };
             match unsafe { dup.AcquireNextFrame(wait, &mut info, &mut res) } {
                 Ok(()) => {}
-                Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(()),
+                Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
+                    self.fresh = false;
+                    return Ok(false);
+                }
                 Err(e) => {
-                    if e.code() == DXGI_ERROR_ACCESS_LOST {
-                        self.dup = None;
-                    }
-                    return Err(format!("capture: {}", e.message()));
+                    // Duplicated again on the next reading.
+                    self.dup = None;
+                    self.shrink = None;
+                    return Err(e);
                 }
             }
             let copied = match res {
                 // Only the mouse moved: the picture is unchanged.
-                Some(_) if info.LastPresentTime == 0 && self.last.is_some() => Ok(false),
+                Some(_) if info.LastPresentTime == 0 && !self.fresh => Ok(false),
                 Some(r) => self.copy(&r).map(|_| true),
                 None => Ok(false),
             };
+            self.fresh = false;
             let _ = unsafe { dup.ReleaseFrame() };
-            if copied? {
-                self.read_back()?;
+            match copied {
+                Ok(true) => self.read_back().map(|_| true),
+                Ok(false) => Ok(false),
+                Err(e) => {
+                    log::debug!("Live Screens: {e}");
+                    Ok(false)
+                }
             }
-            Ok(())
         }
 
         /// Copies the desktop image into the mipmapped texture and shrinks it.
@@ -434,11 +480,11 @@ mod gpu {
         }
 
         /// Reads the shrunk copy, turned to the desktop's orientation.
-        fn read_back(&mut self) -> Result<(), String> {
+        fn read_back(&mut self) -> windows::core::Result<()> {
             let Some(s) = self.shrink.as_ref() else { return Ok(()) };
             let mut map = D3D11_MAPPED_SUBRESOURCE::default();
             let pic = unsafe {
-                self.ctx.Map(&s.staging, 0, D3D11_MAP_READ, 0, Some(&mut map)).map_err(|e| e.message())?;
+                self.ctx.Map(&s.staging, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
                 let (w, h) = (s.small.0 as usize, s.small.1 as usize);
                 let pitch = map.RowPitch as usize;
                 let data = std::slice::from_raw_parts(map.pData as *const u8, pitch * (h - 1) + w * 4);
@@ -466,8 +512,8 @@ mod gpu {
         pub fn monitors(&self) -> usize {
             0
         }
-        pub fn grab(&mut self) -> Vec<Monitor> {
-            Vec::new()
+        pub fn grab(&mut self) -> Result<Vec<Monitor<'_>>, String> {
+            Ok(Vec::new())
         }
     }
 }

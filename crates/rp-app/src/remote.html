@@ -507,7 +507,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) { po
 // Live Screens: a picture of each cabinet screen, about once a second while
 // that view is open and the phone is looking at it. The cabinet captures
 // only while asked, and stops a few seconds after the asking stops.
-let liveTimer = 0, liveGen = 0, liveNames = "";
+let liveTimer = 0, liveGen = 0, liveNames = "", liveSeq = -1;
 const liveUrls = [];
 async function pollLive() {
   clearTimeout(liveTimer);
@@ -526,6 +526,7 @@ async function showLive(l, gen) {
   const box = $("live-list"), names = l.screens.map((s) => s.name).join("|");
   if (names !== liveNames) {
     liveNames = names;
+    liveSeq = -1;
     box.textContent = "";
     for (const s of l.screens) {
       const card = document.createElement("div"), h = document.createElement("h2"), img = document.createElement("img");
@@ -538,19 +539,24 @@ async function showLive(l, gen) {
     }
   }
   $("live-note").textContent = !l.available ? "Can't capture the cabinet's screens: " + (l.error || "unknown reason") : l.screens.length ? "" : "No screens set up.";
+  // Nothing new on the cabinet: keep the pictures shown.
+  if (l.seq === liveSeq) return;
+  let all = true;
   // Each picture is fetched, then swapped in whole, so nothing flickers.
   await Promise.all(l.screens.map(async (s, i) => {
     if (!s.ok) return;
     try {
       const r = await fetch("/api/screen.jpg" + q + (q ? "&" : "?") + "n=" + i + "&s=" + l.seq, { cache: "no-store", signal: within(5000) });
-      if (!r.ok || gen !== liveGen) return;
+      if (!r.ok) { all = false; return; }
+      if (gen !== liveGen) return;
       const url = URL.createObjectURL(await r.blob()), img = box.querySelectorAll("img")[i];
       if (!img || gen !== liveGen) { URL.revokeObjectURL(url); return; }
       img.src = url;
       if (liveUrls[i]) URL.revokeObjectURL(liveUrls[i]);
       liveUrls[i] = url;
-    } catch (e) {}
+    } catch (e) { all = false; }
   }));
+  if (all && gen === liveGen) liveSeq = l.seq;
 }
 // Meters are updated in place (so the bars glide); rebuilt only when the
 // list changes.
