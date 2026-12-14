@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.22] - 2026-12-14
+
+### Added
+- **Live Screens → Download:** each screen's card has a *Download* link in its header that saves the picture shown, named after the screen and the time (for example `rusty-popper-playfield-20261213-212200.jpg`).
+
 ## [0.4.21] - 2026-12-14
 
 ### Added
