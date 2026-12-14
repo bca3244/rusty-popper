@@ -7,7 +7,8 @@
 //! exclusive full-screen tables show too). Each reading copies the newest
 //! desktop image on the GPU, shrinks it there (mipmaps), and reads back only
 //! the small copy, about a megabyte; each screen is cut out of it, turned to
-//! face a viewer, and kept as a JPEG for the page to fetch. Readings come at
+//! face a viewer, and kept as a JPEG for the page to fetch. A Download reads
+//! one screen at its full size, once. Readings come at
 //! most a little more often than once a second however many phones ask, and
 //! the duplication is closed a few seconds after the page stops asking.
 
@@ -22,6 +23,8 @@ const RETRY: Duration = Duration::from_secs(10);
 /// A monitor's picture is shrunk (by halves) until its longer side is at most this.
 const MAX_EDGE: u32 = 1280;
 const JPEG_QUALITY: u8 = 72;
+/// Full-size pictures (Download).
+const FULL_QUALITY: u8 = 92;
 
 /// A cabinet screen as the page shows it.
 #[derive(Debug, Clone, PartialEq)]
@@ -144,6 +147,18 @@ impl Capture {
         self.jpegs.get(n)?.clone()
     }
 
+    /// Screen `n` at its full size, from the newest desktop image (for Download).
+    pub fn full(&mut self, n: usize) -> Option<Vec<u8>> {
+        let s = self.screens.get(n)?.clone();
+        let now = Instant::now();
+        self.asked_at = Some(now);
+        if self.gpu.is_none() || self.taken_at.is_none_or(|t| now - t >= FRESH) {
+            self.take(now);
+        }
+        let (rect, pic) = self.gpu.as_mut()?.full(s.x + s.w / 2, s.y + s.h / 2)?;
+        pic.crop(s.x - rect.0, s.y - rect.1, s.w, s.h, 1)?.turned(s.turn).jpeg_q(FULL_QUALITY)
+    }
+
     /// Closes the capture once the page has stopped asking.
     pub fn idle(&mut self) {
         if self.gpu.is_some() && self.asked_at.is_none_or(|t| t.elapsed() >= IDLE) {
@@ -233,8 +248,12 @@ impl Rgb {
     }
 
     pub fn jpeg(&self) -> Option<Vec<u8>> {
+        self.jpeg_q(JPEG_QUALITY)
+    }
+
+    pub fn jpeg_q(&self, quality: u8) -> Option<Vec<u8>> {
         let mut out = Vec::new();
-        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY);
+        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality);
         enc.encode(&self.px, self.w as u32, self.h as u32, image::ExtendedColorType::Rgb8).ok()?;
         Some(out)
     }
@@ -357,7 +376,55 @@ mod gpu {
         }
     }
 
+    impl Gpu {
+        /// The monitor holding desktop point (`x`, `y`) at full size, in
+        /// desktop orientation, with its rectangle.
+        pub fn full(&mut self, x: i32, y: i32) -> Option<((i32, i32, i32, i32), Rgb)> {
+            let o = self.outs.iter().find(|o| x >= o.rect.0 && y >= o.rect.1 && x < o.rect.0 + o.rect.2 && y < o.rect.1 + o.rect.3)?;
+            match o.read_full() {
+                Ok(p) => Some((o.rect, p)),
+                Err(e) => {
+                    log::warn!("Live Screens: full-size picture: {e}");
+                    None
+                }
+            }
+        }
+    }
+
     impl Out {
+        /// Reads the newest copied desktop image (the mip chain's top level)
+        /// through a one-off staging texture.
+        fn read_full(&self) -> Result<Rgb, String> {
+            let s = self.shrink.as_ref().ok_or("no picture yet")?;
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: s.size.0,
+                Height: s.size.1,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Usage: D3D11_USAGE_STAGING,
+                BindFlags: 0,
+                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                MiscFlags: 0,
+            };
+            let mut staging = None;
+            unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut staging)) }.map_err(|e| e.message())?;
+            let staging = staging.ok_or("no staging texture")?;
+            let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+            let pic = unsafe {
+                self.ctx.CopySubresourceRegion(&staging, 0, 0, 0, 0, &s.tex, 0, None);
+                self.ctx.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut map)).map_err(|e| e.message())?;
+                let (w, h) = (s.size.0 as usize, s.size.1 as usize);
+                let pitch = map.RowPitch as usize;
+                let data = std::slice::from_raw_parts(map.pData as *const u8, pitch * (h - 1) + w * 4);
+                let pic = Rgb::from_bgra(data, w, h, pitch);
+                self.ctx.Unmap(&staging, 0);
+                pic
+            };
+            Ok(pic.turned(self.turn))
+        }
+
         fn duplicate(&mut self) -> Result<(), String> {
             let dup = unsafe { self.output.DuplicateOutput(&self.device) }.map_err(|e| format!("Desktop Duplication: {}", e.message()))?;
             // The monitor may have moved or changed mode since it was last duplicated.
@@ -514,6 +581,9 @@ mod gpu {
         }
         pub fn grab(&mut self) -> Result<Vec<Monitor<'_>>, String> {
             Ok(Vec::new())
+        }
+        pub fn full(&mut self, _: i32, _: i32) -> Option<((i32, i32, i32, i32), super::Rgb)> {
+            None
         }
     }
 }

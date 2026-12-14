@@ -538,10 +538,11 @@ async function showLive(l, gen) {
       const card = document.createElement("div"), h = document.createElement("h2"), img = document.createElement("img"), dl = document.createElement("a");
       card.className = "card group";
       h.textContent = s.name;
-      // Saves the picture shown, named after the screen and the time.
+      // Saves the screen at its full size, named after the screen and the time.
       dl.className = "dl";
       dl.textContent = "Download";
       dl.hidden = true;
+      dl.href = "/api/screen.jpg" + q + (q ? "&" : "?") + "n=" + box.children.length + "&full=1";
       dl.addEventListener("click", () => { dl.download = fileName(s.name); });
       h.appendChild(dl);
       img.className = "shot";
@@ -565,7 +566,7 @@ async function showLive(l, gen) {
       if (!img || gen !== liveGen) { URL.revokeObjectURL(url); return; }
       img.src = url;
       const dl = box.querySelectorAll("a.dl")[i];
-      if (dl) { dl.href = url; dl.hidden = false; }
+      if (dl) dl.hidden = false;
       if (liveUrls[i]) URL.revokeObjectURL(liveUrls[i]);
       liveUrls[i] = url;
     } catch (e) { all = false; }

@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.23] - 2026-12-14
+
+### Changed
+- **Live Screens → Download** now saves the screen at its full native resolution (taken when you tap it), instead of the smaller picture the page shows. The live pictures stay small so games aren't slowed down.
+
 ## [0.4.22] - 2026-12-14
 
 ### Added
