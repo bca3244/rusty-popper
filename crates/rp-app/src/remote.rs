@@ -1032,12 +1032,13 @@ impl crate::App {
         }
     }
 
-    /// The cabinet's screens for Live Screens, top of the cabinet first,
+    /// The cabinet's screens for Live Screens, the playfield first, then the
+    /// rest from the top of the cabinet down,
     /// each turned to face someone looking at it: the playfield as the menu
     /// faces the player, the others undoing Popper's rotation.
     fn live_screens(&self) -> Vec<crate::screencap::LiveScreen> {
         use rp_config::Slot;
-        let order = [(Slot::Topper, "Topper"), (Slot::BackGlass, "Backglass"), (Slot::Dmd, "DMD"), (Slot::FullDmd, "Full DMD"), (Slot::PlayField, "Playfield")];
+        let order = [(Slot::PlayField, "Playfield"), (Slot::Topper, "Topper"), (Slot::BackGlass, "Backglass"), (Slot::Dmd, "DMD"), (Slot::FullDmd, "Full DMD")];
         order
             .iter()
             .filter_map(|&(slot, name)| {
