@@ -18,14 +18,21 @@ impl App {
                 // player switched to meanwhile keeps it.
                 let ran = p.ctl.stop_requested() || matches!(result, Ok(rp_launch::Outcome::Finished { .. }));
                 let failed = !p.ctl.stop_requested() && !matches!(result, Ok(rp_launch::Outcome::Finished { .. }));
-                let index = p.index;
+                // Not when the player closed it: they meant to.
+                let quick = !p.ctl.stop_requested() && matches!(result, Ok(rp_launch::Outcome::Finished { secs }) if secs < QUICK_EXIT_SECS);
+                let (index, launched_at) = (p.index, std::mem::take(&mut p.launched_at));
                 match result {
                     Ok(outcome) => log::info!("Back from game ({outcome:?})"),
                     Err(e) => log::error!("Launch failed: {e:#}"),
                 }
                 self.return_from_game(el, ran);
-                if failed {
-                    self.launch_failed(index);
+                // A VPX 10.9 table that didn't start, or stopped soon after: its log may say why.
+                // A table that ran a little while only for a script error (it may have been quit on purpose).
+                let reason = (failed || quick).then(|| self.vpx_failure(index, &launched_at, !failed)).flatten();
+                match reason {
+                    Some(why) => self.table_problem(index, failed, why),
+                    None if failed => self.launch_failed(index),
+                    None => {}
                 }
                 return Ok(());
             }
@@ -272,11 +279,14 @@ impl App {
         }
         // Behind the table the loop keeps its own slow beat.
         self.waker.wake_on_frames(false);
+        // The last table's problem is old news now.
+        self.problem = None;
         self.playing = Some(Playing {
             rx,
             ctl,
             index,
             since: Instant::now(),
+            launched_at: jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S").to_string(),
             process_since: None,
             game_up: false,
             table_up: false,
@@ -311,6 +321,49 @@ impl App {
                 Err(what.into())
             }
         }
+    }
+
+    /// The phone remote's Table Buttons: presses `button` in the running
+    /// table, if it's the window in front.
+    pub(crate) fn press_table_button(&mut self, button: crate::tablekeys::TableButton) -> Result<(), String> {
+        let Some(p) = self.playing.as_ref() else { return Err("No game is running".into()) };
+        if !p.game_up || p.exiting_since.is_some() || p.ctl.stop_requested() {
+            return Err("The table isn't up yet".into());
+        }
+        let rects: Vec<(i32, i32, i32, i32)> = self.screens.iter().map(|s| (s.x, s.y, s.width, s.height)).collect();
+        let (fg, pid) = win::foreground_of(&rects);
+        // Only into the game's own window (never another program's dialog).
+        if fg != win::Foreground::Other || !p.ctl.game_pids().contains(&pid) {
+            return Err("The table's window isn't in front".into());
+        }
+        // VPX 10.9's own tables use its key setup; others VPX's standard keys.
+        let vpx_table = matches!(&self.lib.items[p.index].kind, Kind::Game { emu, .. } if emu.id == library::VPX_EMU_ID);
+        let ini = self.source.vpx.as_ref().filter(|_| vpx_table).map(|v| &v.ini);
+        let key = button.key(ini)?;
+        log::info!("Phone remote: {} ({key:?})", button.label());
+        crate::tablekeys::press(key, button.hold_ms());
+        Ok(())
+    }
+
+    /// Why VPX 10.9 table `index` stopped, from `vpinball.log` since it was
+    /// launched (`None` for other tables, or when it logged no error).
+    fn vpx_failure(&self, index: usize, launched_at: &str, script_only: bool) -> Option<String> {
+        let Kind::Game { emu, .. } = &self.lib.items.get(index)?.kind else { return None };
+        let v = self.source.vpx.as_ref().filter(|_| emu.id == library::VPX_EMU_ID)?;
+        let path = rp_config::vpx::log_path(v.ini_path.as_deref(), &v.root);
+        let why = rp_config::vpx::log_failure(&rp_config::vpx::read_log_tail(&path)?, launched_at, script_only)?;
+        log::warn!("VPX 10.9's log ({}) says: {why}", path.display());
+        Some(why)
+    }
+
+    /// Says on the wheel (for longer than a plain notice) and on the phone
+    /// remote why a VPX 10.9 table didn't start or stopped.
+    fn table_problem(&mut self, index: usize, failed: bool, why: String) {
+        let title = self.lib.items.get(index).map_or("the game", |it| it.title.as_str());
+        let text = if failed { format!("Couldn't start {title}\n{why}") } else { format!("{title} stopped\n{why}") };
+        let now = Instant::now();
+        self.problem = Some((text.replacen('\n', ": ", 1), now));
+        self.notice = Some((text, now));
     }
 
     /// Tells the player on the wheel that a game didn't start (instead of a

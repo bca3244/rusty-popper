@@ -118,6 +118,8 @@ pub enum Command {
     Shutdown,
     /// Change a setting (`key`, `value`), as Options would.
     Set(String, String),
+    /// Press a button in the running table (Table Buttons).
+    Press(crate::tablekeys::TableButton),
 }
 
 /// The Options settings, for the page's Settings card.
@@ -211,6 +213,8 @@ pub struct Snapshot {
     pub version: &'static str,
     /// Bumped whenever the wheel image changes, so the page reloads it.
     pub image: u64,
+    /// Why the last VPX 10.9 table didn't start or stopped, for a while after.
+    pub problem: Option<String>,
     #[serde(skip)]
     pub since: Option<SystemTime>,
     #[serde(skip)]
@@ -242,7 +246,8 @@ pub struct Remote {
     rx: Receiver<Queued>,
     thread: Option<JoinHandle<()>>,
     /// The last thing published, to skip unchanged snapshots.
-    last_key: Option<(u8, usize)>,
+    /// (state, item, problem): what the last snapshot was built from.
+    last_key: Option<(u8, usize, u64)>,
     image_version: u64,
     /// When the settings were last published.
     settings_at: Option<std::time::Instant>,
@@ -304,7 +309,7 @@ impl Remote {
 
     /// Publishes what's on screen. `key` identifies it (state and item):
     /// `build` only runs when that changed since the last call.
-    pub fn publish(&mut self, key: (u8, usize), build: impl FnOnce() -> Snapshot) {
+    pub fn publish(&mut self, key: (u8, usize, u64), build: impl FnOnce() -> Snapshot) {
         if self.last_key == Some(key) {
             return;
         }
@@ -765,8 +770,10 @@ fn status(shared: &Shared) -> Response {
 fn wheel_image(shared: &Shared) -> Response {
     let path = shared.snapshot.lock().ok().and_then(|s| s.wheel_png.clone());
     let data = path.filter(|p| std::fs::metadata(p).is_ok_and(|m| m.len() <= MAX_IMAGE)).and_then(|p| std::fs::read(p).ok());
+    // VPX 10.9's wheels may be JPEGs.
+    let kind = if data.as_ref().is_some_and(|b| b.starts_with(&[0xFF, 0xD8])) { "image/jpeg" } else { "image/png" };
     match data {
-        Some(bytes) => respond(200, "image/png", bytes),
+        Some(bytes) => respond(200, kind, bytes),
         None => text(404, "No wheel image"),
     }
 }
@@ -842,6 +849,7 @@ fn command_of(path: &str, query: &str) -> Option<Command> {
         "/api/exit" => Some(Command::Exit),
         "/api/restart" => Some(Command::Restart),
         "/api/shutdown" => Some(Command::Shutdown),
+        "/api/press" => crate::tablekeys::TableButton::from_name(query_value(query, "button")?).map(Command::Press),
         "/api/set" => {
             let (key, value) = (query_value(query, "key")?, query_value(query, "value")?);
             (word(key) && word(value)).then(|| Command::Set(key.to_string(), value.to_string()))
@@ -1074,6 +1082,9 @@ impl crate::App {
                     let _ = reply.send(Ok(()));
                     el.exit();
                 }
+                Command::Press(button) => {
+                    let _ = reply.send(self.press_table_button(button));
+                }
                 Command::Restart | Command::Shutdown => {
                     let flag = if cmd == Command::Restart { "/r" } else { "/s" };
                     match self.playing.as_mut() {
@@ -1109,11 +1120,19 @@ impl crate::App {
     /// Tells the page what's on screen: `state` (MENU, PLAYING, ...) and the
     /// item it's about. Cheap when nothing changed.
     pub(crate) fn publish_remote(&mut self, state: u8, index: Option<usize>, since: Option<std::time::Instant>, note: Option<&str>) {
-        let Some(r) = self.remote.as_mut() else { return };
-        let lib = &self.lib;
+        if self.remote.is_none() {
+            return;
+        }
         // Without an item, the note tells snapshots apart.
         let key = index.unwrap_or_else(|| note.map_or(usize::MAX, |n| n.bytes().fold(5381usize, |h, b| h.wrapping_mul(33) ^ b as usize)));
-        r.publish((state, key), || {
+        if self.problem.as_ref().is_some_and(|(_, at)| at.elapsed() >= crate::PROBLEM_SECS) {
+            self.problem = None;
+        }
+        let problem = self.problem.as_ref().map(|(text, _)| text.clone());
+        let problem_key = self.problem.as_ref().map_or(0, |(text, _)| text.bytes().fold(5381u64, |h, b| h.wrapping_mul(33) ^ b as u64) | 1);
+        let Some(r) = self.remote.as_mut() else { return };
+        let lib = &self.lib;
+        r.publish((state, key, problem_key), || {
             let item = index.and_then(|i| lib.items.get(i));
             let (game, note) = match item.map(|it| (it, &it.kind)) {
                 Some((it, crate::Kind::Game { game, emu })) => (
@@ -1142,6 +1161,7 @@ impl crate::App {
                 wheel_png: game.as_ref().and(item).and_then(|it| it.wheel_png.clone()),
                 game,
                 note,
+                problem,
                 since: since.map(|t| SystemTime::now() - t.elapsed()),
                 ..Default::default()
             }
@@ -1207,6 +1227,9 @@ mod tests {
         assert_eq!(short_url("http://192.168.1.20:8642/?pin=42"), "192.168.1.20:8642");
         assert_eq!(command_of("/api/shutdown", ""), Some(Command::Shutdown));
         assert_eq!(command_of("/api/format", ""), None);
+        assert_eq!(command_of("/api/press", "button=coin"), Some(Command::Press(crate::tablekeys::TableButton::Coin)));
+        assert_eq!(command_of("/api/press", "button=exit"), None);
+        assert_eq!(command_of("/api/press", ""), None);
         assert_eq!(command_of("/api/set", "pin=1&key=volume&value=40"), Some(Command::Set("volume".into(), "40".into())));
         assert_eq!(command_of("/api/set", "key=volume&value=4%200"), None);
         assert_eq!(command_of("/api/set", "key=volume"), None);
@@ -1263,7 +1286,7 @@ mod tests {
         use std::io::{Read, Write};
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let mut remote = Remote::start(port, Some("9".into()), Some("127.0.0.1".into()), Duration::ZERO).unwrap();
-        remote.publish((0, 3), || Snapshot { state: "menu", game: Some(GameInfo { title: "Attack from Mars".into(), ..Default::default() }), ..Default::default() });
+        remote.publish((0, 3, 0), || Snapshot { state: "menu", game: Some(GameInfo { title: "Attack from Mars".into(), ..Default::default() }), ..Default::default() });
         let get = |req: &str| {
             let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
             s.write_all(req.as_bytes()).unwrap();

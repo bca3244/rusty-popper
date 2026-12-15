@@ -312,7 +312,7 @@ impl App {
         if self.card.as_ref().is_some_and(|c| c.expired()) {
             self.close_card();
         }
-        if self.notice.as_ref().is_some_and(|(_, at)| at.elapsed().as_secs_f32() > overlay::NOTICE_SECS) {
+        if self.notice.as_ref().is_some_and(|(text, at)| at.elapsed().as_secs_f32() > overlay::notice_secs(text)) {
             self.notice = None;
         }
         let (style, layout) = (self.style, self.layout);

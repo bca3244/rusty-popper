@@ -61,7 +61,12 @@ impl App {
             .iter()
             .map(|&i| {
                 let it = &self.lib.items[i];
-                if it.is_playlist() { '*' } else { library::letter_of(&it.title) }
+                match it.game_id() {
+                    None => '*',
+                    // VPX 10.9's tables sort with "The" set aside, so they jump that way too.
+                    Some(id) if id < 0 => library::letter_of(rp_config::vpx::sort_title(&it.title)),
+                    Some(_) => library::letter_of(&it.title),
+                }
             })
             .collect();
         let pos = library::letter_jump(&letters, cur, dir);
