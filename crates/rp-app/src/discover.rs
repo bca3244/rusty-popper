@@ -191,7 +191,11 @@ pub fn vpx_exe(dir: &Path, strict: bool) -> Option<PathBuf> {
                 n.starts_with("vpinballx") && n.ends_with(".exe")
             })
             .collect();
-        any.sort();
+        // A 64-bit build first, then BGFX, then by name.
+        any.sort_by_key(|p| {
+            let n = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+            (n.contains("64"), n.contains("bgfx"), n)
+        });
         any.pop()
     })?;
     let name = dir.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();

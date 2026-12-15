@@ -6,8 +6,9 @@ All notable changes to Rusty Popper. Versions follow the GitHub [releases](https
 
 ### Added
 - **VPX 10.9 Beta 2 table packs:** `.vpz` tables, and VPZ folder packs (a folder with a pack's `manifest.json` and `table.json`), now show on the wheel beside `.vpx` tables and launch with `-Play`, using the `.info` and `medias` beside them.
-- **VPX 10.9 `(ScoreView)` media:** the score view screen plays a table's `(ScoreView)` media, VPX 10.9's own name for it, or its `(FullDMD)` media when it has none. Wheel images may also be `.jpg`, and screen media `.webp`, `.wmv`, `.flv` or `.mpg`, as 10.9's own front end allows.
-- **Phone remote → Table Buttons:** while a game is up, *Start*, *Launch Ball*, *Coin* and *Pause* buttons under it press that button in the table, using VPX 10.9's own key setup for its tables and Visual Pinball's standard keys (1, Enter, 5, P) for others.
+- **VPX 10.9 `(ScoreView)` media:** the score view screen plays a table's `(ScoreView)` media, VPX 10.9's own name for it, or its `(FullDMD)` media when it has none. Wheel images may also be `.jpg`, and screen media `.webp`, `.wmv`, `.flv` or `.mpg`, as 10.9's own front end allows. A folder pack keeps its whole folder name ("Dr. Dude (Bally 1990)").
+- New VPX 10.9 tables are now noticed while the wheel is idle when they're added up to two folders inside a table folder (a maker's folder, say), not only one.
+- **Phone remote → Table Buttons:** while a game is up, *Start*, *Launch Ball*, *Coin* and *Pause* buttons under it press that button in the table, using VPX 10.9's own key setup for its tables (the phone says so when VPX maps a button to a joystick button only) and Visual Pinball's standard keys (1, Enter, 5, P) for others. They only press into the game's own window.
 - **Why a VPX 10.9 table didn't start:** when a 10.9 table closes within half a minute (or never comes up), Rusty Popper reads VPX's `vpinball.log` and, if it logged an error since the launch (a script error, say), shows it under "Couldn't start …" on the wheel for a few seconds and on the phone remote for two minutes. Errors VPX logs at every start are left out.
 
 ### Changed

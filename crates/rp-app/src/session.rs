@@ -18,7 +18,8 @@ impl App {
                 // player switched to meanwhile keeps it.
                 let ran = p.ctl.stop_requested() || matches!(result, Ok(rp_launch::Outcome::Finished { .. }));
                 let failed = !p.ctl.stop_requested() && !matches!(result, Ok(rp_launch::Outcome::Finished { .. }));
-                let quick = matches!(result, Ok(rp_launch::Outcome::Finished { secs }) if secs < QUICK_EXIT_SECS);
+                // Not when the player closed it: they meant to.
+                let quick = !p.ctl.stop_requested() && matches!(result, Ok(rp_launch::Outcome::Finished { secs }) if secs < QUICK_EXIT_SECS);
                 let (index, launched_at) = (p.index, std::mem::take(&mut p.launched_at));
                 match result {
                     Ok(outcome) => log::info!("Back from game ({outcome:?})"),
@@ -26,7 +27,8 @@ impl App {
                 }
                 self.return_from_game(el, ran);
                 // A VPX 10.9 table that didn't start, or stopped soon after: its log may say why.
-                let reason = (failed || quick).then(|| self.vpx_failure(index, &launched_at)).flatten();
+                // A table that ran a little while only for a script error (it may have been quit on purpose).
+                let reason = (failed || quick).then(|| self.vpx_failure(index, &launched_at, !failed)).flatten();
                 match reason {
                     Some(why) => self.table_problem(index, failed, why),
                     None if failed => self.launch_failed(index),
@@ -277,6 +279,8 @@ impl App {
         }
         // Behind the table the loop keeps its own slow beat.
         self.waker.wake_on_frames(false);
+        // The last table's problem is old news now.
+        self.problem = None;
         self.playing = Some(Playing {
             rx,
             ctl,
@@ -328,26 +332,26 @@ impl App {
         }
         let rects: Vec<(i32, i32, i32, i32)> = self.screens.iter().map(|s| (s.x, s.y, s.width, s.height)).collect();
         let (fg, pid) = win::foreground_of(&rects);
-        let pids = p.ctl.game_pids();
-        if fg != win::Foreground::Other || !(pids.is_empty() || pids.contains(&pid)) {
+        // Only into the game's own window (never another program's dialog).
+        if fg != win::Foreground::Other || !p.ctl.game_pids().contains(&pid) {
             return Err("The table's window isn't in front".into());
         }
         // VPX 10.9's own tables use its key setup; others VPX's standard keys.
         let vpx_table = matches!(&self.lib.items[p.index].kind, Kind::Game { emu, .. } if emu.id == library::VPX_EMU_ID);
         let ini = self.source.vpx.as_ref().filter(|_| vpx_table).map(|v| &v.ini);
-        let vk = button.vk(ini);
-        log::info!("Phone remote: {} (key {vk:#04x})", button.label());
-        crate::tablekeys::press(vk, button.hold_ms());
+        let key = button.key(ini)?;
+        log::info!("Phone remote: {} ({key:?})", button.label());
+        crate::tablekeys::press(key, button.hold_ms());
         Ok(())
     }
 
     /// Why VPX 10.9 table `index` stopped, from `vpinball.log` since it was
     /// launched (`None` for other tables, or when it logged no error).
-    fn vpx_failure(&self, index: usize, launched_at: &str) -> Option<String> {
+    fn vpx_failure(&self, index: usize, launched_at: &str, script_only: bool) -> Option<String> {
         let Kind::Game { emu, .. } = &self.lib.items.get(index)?.kind else { return None };
         let v = self.source.vpx.as_ref().filter(|_| emu.id == library::VPX_EMU_ID)?;
         let path = rp_config::vpx::log_path(v.ini_path.as_deref(), &v.root);
-        let why = rp_config::vpx::log_failure(&rp_config::vpx::read_log_tail(&path)?, launched_at)?;
+        let why = rp_config::vpx::log_failure(&rp_config::vpx::read_log_tail(&path)?, launched_at, script_only)?;
         log::warn!("VPX 10.9's log ({}) says: {why}", path.display());
         Some(why)
     }

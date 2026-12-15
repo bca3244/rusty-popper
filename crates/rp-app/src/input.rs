@@ -202,6 +202,17 @@ fn layout_dependent(vk: i64) -> bool {
 /// The virtual-key code of the key VPX 10.9 maps by SDL scancode (USB HID
 /// usage: 4 = A, 225 = left Shift...), or `None` for one we don't know.
 pub fn sdl_scancode_vk(sc: u32) -> Option<i64> {
+    Some(keycode_to_vk(sdl_scancode_keycode(sc)?) as i64).filter(|&vk| vk != 0)
+}
+
+/// The Windows scan code (0xE0xx for an extended key) of the key VPX 10.9
+/// maps by SDL scancode: the very key, wherever it sits on the layout.
+pub fn sdl_scancode_windows(sc: u32) -> Option<u32> {
+    use winit::platform::scancode::PhysicalKeyExtScancode;
+    sdl_scancode_keycode(sc)?.to_scancode().filter(|&s| s != 0)
+}
+
+fn sdl_scancode_keycode(sc: u32) -> Option<KeyCode> {
     use KeyCode::*;
     const LETTERS: [KeyCode; 26] = [
         KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO, KeyP,
@@ -255,7 +266,7 @@ pub fn sdl_scancode_vk(sc: u32) -> Option<i64> {
         230 => AltRight,
         _ => return None,
     };
-    Some(keycode_to_vk(code) as i64).filter(|&vk| vk != 0)
+    Some(code)
 }
 
 /// The built-in letter keys (P, W, I, H, Q) by their label on this keyboard.

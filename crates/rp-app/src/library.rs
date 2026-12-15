@@ -67,14 +67,21 @@ impl Source {
     }
 
     /// Changes when the tables may have: Popper's database, VPX's table
-    /// folders and the folders right inside them (a table added or removed).
+    /// folders and what's two levels inside them (a table, or a pack's
+    /// files, added or removed).
     pub fn stamp(&self) -> Option<std::time::SystemTime> {
         let mtime = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
         let mut times: Vec<std::time::SystemTime> = self.popper.iter().filter_map(|p| mtime(&p.join("PUPDatabase.db"))).collect();
         for dir in self.vpx.iter().flat_map(|v| v.tables.iter()) {
             times.extend(mtime(dir));
-            if let Ok(list) = std::fs::read_dir(dir) {
-                times.extend(list.flatten().filter_map(|e| e.metadata().ok()?.modified().ok()));
+            // Two levels: a table's folder, or a maker's folder holding table folders.
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                times.extend(e.metadata().ok().and_then(|m| m.modified().ok()));
+                if e.file_type().is_ok_and(|t| t.is_dir()) {
+                    for inner in std::fs::read_dir(e.path()).into_iter().flatten().flatten() {
+                        times.extend(inner.metadata().ok().and_then(|m| m.modified().ok()));
+                    }
+                }
             }
         }
         times.into_iter().max()
@@ -400,7 +407,7 @@ impl Library {
         if let Some(v) = &src.vpx {
             let emu = vpx_emulator(v);
             for t in tables {
-                let name = t.path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let name = vpx::table_stem(&t.path);
                 let media = Arc::new(t.media);
                 let game = Game {
                     id: vpx_game_id(&t.path),

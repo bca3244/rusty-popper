@@ -770,8 +770,10 @@ fn status(shared: &Shared) -> Response {
 fn wheel_image(shared: &Shared) -> Response {
     let path = shared.snapshot.lock().ok().and_then(|s| s.wheel_png.clone());
     let data = path.filter(|p| std::fs::metadata(p).is_ok_and(|m| m.len() <= MAX_IMAGE)).and_then(|p| std::fs::read(p).ok());
+    // VPX 10.9's wheels may be JPEGs.
+    let kind = if data.as_ref().is_some_and(|b| b.starts_with(&[0xFF, 0xD8])) { "image/jpeg" } else { "image/png" };
     match data {
-        Some(bytes) => respond(200, "image/png", bytes),
+        Some(bytes) => respond(200, kind, bytes),
         None => text(404, "No wheel image"),
     }
 }

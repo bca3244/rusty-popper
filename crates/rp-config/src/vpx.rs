@@ -163,8 +163,8 @@ const ROUTINE_ERRORS: &[&str] = &["Unable to load file:"];
 /// Why a table stopped, from `vpinball.log`'s lines (`2026-12-09 16:52:12.378
 /// ERROR [Main] [Func@468] message`) logged at or after `since` (local time,
 /// `YYYY-MM-DD HH:MM:SS`): its last script error, else its last other
-/// error. `None` when it logged none.
-pub fn log_failure(log: &str, since: &str) -> Option<String> {
+/// error (unless `script_only`). `None` when it logged none.
+pub fn log_failure(log: &str, since: &str, script_only: bool) -> Option<String> {
     let mut script = None;
     let mut other = None;
     for line in log.lines() {
@@ -185,7 +185,7 @@ pub fn log_failure(log: &str, since: &str) -> Option<String> {
             other = Some(msg);
         }
     }
-    let msg = script.or(other)?;
+    let msg = if script_only { script? } else { script.or(other)? };
     let mut out: String = msg.chars().take(120).collect();
     if out.len() < msg.len() {
         out.push('…');
@@ -220,7 +220,8 @@ impl TableMedia {
     pub fn read(table: &Path) -> TableMedia {
         let folder = table.parent().unwrap_or(Path::new(""));
         let dir = folder.join("medias");
-        let mut names: Vec<String> = [table.file_stem(), folder.file_name()].into_iter().flatten().map(|n| n.to_string_lossy().to_lowercase()).collect();
+        let stem = table_stem(table);
+        let mut names: Vec<String> = [Some(stem.as_str()).filter(|s| !s.is_empty()), folder.file_name().and_then(|n| n.to_str())].into_iter().flatten().map(str::to_lowercase).collect();
         names.dedup();
         let files = std::fs::read_dir(&dir)
             .map(|list| {
@@ -335,6 +336,17 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// A table's name, without its extension: a `.vpx` or `.vpz` file's, or a
+/// folder pack's whole folder name (less `.vpz`): "Dr. Dude" stays whole.
+pub fn table_stem(path: &Path) -> String {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("vpx" | "vpz") => name[..name.len() - 4].to_string(),
+        _ => name,
+    }
+}
+
 /// A VPZ folder pack: a folder holding a table as a pack's loose files.
 pub fn is_folder_pack(dir: &Path) -> bool {
     dir.join("manifest.json").is_file() && dir.join("table.json").is_file()
@@ -357,9 +369,9 @@ pub fn sort_title(title: &str) -> &str {
 }
 
 fn read_table(path: &Path) -> Table {
-    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let stem = table_stem(path);
     let folder = path.parent().unwrap_or(Path::new(""));
-    let info = [Some(path.with_extension("info")), folder.file_name().map(|n| folder.join(format!("{}.info", n.to_string_lossy())))]
+    let info = [Some(folder.join(format!("{stem}.info"))), folder.file_name().map(|n| folder.join(format!("{}.info", n.to_string_lossy())))]
         .into_iter()
         .flatten()
         .find_map(|p| std::fs::read(p).ok())
@@ -432,11 +444,12 @@ Mapping.UIPrev=\nMapping.Plunger0.Position=SDLJoy_0300d4f7_1;514;P;0;1;1\nMappin
 2026-12-09 16:52:13.000 ERROR [Main] [Player::OnScriptError@1812] Runtime error on line 52, col 3: Type mismatch: 'Controller'\n\
 2026-12-09 16:52:14.000 ERROR [Main] [Renderer@1] Out of video memory\n\
 2026-12-09 16:52:14.546 INFO  [DOF.EventQueue] [DOF:DOFPlugin::OnDOFLog@113] Failed: 117\n";
-        assert_eq!(log_failure(log, "2026-12-09 16:52:00").as_deref(), Some("Runtime error on line 52, col 3: Type mismatch: 'Controller'"));
-        assert_eq!(log_failure(log, "2026-12-09 16:52:14").as_deref(), Some("Out of video memory"));
+        assert_eq!(log_failure(log, "2026-12-09 16:52:00", false).as_deref(), Some("Runtime error on line 52, col 3: Type mismatch: 'Controller'"));
+        assert_eq!(log_failure(log, "2026-12-09 16:52:14", false).as_deref(), Some("Out of video memory"));
+        assert_eq!(log_failure(log, "2026-12-09 16:52:14", true), None);
         // Only the routine ones (and info lines) since then: nothing to say.
-        assert_eq!(log_failure(&log.lines().take(3).collect::<Vec<_>>().join("\n"), "2026-12-09 16:52:00"), None);
-        assert_eq!(log_failure(log, "2026-12-10 00:00:00"), None);
+        assert_eq!(log_failure(&log.lines().take(3).collect::<Vec<_>>().join("\n"), "2026-12-09 16:52:00", false), None);
+        assert_eq!(log_failure(log, "2026-12-10 00:00:00", false), None);
     }
 
     #[test]
@@ -457,7 +470,15 @@ Mapping.UIPrev=\nMapping.Plunger0.Position=SDLJoy_0300d4f7_1;514;P;0;1;1\nMappin
         }
         std::fs::write(root.join("Zip Table").join("medias").join("(ScoreView) The Zip.mp4"), b"x").unwrap();
         std::fs::write(root.join("Zip Table").join("medias").join("(FullDMD) The Zip.mp4"), b"x").unwrap();
-        let tables = scan_tables(std::slice::from_ref(&root));
+        let dotted = root.join("Dr. Dude (Bally 1990)");
+        std::fs::create_dir_all(dotted.join("medias")).unwrap();
+        for f in [dotted.join("manifest.json"), dotted.join("table.json"), root.join("Dr. Dude (Bally 1990).info")] {
+            std::fs::write(f, b"{}").unwrap();
+        }
+        let mut tables = scan_tables(std::slice::from_ref(&root));
+        let dude = tables.remove(0);
+        assert_eq!((dude.title.as_str(), dude.manufacturer.as_deref(), dude.year), ("Dr. Dude", Some("Bally"), Some(1990)));
+        assert_eq!(table_stem(&Path::new("t").join("Some.Table v1.2.VPX")), "Some.Table v1.2");
         let found: Vec<(&str, &Path)> = tables.iter().map(|t| (t.title.as_str(), t.path.as_path())).collect();
         // A-Z with "The" set aside: Medieval, then The Zip.
         assert_eq!(found, [("Medieval", pack.as_path()), ("The Zip", root.join("Zip Table").join("The Zip.vpz").as_path())]);
