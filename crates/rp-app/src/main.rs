@@ -35,6 +35,7 @@ mod session;
 mod settings;
 mod sfx;
 mod sysload;
+mod tablekeys;
 mod textcache;
 mod updater;
 mod video;
@@ -74,6 +75,11 @@ const LIVE: &[Slot] = &[Slot::Topper, Slot::Dmd, Slot::BackGlass, Slot::PlayFiel
 /// Plays shorter than this (a table that failed to load, a mis-press) aren't
 /// counted in Popper's statistics.
 const MIN_PLAY_SECS: u64 = 20;
+/// A VPX 10.9 table that stops sooner than this is checked for an error in
+/// its log (a script error usually ends it within seconds of loading).
+const QUICK_EXIT_SECS: u64 = 30;
+/// How long the phone remote shows why the last table stopped.
+const PROBLEM_SECS: Duration = Duration::from_secs(120);
 /// How many entries Page Prior/Next move in a playlist that isn't alphabetical.
 const PAGE_STEP: i64 = 5;
 /// How often to look whether Popper's database file has changed.
@@ -545,6 +551,7 @@ fn run() -> Result<()> {
         card: None,
         // Shown (and timed) from the first frame: see `render`.
         notice: settings.problem_notice().map(|m| (m, now)),
+        problem: None,
         updater: updater::Updater::new(settings.update.check, &settings.update.repo, &exe_dir()),
         update_confirmed: false,
         whats_new: None,
@@ -1064,6 +1071,8 @@ struct Playing {
     ctl: Arc<rp_launch::Control>,
     index: usize,
     since: Instant,
+    /// The local time it was launched, as `vpinball.log` writes it.
+    launched_at: String,
     /// When the game's process was first seen.
     process_since: Option<Instant>,
     /// The game's window is on screen (its process appears well before that,
@@ -1150,6 +1159,9 @@ struct App {
     card: Option<overlay::Card>,
     /// A short message over the wheel ("Couldn't start ...") and when it appeared.
     notice: Option<(String, Instant)>,
+    /// Why the last VPX 10.9 table stopped (from its log), for the phone
+    /// remote's main page for a while.
+    problem: Option<(String, Instant)>,
     sounds: sfx::Sounds,
     updater: updater::Updater,
     /// Whether a fresh update has been confirmed as working (or there was none).

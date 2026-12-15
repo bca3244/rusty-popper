@@ -144,8 +144,38 @@ pub struct Vpx {
     pub tables: Vec<PathBuf>,
 }
 
-/// The exe names VPX 10.9 builds ship as, preferred first.
-const VPX_EXES: &[&str] = &["VPinballX_BGFX64.exe", "VPinballX_GL64.exe", "VPinballX64.exe", "VPinballX_BGFX.exe", "VPinballX_GL.exe", "VPinballX.exe"];
+/// The exe VPX 10.9 (from Beta 2) ships as; any other `VPinballX*.exe` is
+/// taken when it's missing.
+const VPX_EXES: &[&str] = &["VPinballX_BGFX64.exe"];
+
+/// An exe's file version (`10.9.0.7328`), from its version resource.
+#[cfg(windows)]
+pub fn file_version(exe: &Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO};
+    let wide: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
+    let size = unsafe { GetFileVersionInfoSizeW(wide.as_ptr(), std::ptr::null_mut()) };
+    if size == 0 {
+        return None;
+    }
+    let mut buf = vec![0u8; size as usize];
+    if unsafe { GetFileVersionInfoW(wide.as_ptr(), 0, size, buf.as_mut_ptr().cast()) } == 0 {
+        return None;
+    }
+    let root: Vec<u16> = "\\".encode_utf16().chain(Some(0)).collect();
+    let (mut info, mut len): (*mut std::ffi::c_void, u32) = (std::ptr::null_mut(), 0);
+    if unsafe { VerQueryValueW(buf.as_ptr().cast(), root.as_ptr(), &mut info, &mut len) } == 0 || info.is_null() || (len as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>() {
+        return None;
+    }
+    // SAFETY: VerQueryValueW pointed `info` at a VS_FIXEDFILEINFO inside `buf`, which outlives this read.
+    let f = unsafe { std::ptr::read_unaligned(info as *const VS_FIXEDFILEINFO) };
+    Some(format!("{}.{}.{}.{}", f.dwFileVersionMS >> 16, f.dwFileVersionMS & 0xffff, f.dwFileVersionLS >> 16, f.dwFileVersionLS & 0xffff))
+}
+
+#[cfg(not(windows))]
+pub fn file_version(_exe: &Path) -> Option<String> {
+    None
+}
 
 /// The VPX exe in `dir`. When `strict` (a folder found by searching, not
 /// one the user named), only if it looks like a 10.9 install: VPX's own
@@ -209,7 +239,7 @@ pub fn find_vpx(configured: Option<&Path>, configured_tables: Option<&str>, deep
     if tables.is_empty() {
         tables = existing(vec![root.join("Tables")]);
     }
-    log::info!("VPX 10.9: {} (settings {}); tables in {}", exe.display(), ini_path.as_ref().map_or("not found".into(), |p| p.display().to_string()), if tables.is_empty() { "(none found)".into() } else { tables.iter().map(|t| t.display().to_string()).collect::<Vec<_>>().join("; ") });
+    log::info!("VPX 10.9: {} (version {}; settings {}); tables in {}", exe.display(), file_version(&exe).unwrap_or_else(|| "unknown".into()), ini_path.as_ref().map_or("not found".into(), |p| p.display().to_string()), if tables.is_empty() { "(none found)".into() } else { tables.iter().map(|t| t.display().to_string()).collect::<Vec<_>>().join("; ") });
     Some((Vpx { root, exe, ini, ini_path, tables }, searched))
 }
 

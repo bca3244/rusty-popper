@@ -11,6 +11,9 @@
 //! ```
 //!
 //! Companion files are named after the table file, else after its folder.
+//! A table may also be a VPZ pack (10.9 Beta 2): a `.vpz` zip file, or a
+//! folder holding `manifest.json` and `table.json` (named `.vpz` or not).
+//! Its companion files sit beside it, as a `.vpx` file's do.
 
 use crate::{decode_ini, parse_ini, rotation_degrees, Screen, Slot};
 use anyhow::{Context, Result};
@@ -147,6 +150,62 @@ fn display_origin(name: &str) -> Option<(i32, i32)> {
     Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
 }
 
+/// Where VPX 10.9 writes `vpinball.log`: beside its settings file.
+pub fn log_path(ini_path: Option<&Path>, root: &Path) -> PathBuf {
+    let dir = ini_path.and_then(Path::parent).map(Path::to_path_buf).or_else(|| ini_candidates(None).pop().and_then(|p| p.parent().map(Path::to_path_buf))).unwrap_or_else(|| root.to_path_buf());
+    dir.join("vpinball.log")
+}
+
+/// Errors VPX logs at every start that say nothing about the table (a
+/// script library some tables look for and few installs have).
+const ROUTINE_ERRORS: &[&str] = &["Unable to load file:"];
+
+/// Why a table stopped, from `vpinball.log`'s lines (`2026-12-09 16:52:12.378
+/// ERROR [Main] [Func@468] message`) logged at or after `since` (local time,
+/// `YYYY-MM-DD HH:MM:SS`): its last script error, else its last other
+/// error. `None` when it logged none.
+pub fn log_failure(log: &str, since: &str) -> Option<String> {
+    let mut script = None;
+    let mut other = None;
+    for line in log.lines() {
+        let Some(stamp) = line.get(..19) else { continue };
+        if stamp < since || !stamp.as_bytes()[..4].iter().all(u8::is_ascii_digit) {
+            continue;
+        }
+        let rest = line.get(19..).unwrap_or("").trim_start_matches(|c: char| c.is_ascii_digit() || c == '.').trim_start();
+        let Some(rest) = rest.strip_prefix("ERROR") else { continue };
+        // Past "[thread] [Func@line] ".
+        let msg = rest.splitn(3, "] ").nth(2).unwrap_or(rest).trim();
+        if msg.is_empty() || ROUTINE_ERRORS.iter().any(|r| msg.contains(r)) {
+            continue;
+        }
+        if rest.contains("ScriptError") {
+            script = Some(msg);
+        } else {
+            other = Some(msg);
+        }
+    }
+    let msg = script.or(other)?;
+    let mut out: String = msg.chars().take(120).collect();
+    if out.len() < msg.len() {
+        out.push('…');
+    }
+    Some(out)
+}
+
+/// The end of `vpinball.log` (its last 512 KB), where a table that just
+/// stopped wrote why.
+pub fn read_log_tail(path: &Path) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    const TAIL: u64 = 512 * 1024;
+    let mut f = std::fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(TAIL))).ok()?;
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf).ok()?;
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
 /// A table's `medias` folder, listed once.
 #[derive(Debug, Clone, Default)]
 pub struct TableMedia {
@@ -204,7 +263,8 @@ pub fn media_kinds(slot: Slot) -> &'static [&'static str] {
         Slot::BackGlass => &["Backglass"],
         Slot::PlayField => &["Playfield"],
         Slot::Music => &["Audio"],
-        Slot::FullDmd => &["FullDMD"],
+        // VPX 10.9's name for its score view, else Popper's.
+        Slot::FullDmd => &["ScoreView", "FullDMD"],
         Slot::GameSelect => &[],
         Slot::Loading => &["Loading"],
         Slot::Other2 => &["Other"],
@@ -236,7 +296,8 @@ impl PartialEq for Table {
 const COMPANION_DIRS: &[&str] = &["medias", "pinmame", "altsound", "pupvideos", "serum", "vni", "music", "user", "cache", "scripts"];
 const MAX_DEPTH: usize = 6;
 
-/// Every `.vpx` under `folders`, A-Z by title (case-insensitive).
+/// Every table (`.vpx`, `.vpz` or folder pack) under `folders`, A-Z by
+/// title (case-insensitive, leading "The", "A" or "An" set aside).
 pub fn scan_tables(folders: &[PathBuf]) -> Vec<Table> {
     let mut files = Vec::new();
     for f in folders {
@@ -245,7 +306,7 @@ pub fn scan_tables(folders: &[PathBuf]) -> Vec<Table> {
     let mut seen = std::collections::HashSet::new();
     files.retain(|p: &PathBuf| seen.insert(p.to_string_lossy().to_lowercase()));
     let mut tables: Vec<Table> = files.into_iter().map(|p| read_table(&p)).collect();
-    tables.sort_by_cached_key(|t| (t.title.to_lowercase(), t.path.to_string_lossy().to_lowercase()));
+    tables.sort_by_cached_key(|t| (sort_title(&t.title).to_lowercase(), t.path.to_string_lossy().to_lowercase()));
     tables
 }
 
@@ -257,16 +318,42 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
         let name = e.file_name().to_string_lossy().to_lowercase();
         let Ok(t) = e.file_type() else { continue };
         if t.is_dir() || (t.is_symlink() && path.is_dir()) {
-            if depth < MAX_DEPTH && !COMPANION_DIRS.contains(&name.as_str()) && !name.ends_with(".ultradmd") && !name.starts_with('.') {
+            if name.starts_with('.') || COMPANION_DIRS.contains(&name.as_str()) || name.ends_with(".ultradmd") {
+                continue;
+            }
+            if is_folder_pack(&path) {
+                out.push(path);
+            } else if depth < MAX_DEPTH {
                 subdirs.push(path);
             }
-        } else if name.ends_with(".vpx") {
+        } else if name.ends_with(".vpx") || name.ends_with(".vpz") {
             out.push(path);
         }
     }
     for d in subdirs {
         walk(&d, depth + 1, out);
     }
+}
+
+/// A VPZ folder pack: a folder holding a table as a pack's loose files.
+pub fn is_folder_pack(dir: &Path) -> bool {
+    dir.join("manifest.json").is_file() && dir.join("table.json").is_file()
+}
+
+/// A title sorted with its leading article set aside, as VPX 10.9's own
+/// frontend can: "The Addams Family" sorts (and jumps by letter) as
+/// "Addams Family".
+pub fn sort_title(title: &str) -> &str {
+    let t = title.trim_start();
+    for article in ["the ", "a ", "an "] {
+        if t.len() > article.len() && t.is_char_boundary(article.len()) && t[..article.len()].eq_ignore_ascii_case(article) {
+            let rest = t[article.len()..].trim_start();
+            if !rest.is_empty() {
+                return rest;
+            }
+        }
+    }
+    t
 }
 
 fn read_table(path: &Path) -> Table {
@@ -335,6 +422,48 @@ Mapping.UIPrev=\nMapping.Plunger0.Position=SDLJoy_0300d4f7_1;514;P;0;1;1\nMappin
         assert_eq!(rects, [(Slot::PlayField, 0, 0, 3840, 2160), (Slot::BackGlass, 5760, 0, 1920, 1080), (Slot::FullDmd, 3840, 0, 1920, 1080)]);
         assert_eq!(menu_rotation(&ini), Some(270));
         assert_eq!(ini.table_folders(), [PathBuf::from(r"C:\VPinballX_BGFX-10.9.0\tables"), PathBuf::from(r"D:\More")]);
+    }
+
+    #[test]
+    fn finds_why_a_table_stopped_in_the_log() {
+        let log = "2026-12-03 10:13:45.092 ERROR [Main] [Player::OnScriptError@1812] Runtime error on line 1019, col 1: Description unavailable\n\
+2026-12-09 16:52:12.378 ERROR [Main] [ScriptGlobalTable::GetTextFile@468] Unable to load file: ledcontrol.vbs\n\
+2026-12-09 16:52:12.379 WARN  [Main] [VPApp::InitInstance::<lambda_1>::operator ()@340] hres=0x80004005 (E_FAIL)\n\
+2026-12-09 16:52:13.000 ERROR [Main] [Player::OnScriptError@1812] Runtime error on line 52, col 3: Type mismatch: 'Controller'\n\
+2026-12-09 16:52:14.000 ERROR [Main] [Renderer@1] Out of video memory\n\
+2026-12-09 16:52:14.546 INFO  [DOF.EventQueue] [DOF:DOFPlugin::OnDOFLog@113] Failed: 117\n";
+        assert_eq!(log_failure(log, "2026-12-09 16:52:00").as_deref(), Some("Runtime error on line 52, col 3: Type mismatch: 'Controller'"));
+        assert_eq!(log_failure(log, "2026-12-09 16:52:14").as_deref(), Some("Out of video memory"));
+        // Only the routine ones (and info lines) since then: nothing to say.
+        assert_eq!(log_failure(&log.lines().take(3).collect::<Vec<_>>().join("\n"), "2026-12-09 16:52:00"), None);
+        assert_eq!(log_failure(log, "2026-12-10 00:00:00"), None);
+    }
+
+    #[test]
+    fn sorts_with_articles_set_aside() {
+        assert_eq!(["The Addams Family", "the getaway", "A-Go-Go", "An Ode", "A ", "Theatre of Magic", " The  Bee"].map(sort_title), ["Addams Family", "getaway", "A-Go-Go", "Ode", "A ", "Theatre of Magic", "Bee"]);
+    }
+
+    #[test]
+    fn finds_vpz_files_and_folder_packs() {
+        let root = std::env::temp_dir().join(format!("rp-vpx-packs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let pack = root.join("Medieval (Williams 1997)").join("Medieval.vpz");
+        for f in [&pack.join("parts"), &root.join("Zip Table").join("medias"), &root.join("Not A Pack")] {
+            std::fs::create_dir_all(f).unwrap();
+        }
+        for f in [pack.join("manifest.json"), pack.join("table.json"), pack.join("parts").join("no.vpx"), root.join("Zip Table").join("The Zip.vpz"), root.join("Not A Pack").join("manifest.json")] {
+            std::fs::write(f, b"{}").unwrap();
+        }
+        std::fs::write(root.join("Zip Table").join("medias").join("(ScoreView) The Zip.mp4"), b"x").unwrap();
+        std::fs::write(root.join("Zip Table").join("medias").join("(FullDMD) The Zip.mp4"), b"x").unwrap();
+        let tables = scan_tables(std::slice::from_ref(&root));
+        let found: Vec<(&str, &Path)> = tables.iter().map(|t| (t.title.as_str(), t.path.as_path())).collect();
+        // A-Z with "The" set aside: Medieval, then The Zip.
+        assert_eq!(found, [("Medieval", pack.as_path()), ("The Zip", root.join("Zip Table").join("The Zip.vpz").as_path())]);
+        // The score view takes VPX's (ScoreView) before Popper's (FullDMD).
+        assert_eq!(tables[1].media.find(media_kinds(Slot::FullDmd), crate::MEDIA_EXTS), Some(root.join("Zip Table").join("medias").join("(ScoreView) The Zip.mp4")));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

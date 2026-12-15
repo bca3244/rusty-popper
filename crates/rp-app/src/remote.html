@@ -92,6 +92,13 @@
   .md code { font-size: 90%; background: #262c38; border-radius: 4px; padding: 0 4px; overflow-wrap: anywhere; }
   #news-note { text-align: center; font-size: 14px; }
   #news-note a { color: var(--copper); }
+  /* Table Buttons: press Start, Launch Ball, Coin or Pause in the running table. */
+  #table-buttons { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
+  #table-buttons[hidden], #problem[hidden] { display: none; }
+  #table-buttons h2 { color: var(--copper); }
+  .keys { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+  .keys button { margin: 4px 0; }
+  #problem { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: rgba(217,83,79,.14); border: 1px solid rgba(217,83,79,.45); color: #ffb4ae; font-size: 14px; overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -104,6 +111,16 @@
     <div id="title"></div>
     <div id="sub"></div>
     <dl id="facts"></dl>
+    <div id="problem" hidden></div>
+    <div id="table-buttons" hidden>
+      <h2>Table Buttons</h2>
+      <div class="keys">
+        <button data-press="start">Start</button>
+        <button data-press="launch">Launch Ball</button>
+        <button data-press="coin">Coin</button>
+        <button data-press="pause">Pause</button>
+      </div>
+    </div>
   </section>
   <section id="settings" hidden>
     <button class="small back" id="back">‹ Back</button>
@@ -264,6 +281,10 @@ function show(s) {
     } else img.hidden = true;
   }
   document.querySelector('[data-cmd="exit"]').disabled = s.state === "launching" || s.state === "playing" || s.state === "exiting";
+  // While a game is up: its Table Buttons. After a VPX 10.9 table failed: why.
+  $("table-buttons").hidden = s.state !== "playing";
+  $("problem").hidden = !s.problem;
+  $("problem").textContent = s.problem || "";
   if (s.settings && s.settings.style) { const first = !haveSettings; showSettings(s.settings); if (first) route(); }
 }
 
@@ -725,6 +746,18 @@ for (const b of document.querySelectorAll("button[data-cmd]")) {
       if (r.ok) say(b.dataset.cmd === "exit" ? "Rusty Popper is closing." : (live ? "Closing the game, then " : "The cabinet is ") + (b.dataset.cmd === "restart" ? "restarting." : "shutting down."));
       else say(t, true);
     } catch (e) { say("Couldn't reach the cabinet.", true); }
+  });
+}
+// Table Buttons press at once (no second tap): they only reach the table.
+for (const b of document.querySelectorAll("button[data-press]")) {
+  b.addEventListener("click", async () => {
+    b.disabled = true;
+    try {
+      const r = await fetch("/api/press" + q + (q ? "&" : "?") + "button=" + b.dataset.press, { method: "POST", headers: { "X-Rusty-Popper": "1" } });
+      if (r.ok) say(b.textContent + " pressed.");
+      else say(await r.text(), true);
+    } catch (e) { say("Couldn't reach the cabinet.", true); }
+    setTimeout(() => { b.disabled = false; }, b.dataset.press === "launch" ? 1200 : 300);
   });
 }
 route();

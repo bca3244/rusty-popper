@@ -64,23 +64,43 @@ pub fn draw(cv: &mut Canvas<OpenGl>, w: f32, h: f32, card: &Card, fonts: &Fonts)
 /// How long a notice ("Couldn't start ...") stays up.
 pub const NOTICE_SECS: f32 = 4.0;
 
-/// Draws a one-line notice on a dark band across the middle of a `w`x`h`
-/// frame, fading in and out. `t` is seconds since it appeared.
+/// How long `text` stays up: one with a second line (the reason from a
+/// table's log) gets time to be read.
+pub fn notice_secs(text: &str) -> f32 {
+    if text.contains('\n') { 9.0 } else { NOTICE_SECS }
+}
+
+/// Draws a notice (one line, or a few separated by `\n`, the first one
+/// larger) on a dark band across the middle of a `w`x`h` frame, fading in
+/// and out. `t` is seconds since it appeared.
 pub fn draw_notice(cv: &mut Canvas<OpenGl>, w: f32, h: f32, text: &str, t: f32, fonts: &Fonts) {
-    let a = (t / 0.2).min(1.0).min(((NOTICE_SECS - t) / 0.4).clamp(0.0, 1.0));
-    let mut size = (w.min(h) * 0.045).max(22.0);
-    // A long game title shrinks to fit the width.
-    let probe = Paint::color(Color::white()).with_font(&crate::wheel::font_chain(fonts.display)).with_font_size(size);
-    let tw = cv.measure_text(0.0, 0.0, text, &probe).map(|m| m.width()).unwrap_or(0.0);
-    if tw > w * 0.92 {
-        size *= w * 0.92 / tw;
-    }
-    let band = size * 2.6;
+    let a = (t / 0.2).min(1.0).min(((notice_secs(text) - t) / 0.4).clamp(0.0, 1.0));
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).take(3).collect();
+    let base = (w.min(h) * 0.045).max(22.0);
+    // Each line shrinks to fit the width (a long game title, a long reason).
+    let sizes: Vec<f32> = lines
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let size = if i == 0 { base } else { base * 0.7 };
+            let probe = Paint::color(Color::white()).with_font(&crate::wheel::font_chain(fonts.display)).with_font_size(size);
+            let tw = cv.measure_text(0.0, 0.0, l, &probe).map(|m| m.width()).unwrap_or(0.0);
+            if tw > w * 0.92 { size * w * 0.92 / tw } else { size }
+        })
+        .collect();
+    let gap = 1.35;
+    let text_h: f32 = sizes.iter().map(|s| s * gap).sum();
+    let band = text_h + base * 1.25;
     let mut p = Path::new();
     p.rect(0.0, (h - band) / 2.0, w, band);
     cv.fill_path(&p, &Paint::color(Color::rgbaf(0.0, 0.0, 0.0, 0.8 * a)));
     // From a picture (see `textcache`) that fades in and out.
     let mut g = Group::new(w / 2.0, h / 2.0);
-    g.text(w / 2.0, h / 2.0, text, fonts.display, size, Color::rgbaf(1.0, 0.72, 0.62, 1.0), Align::Center, Baseline::Middle);
+    let mut y = (h - text_h) / 2.0;
+    for (i, (l, size)) in lines.iter().zip(&sizes).enumerate() {
+        let color = if i == 0 { Color::rgbaf(1.0, 0.72, 0.62, 1.0) } else { Color::rgbaf(0.93, 0.94, 0.96, 1.0) };
+        g.text(w / 2.0, y + size * gap / 2.0, *l, fonts.display, *size, color, Align::Center, Baseline::Middle);
+        y += size * gap;
+    }
     fonts.text.borrow_mut().draw(cv, ("notice", 0), &g, 0.0, 0.0, a, 1.0);
 }

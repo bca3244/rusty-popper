@@ -18,7 +18,10 @@ use std::sync::{Arc, OnceLock};
 const INDEXED: &[&str] = &["Topper", "DMD", "BackGlass", "PlayField", "Menu", "GameInfo", "GameHelp", "Audio", "Wheel"];
 
 /// Media file types a VPX 10.9 table's `medias` folder may hold (FileLayout.md).
-const VPX_MEDIA_EXTS: &[&str] = &["mp4", "f4v", "mkv", "webm", "m4v", "avi", "mov", "apng", "gif", "png", "jpg", "jpeg"];
+const VPX_MEDIA_EXTS: &[&str] = &["mp4", "f4v", "mkv", "webm", "m4v", "avi", "mov", "mpg", "mpeg", "wmv", "flv", "apng", "gif", "png", "jpg", "jpeg", "webp"];
+/// Wheel image types a VPX 10.9 table's `medias` folder may hold that the
+/// wheel can draw (stills only).
+const VPX_WHEEL_EXTS: &[&str] = &["png", "apng", "jpg", "jpeg"];
 
 /// A media folder and its listing (none if listing it failed).
 type Listing = (PathBuf, Option<Arc<config::MediaIndex>>);
@@ -90,9 +93,8 @@ fn vpx_game_id(path: &Path) -> i64 {
 
 /// The emulator VPX 10.9's tables launch with: `<exe> -Play "<table>"`, and
 /// closed (when asked to from the menu) as Windows asks a program to close.
-/// `START /B`: VPX 10.9 is a console program, so a plain START would open a
-/// console window over the menu while the table loads; /B keeps it on the
-/// script's own hidden console.
+/// `START /B` keeps it on the script's own hidden console (Beta 1 builds
+/// were console programs, which a plain START gave a window of their own).
 pub fn vpx_emulator(v: &Vpx) -> Emulator {
     let exe_name = v.exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     Emulator {
@@ -418,7 +420,7 @@ impl Library {
                 };
                 items.push(Item {
                     title: t.title,
-                    wheel_png: media.find(&["Wheel"], config::WHEEL_EXTS),
+                    wheel_png: media.find(&["Wheel"], VPX_WHEEL_EXTS),
                     media_name: name,
                     media_dir: t.path.parent().map(|p| p.join("medias")).unwrap_or_default(),
                     kind: Kind::Game { game: Box::new(game), emu: Box::new(emu.clone()) },

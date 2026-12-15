@@ -2,6 +2,18 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.24] - 2026-12-15
+
+### Added
+- **VPX 10.9 Beta 2 table packs:** `.vpz` tables, and VPZ folder packs (a folder with a pack's `manifest.json` and `table.json`), now show on the wheel beside `.vpx` tables and launch with `-Play`, using the `.info` and `medias` beside them.
+- **VPX 10.9 `(ScoreView)` media:** the score view screen plays a table's `(ScoreView)` media, VPX 10.9's own name for it, or its `(FullDMD)` media when it has none. Wheel images may also be `.jpg`, and screen media `.webp`, `.wmv`, `.flv` or `.mpg`, as 10.9's own front end allows.
+- **Phone remote → Table Buttons:** while a game is up, *Start*, *Launch Ball*, *Coin* and *Pause* buttons under it press that button in the table, using VPX 10.9's own key setup for its tables and Visual Pinball's standard keys (1, Enter, 5, P) for others.
+- **Why a VPX 10.9 table didn't start:** when a 10.9 table closes within half a minute (or never comes up), Rusty Popper reads VPX's `vpinball.log` and, if it logged an error since the launch (a script error, say), shows it under "Couldn't start …" on the wheel for a few seconds and on the phone remote for two minutes. Errors VPX logs at every start are left out.
+
+### Changed
+- **VPX 10.9's tables sort with a leading "The", "A" or "An" set aside**, as 10.9's own front end can ("The Addams Family" under A), and the magna-saves jump by letter the same way. Popper's tables and playlists stay exactly as Popper orders them.
+- VPX 10.9 is looked for as Beta 2 ships it (`VPinballX_BGFX64.exe`), and its version is written to the log at start.
+
 ## [0.4.23] - 2026-12-14
 
 ### Changed
