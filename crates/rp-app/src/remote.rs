@@ -120,6 +120,12 @@ pub enum Command {
     Set(String, String),
     /// Press a button in the running table (Table Buttons).
     Press(crate::tablekeys::TableButton),
+    /// Press the cabinet's Exit button during a game: the table closes as
+    /// it would from the real button (a second press later forces it).
+    ExitGame,
+    /// Press a cabinet button on the menu (Start, Left / Right Flipper),
+    /// as the real button would.
+    Menu(crate::input::Action),
 }
 
 /// The Options settings, for the page's Settings card.
@@ -849,7 +855,16 @@ fn command_of(path: &str, query: &str) -> Option<Command> {
         "/api/exit" => Some(Command::Exit),
         "/api/restart" => Some(Command::Restart),
         "/api/shutdown" => Some(Command::Shutdown),
-        "/api/press" => crate::tablekeys::TableButton::from_name(query_value(query, "button")?).map(Command::Press),
+        "/api/press" => match query_value(query, "button")? {
+            "exit" => Some(Command::ExitGame),
+            name => crate::tablekeys::TableButton::from_name(name).map(Command::Press),
+        },
+        "/api/menu" => Some(Command::Menu(match query_value(query, "button")? {
+            "start" => crate::input::Action::Start,
+            "left" => crate::input::Action::Prev,
+            "right" => crate::input::Action::Next,
+            _ => return None,
+        })),
         "/api/set" => {
             let (key, value) = (query_value(query, "key")?, query_value(query, "value")?);
             (word(key) && word(value)).then(|| Command::Set(key.to_string(), value.to_string()))
@@ -1085,6 +1100,18 @@ impl crate::App {
                 Command::Press(button) => {
                     let _ = reply.send(self.press_table_button(button));
                 }
+                Command::ExitGame => {
+                    let _ = reply.send(self.exit_game_from_remote());
+                }
+                // Only on the menu: during a game the real buttons belong to
+                // the table, and a tap meant for the wheel mustn't close it.
+                Command::Menu(_) if self.playing.is_some() => {
+                    let _ = reply.send(Err("A game is running".into()));
+                }
+                Command::Menu(action) => {
+                    self.act(el, action);
+                    let _ = reply.send(Ok(()));
+                }
                 Command::Restart | Command::Shutdown => {
                     let flag = if cmd == Command::Restart { "/r" } else { "/s" };
                     match self.playing.as_mut() {
@@ -1228,7 +1255,13 @@ mod tests {
         assert_eq!(command_of("/api/shutdown", ""), Some(Command::Shutdown));
         assert_eq!(command_of("/api/format", ""), None);
         assert_eq!(command_of("/api/press", "button=coin"), Some(Command::Press(crate::tablekeys::TableButton::Coin)));
-        assert_eq!(command_of("/api/press", "button=exit"), None);
+        assert_eq!(command_of("/api/press", "button=exit"), Some(Command::ExitGame));
+        assert_eq!(command_of("/api/press", "button=quit"), None);
+        assert_eq!(command_of("/api/menu", "button=start"), Some(Command::Menu(crate::input::Action::Start)));
+        assert_eq!(command_of("/api/menu", "pin=1&button=left"), Some(Command::Menu(crate::input::Action::Prev)));
+        assert_eq!(command_of("/api/menu", "button=right"), Some(Command::Menu(crate::input::Action::Next)));
+        assert_eq!(command_of("/api/menu", "button=exit"), None);
+        assert_eq!(command_of("/api/menu", ""), None);
         assert_eq!(command_of("/api/press", ""), None);
         assert_eq!(command_of("/api/set", "pin=1&key=volume&value=40"), Some(Command::Set("volume".into(), "40".into())));
         assert_eq!(command_of("/api/set", "key=volume&value=4%200"), None);

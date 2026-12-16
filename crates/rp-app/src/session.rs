@@ -345,6 +345,26 @@ impl App {
         Ok(())
     }
 
+    /// The phone remote's Exit (Table Buttons): the cabinet's Exit button,
+    /// so the table closes properly and saves its scores. Pressed again a
+    /// few seconds later, as with the real button, a stuck table is ended.
+    pub(crate) fn exit_game_from_remote(&mut self) -> Result<(), String> {
+        let Some(p) = self.playing.as_mut() else { return Err("No game is running".into()) };
+        match p.stop_pressed {
+            None if !p.ctl.stop_requested() => {
+                log::info!("Phone remote: Exit pressed, closing the game");
+                p.ctl.request_stop();
+                p.stop_pressed = Some(Instant::now());
+            }
+            Some(t) if !p.ctl.force_requested() && t.elapsed() >= crate::FORCE_AFTER => {
+                log::info!("Phone remote: Exit pressed again, force-closing the game");
+                p.ctl.request_force();
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     /// Why VPX 10.9 table `index` stopped, from `vpinball.log` since it was
     /// launched (`None` for other tables, or when it logged no error).
     fn vpx_failure(&self, index: usize, launched_at: &str, script_only: bool) -> Option<String> {

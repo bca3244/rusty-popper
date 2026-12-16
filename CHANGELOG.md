@@ -2,6 +2,12 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.25] - 2026-12-16
+
+### Added
+- **Phone remote → Exit Table:** while a game is up, *Exit Table* (tap twice) under the Table Buttons presses the cabinet's Exit button, so the table closes normally and saves its scores, as with the real button. Pressed again a few seconds later it ends a table that won't close, like a second press of the real Exit. *Kill* stays for hung tables.
+- **Phone remote → Cabinet Buttons:** on the wheel, *Left Flipper*, *Start* and *Right Flipper* buttons act like the cabinet's own: browse the wheel, launch the highlighted table, and drive the exit menu and Options from the couch. Anyone on your network can use them unless you set the optional PIN (`pin` under `[remote]`).
+
 ## [0.4.24] - 2026-12-15
 
 ### Added
