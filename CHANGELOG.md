@@ -2,6 +2,18 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.28] - 2026-12-16
+
+### Changed
+- **Phone remote → Flipper buttons:** flips now reach the table as soon as the cabinet gets them, instead of waiting up to 50 ms for its next check.
+- A "still held" from the phone that arrives after the cabinet already let a flipper go (a Wi-Fi hiccup, a second phone) no longer flips it again: the phone's button lets go too and says so.
+- The log records only when a phone flipper goes down and up, not every "still held", so a long game from the phone no longer pushes useful lines out of the log.
+
+### Fixed
+- If Windows refuses to let a flipper key up (a UAC prompt in front, say), Rusty Popper keeps trying for half a minute instead of leaving the key down.
+- A flipper held from the phone is let go if Rusty Popper crashes or closes, and as soon as the game ends.
+- A short pause of the menu mid-game no longer lets go of a flipper that the phone was still holding.
+
 ## [0.4.27] - 2026-12-16
 
 ### Changed

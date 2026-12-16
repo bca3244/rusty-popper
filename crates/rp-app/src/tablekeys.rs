@@ -105,11 +105,47 @@ pub enum Key {
     Vk(u16),
 }
 
+/// Keys put down and not yet let up, so a crash can let them up.
+static DOWN: std::sync::Mutex<Vec<Key>> = std::sync::Mutex::new(Vec::new());
+
 /// Puts `key` down (or lets it up) in whichever window has the keyboard, by
 /// scan code, which DirectInput and SDL (raw input) read. False if Windows
 /// didn't take it.
-#[cfg(windows)]
 pub fn send(key: Key, up: bool) -> bool {
+    let sent = send_input(key, up);
+    if sent {
+        let mut down = DOWN.lock().unwrap_or_else(|e| e.into_inner());
+        down.retain(|k| *k != key);
+        if !up {
+            down.push(key);
+        }
+    }
+    sent
+}
+
+/// Lets up every key still down: as the menu closes or crashes.
+pub fn release_all() {
+    // Not a plain lock: this may run in a panic, on the thread that holds it.
+    let mut tries = 0;
+    let keys = loop {
+        match DOWN.try_lock() {
+            Ok(mut d) => break std::mem::take(&mut *d),
+            Err(std::sync::TryLockError::Poisoned(p)) => break std::mem::take(&mut *p.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) if tries < 20 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(std::sync::TryLockError::WouldBlock) => return,
+        }
+    };
+    for key in keys {
+        log::info!("Phone remote: letting go of {key:?}");
+        send_input(key, true);
+    }
+}
+
+#[cfg(windows)]
+fn send_input(key: Key, up: bool) -> bool {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MAPVK_VK_TO_VSC_EX};
     let (vk, sc) = match key {
         Key::Scan(sc) => (0, sc),
@@ -129,7 +165,7 @@ pub fn send(key: Key, up: bool) -> bool {
 }
 
 #[cfg(not(windows))]
-pub fn send(_key: Key, _up: bool) -> bool {
+fn send_input(_key: Key, _up: bool) -> bool {
     true
 }
 

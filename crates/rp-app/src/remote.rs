@@ -126,9 +126,20 @@ pub enum Command {
     /// Press a cabinet button on the menu (Start, Left / Right Flipper,
     /// Left / Right Magna-Save), as the real button would.
     Menu(crate::input::Action),
-    /// Hold a flipper down in the running table (`true`, sent again every
-    /// moment while the finger stays on it) or let it go (`false`).
-    Hold(crate::tablekeys::TableButton, bool),
+    /// Hold a flipper down in the running table, keep it down, or let it go.
+    Hold(crate::tablekeys::TableButton, HoldOp),
+}
+
+/// What the page says about a flipper it holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoldOp {
+    /// The finger went down (`down=1`).
+    Press,
+    /// The finger is still down (`down=2`, every 250 ms): only keeps a
+    /// flipper that is held, never puts one down again.
+    Refresh,
+    /// The finger came up (`down=0`).
+    Release,
 }
 
 /// The Options settings, for the page's Settings card.
@@ -247,7 +258,13 @@ struct Shared {
     load: Mutex<crate::sysload::Load>,
     /// The Live Screens capture, open only while a page reads it.
     capture: Mutex<crate::screencap::Capture>,
+    /// Wakes the menu thread, so a command (a flipper) is carried out at
+    /// once rather than at its next tick.
+    wake: Option<Waker>,
 }
+
+/// Wakes the menu thread.
+pub type Waker = Box<dyn Fn() + Send + Sync>;
 
 /// The running web server.
 pub struct Remote {
@@ -267,7 +284,7 @@ impl Remote {
     /// host the QR code links to (otherwise this machine's LAN address).
     /// `wait` is how long to keep trying while the port is taken (at start
     /// the copy being replaced by a restart or update may still hold it).
-    pub fn start(port: u16, pin: Option<String>, address: Option<String>, wait: Duration) -> Result<Remote> {
+    pub fn start(port: u16, pin: Option<String>, address: Option<String>, wait: Duration, wake: Option<Waker>) -> Result<Remote> {
         let pin = pin.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
         if pin.as_ref().is_some_and(|p| !p.chars().all(|c| c.is_ascii_alphanumeric())) {
             anyhow::bail!("the PIN may only have letters and digits");
@@ -294,6 +311,7 @@ impl Remote {
             address,
             load: Mutex::new(crate::sysload::Load::default()),
             capture: Mutex::new(crate::screencap::Capture::default()),
+            wake,
         });
         let (tx, rx) = std::sync::mpsc::channel();
         let worker = shared.clone();
@@ -664,7 +682,7 @@ fn handle(req: &Req, shared: &Shared, tx: &Sender<Queued>) -> Response {
         p if post && p.starts_with("/api/") => match command_of(p, query) {
             None => text(404, "Not found"),
             Some(_) if !has_header => text(403, "Missing header"),
-            Some(cmd) => run_command(cmd, tx),
+            Some(cmd) => run_command(cmd, tx, shared.wake.as_ref()),
         },
         _ => text(404, "Not found"),
     }
@@ -873,8 +891,9 @@ fn command_of(path: &str, query: &str) -> Option<Command> {
         "/api/hold" => {
             let button = crate::tablekeys::TableButton::from_name(query_value(query, "button")?).filter(|b| b.is_flipper())?;
             match query_value(query, "down")? {
-                "1" => Some(Command::Hold(button, true)),
-                "0" => Some(Command::Hold(button, false)),
+                "1" => Some(Command::Hold(button, HoldOp::Press)),
+                "2" => Some(Command::Hold(button, HoldOp::Refresh)),
+                "0" => Some(Command::Hold(button, HoldOp::Release)),
                 _ => None,
             }
         }
@@ -887,10 +906,13 @@ fn command_of(path: &str, query: &str) -> Option<Command> {
 }
 
 /// Hands a command to the menu thread and waits for its answer.
-fn run_command(cmd: Command, tx: &Sender<Queued>) -> Response {
+fn run_command(cmd: Command, tx: &Sender<Queued>, wake: Option<&Waker>) -> Response {
     let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel(1);
     if tx.send(((cmd, reply_tx), std::time::Instant::now())).is_err() {
         return text(503, "Rusty Popper is closing");
+    }
+    if let Some(wake) = wake {
+        wake();
     }
     match reply_rx.recv_timeout(REPLY_WAIT) {
         Ok(Ok(())) => text(200, "OK"),
@@ -1056,7 +1078,8 @@ impl crate::App {
             return;
         }
         let c = &self.remote_cfg;
-        match Remote::start(c.port, c.pin.clone(), c.address.clone(), wait) {
+        let waker = self.waker.clone();
+        match Remote::start(c.port, c.pin.clone(), c.address.clone(), wait, Some(Box::new(move || waker.wake()))) {
             Ok(r) => {
                 r.set_screens(self.live_screens());
                 self.remote = Some(r);
@@ -1088,9 +1111,14 @@ impl crate::App {
 
     /// Carries out the page's commands. Runs every tick, also during a game.
     pub(crate) fn poll_remote(&mut self, el: &winit::event_loop::ActiveEventLoop) {
+        self.take_remote_commands(el);
         // A flipper held from the phone lets go once the phone stops saying
         // it's still held (it dropped off Wi-Fi, say), or the game ends.
-        self.release_stale_holds();
+        // After the commands, so a "still held" that was waiting counts.
+        self.release_holds(false);
+    }
+
+    fn take_remote_commands(&mut self, el: &winit::event_loop::ActiveEventLoop) {
         let Some(r) = self.remote.as_mut() else { return };
         let requests: Vec<Request> = std::iter::from_fn(|| r.try_recv()).collect();
         // The page's Settings card: a couple of times a second is plenty,
@@ -1098,7 +1126,10 @@ impl crate::App {
         let changed = requests.iter().any(|(c, _)| matches!(c, Command::Set(..)));
         let due = r.settings_due() || changed;
         for (cmd, reply) in requests {
-            log::info!("Phone remote: {cmd:?}");
+            // Flipper presses log their own edges, not every "still held".
+            if !matches!(cmd, Command::Hold(..)) {
+                log::info!("Phone remote: {cmd:?}");
+            }
             match cmd {
                 Command::Set(key, value) => {
                     let _ = reply.send(self.set_from_remote(&key, &value));
@@ -1128,8 +1159,8 @@ impl crate::App {
                     self.act(el, action);
                     let _ = reply.send(Ok(()));
                 }
-                Command::Hold(button, down) => {
-                    let _ = reply.send(self.hold_table_button(button, down));
+                Command::Hold(button, op) => {
+                    let _ = reply.send(self.hold_table_button(button, op));
                 }
                 Command::Restart | Command::Shutdown => {
                     let flag = if cmd == Command::Restart { "/r" } else { "/s" };
@@ -1282,10 +1313,11 @@ mod tests {
         assert_eq!(command_of("/api/menu", "button=lmagna"), Some(Command::Menu(crate::input::Action::LetterPrev)));
         assert_eq!(command_of("/api/menu", "button=rmagna"), Some(Command::Menu(crate::input::Action::LetterNext)));
         assert_eq!(command_of("/api/menu", "button=exit"), None);
-        assert_eq!(command_of("/api/hold", "button=lflip&down=1"), Some(Command::Hold(crate::tablekeys::TableButton::LeftFlipper, true)));
-        assert_eq!(command_of("/api/hold", "pin=1&button=rflip&down=0"), Some(Command::Hold(crate::tablekeys::TableButton::RightFlipper, false)));
+        assert_eq!(command_of("/api/hold", "button=lflip&down=1"), Some(Command::Hold(crate::tablekeys::TableButton::LeftFlipper, HoldOp::Press)));
+        assert_eq!(command_of("/api/hold", "button=lflip&down=2"), Some(Command::Hold(crate::tablekeys::TableButton::LeftFlipper, HoldOp::Refresh)));
+        assert_eq!(command_of("/api/hold", "pin=1&button=rflip&down=0"), Some(Command::Hold(crate::tablekeys::TableButton::RightFlipper, HoldOp::Release)));
         assert_eq!(command_of("/api/hold", "button=start&down=1"), None);
-        assert_eq!(command_of("/api/hold", "button=lflip&down=2"), None);
+        assert_eq!(command_of("/api/hold", "button=lflip&down=3"), None);
         assert_eq!(command_of("/api/hold", "button=lflip"), None);
         assert_eq!(command_of("/api/menu", ""), None);
         assert_eq!(command_of("/api/press", ""), None);
@@ -1336,7 +1368,7 @@ mod tests {
     fn bad_pin_is_refused_before_binding() {
         let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = busy.local_addr().unwrap().port();
-        let err = Remote::start(port, Some("12 34".into()), None, Duration::ZERO).err().expect("refused");
+        let err = Remote::start(port, Some("12 34".into()), None, Duration::ZERO, None).err().expect("refused");
         assert!(err.to_string().contains("PIN"), "{err:#}");
     }
 
@@ -1344,7 +1376,7 @@ mod tests {
     fn serves_status_and_takes_commands() {
         use std::io::{Read, Write};
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let mut remote = Remote::start(port, Some("9".into()), Some("127.0.0.1".into()), Duration::ZERO).unwrap();
+        let mut remote = Remote::start(port, Some("9".into()), Some("127.0.0.1".into()), Duration::ZERO, None).unwrap();
         remote.publish((0, 3, 0), || Snapshot { state: "menu", game: Some(GameInfo { title: "Attack from Mars".into(), ..Default::default() }), ..Default::default() });
         let get = |req: &str| {
             let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -1383,7 +1415,7 @@ mod tests {
     fn hostile_clients_cant_hang_or_crash_it() {
         use std::io::{Read, Write};
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let remote = Remote::start(port, Some("42".into()), Some("127.0.0.1".into()), Duration::ZERO).unwrap();
+        let remote = Remote::start(port, Some("42".into()), Some("127.0.0.1".into()), Duration::ZERO, None).unwrap();
         let get = |req: &str| {
             let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
             s.write_all(req.as_bytes()).unwrap();
