@@ -100,6 +100,9 @@
   .keys { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
   .keys .wide { grid-column: 1 / -1; }
   .keys.three { grid-template-columns: 1fr 1fr 1fr; }
+  /* Flippers stay up while a finger is on them: no text selection or callout. */
+  button[data-hold] { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  button[data-hold].held { background: var(--copper); color: #1b1f27; }
   .keys button { margin: 4px 0; }
   #problem { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: rgba(217,83,79,.14); border: 1px solid rgba(217,83,79,.45); color: #ffb4ae; font-size: 14px; overflow-wrap: anywhere; }
 </style>
@@ -122,6 +125,8 @@
         <button data-press="launch">Launch Ball</button>
         <button data-press="coin">Coin</button>
         <button data-press="pause">Pause</button>
+        <button data-hold="lflip">‹ Left Flipper</button>
+        <button data-hold="rflip">Right Flipper ›</button>
         <button data-press="exit" class="wide">Exit Table</button>
       </div>
     </div>
@@ -131,6 +136,9 @@
         <button data-menu="left">‹ Left Flipper</button>
         <button data-menu="start">Start</button>
         <button data-menu="right">Right Flipper ›</button>
+        <button data-menu="lmagna">« Left Magna-Save</button>
+        <span></span>
+        <button data-menu="rmagna">Right Magna-Save »</button>
       </div>
     </div>
   </section>
@@ -795,6 +803,40 @@ for (const b of document.querySelectorAll("button[data-menu]")) {
       else say(await r.text(), true);
     } catch (e) { say("Couldn't reach the cabinet.", true); }
   });
+}
+// Flippers in a game: down while a finger is on the button, said again
+// every 250 ms so the cabinet lets go by itself if the phone drops off.
+// One request at a time, in order, so a late "still down" can't arrive
+// after the "up" and put the flipper back up.
+for (const b of document.querySelectorAll("button[data-hold]")) {
+  let timer = 0, chain = Promise.resolve(), busy = false;
+  const post = (down) => fetch("/api/hold" + q + (q ? "&" : "?") + "button=" + b.dataset.hold + "&down=" + (down ? 1 : 0), { method: "POST", headers: { "X-Rusty-Popper": "1" } })
+    .then(async (r) => { if (!r.ok && down) { say(await r.text(), true); release(); } })
+    .catch(() => { if (down) { say("Couldn't reach the cabinet.", true); release(); } });
+  const send = (down) => {
+    if (down && busy) return; // a refresh is already on its way
+    busy = down;
+    chain = chain.then(() => post(down)).finally(() => { if (down) busy = false; });
+  };
+  const release = () => {
+    if (!timer) return;
+    clearInterval(timer);
+    timer = 0;
+    b.classList.remove("held");
+    send(false);
+  };
+  b.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    if (timer) return;
+    try { b.setPointerCapture(e.pointerId); } catch (_) {}
+    b.classList.add("held");
+    say("");
+    send(true);
+    timer = setInterval(() => send(true), 250);
+  });
+  for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(ev, release);
+  b.addEventListener("contextmenu", (e) => e.preventDefault());
+  document.addEventListener("visibilitychange", () => { if (document.hidden) release(); });
 }
 route();
 poll();

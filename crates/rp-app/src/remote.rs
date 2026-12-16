@@ -123,9 +123,12 @@ pub enum Command {
     /// Press the cabinet's Exit button during a game: the table closes as
     /// it would from the real button (a second press later forces it).
     ExitGame,
-    /// Press a cabinet button on the menu (Start, Left / Right Flipper),
-    /// as the real button would.
+    /// Press a cabinet button on the menu (Start, Left / Right Flipper,
+    /// Left / Right Magna-Save), as the real button would.
     Menu(crate::input::Action),
+    /// Hold a flipper down in the running table (`true`, sent again every
+    /// moment while the finger stays on it) or let it go (`false`).
+    Hold(crate::tablekeys::TableButton, bool),
 }
 
 /// The Options settings, for the page's Settings card.
@@ -863,8 +866,18 @@ fn command_of(path: &str, query: &str) -> Option<Command> {
             "start" => crate::input::Action::Start,
             "left" => crate::input::Action::Prev,
             "right" => crate::input::Action::Next,
+            "lmagna" => crate::input::Action::LetterPrev,
+            "rmagna" => crate::input::Action::LetterNext,
             _ => return None,
         })),
+        "/api/hold" => {
+            let button = crate::tablekeys::TableButton::from_name(query_value(query, "button")?).filter(|b| b.is_flipper())?;
+            match query_value(query, "down")? {
+                "1" => Some(Command::Hold(button, true)),
+                "0" => Some(Command::Hold(button, false)),
+                _ => None,
+            }
+        }
         "/api/set" => {
             let (key, value) = (query_value(query, "key")?, query_value(query, "value")?);
             (word(key) && word(value)).then(|| Command::Set(key.to_string(), value.to_string()))
@@ -1075,6 +1088,9 @@ impl crate::App {
 
     /// Carries out the page's commands. Runs every tick, also during a game.
     pub(crate) fn poll_remote(&mut self, el: &winit::event_loop::ActiveEventLoop) {
+        // A flipper held from the phone lets go once the phone stops saying
+        // it's still held (it dropped off Wi-Fi, say), or the game ends.
+        self.release_stale_holds();
         let Some(r) = self.remote.as_mut() else { return };
         let requests: Vec<Request> = std::iter::from_fn(|| r.try_recv()).collect();
         // The page's Settings card: a couple of times a second is plenty,
@@ -1111,6 +1127,9 @@ impl crate::App {
                 Command::Menu(action) => {
                     self.act(el, action);
                     let _ = reply.send(Ok(()));
+                }
+                Command::Hold(button, down) => {
+                    let _ = reply.send(self.hold_table_button(button, down));
                 }
                 Command::Restart | Command::Shutdown => {
                     let flag = if cmd == Command::Restart { "/r" } else { "/s" };
@@ -1260,7 +1279,14 @@ mod tests {
         assert_eq!(command_of("/api/menu", "button=start"), Some(Command::Menu(crate::input::Action::Start)));
         assert_eq!(command_of("/api/menu", "pin=1&button=left"), Some(Command::Menu(crate::input::Action::Prev)));
         assert_eq!(command_of("/api/menu", "button=right"), Some(Command::Menu(crate::input::Action::Next)));
+        assert_eq!(command_of("/api/menu", "button=lmagna"), Some(Command::Menu(crate::input::Action::LetterPrev)));
+        assert_eq!(command_of("/api/menu", "button=rmagna"), Some(Command::Menu(crate::input::Action::LetterNext)));
         assert_eq!(command_of("/api/menu", "button=exit"), None);
+        assert_eq!(command_of("/api/hold", "button=lflip&down=1"), Some(Command::Hold(crate::tablekeys::TableButton::LeftFlipper, true)));
+        assert_eq!(command_of("/api/hold", "pin=1&button=rflip&down=0"), Some(Command::Hold(crate::tablekeys::TableButton::RightFlipper, false)));
+        assert_eq!(command_of("/api/hold", "button=start&down=1"), None);
+        assert_eq!(command_of("/api/hold", "button=lflip&down=2"), None);
+        assert_eq!(command_of("/api/hold", "button=lflip"), None);
         assert_eq!(command_of("/api/menu", ""), None);
         assert_eq!(command_of("/api/press", ""), None);
         assert_eq!(command_of("/api/set", "pin=1&key=volume&value=40"), Some(Command::Set("volume".into(), "40".into())));
