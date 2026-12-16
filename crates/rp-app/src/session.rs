@@ -333,48 +333,75 @@ impl App {
     }
 
     /// The phone remote's Flipper buttons: puts `button`'s key down in the
-    /// running table (`down`, again every moment while it's held, which only
-    /// keeps it down) or lets it up.
-    pub(crate) fn hold_table_button(&mut self, button: crate::tablekeys::TableButton, down: bool) -> Result<(), String> {
-        if let Some(h) = self.remote_holds.iter_mut().find(|h| h.0 == button) {
-            if down {
-                h.2 = Instant::now();
-            } else {
-                crate::tablekeys::send(h.1, true);
-                self.remote_holds.retain(|h| h.0 != button);
+    /// running table (`Press`), keeps it down (`Refresh`, sent every moment
+    /// while the finger stays on it) or lets it up (`Release`). A refresh
+    /// for a flipper the cabinet already let go is refused, so a late one
+    /// never flips it again: the page lets go too.
+    pub(crate) fn hold_table_button(&mut self, button: crate::tablekeys::TableButton, op: crate::remote::HoldOp) -> Result<(), String> {
+        use crate::remote::HoldOp;
+        let now = Instant::now();
+        if let Some(h) = self.remote_holds.iter_mut().find(|h| h.button == button) {
+            match op {
+                // Its key-up was refused and is being retried: the key is
+                // still down, so a new press just keeps it.
+                HoldOp::Refresh if h.letting_go.is_some() => return Err(format!("{} was let go", button.label())),
+                HoldOp::Press | HoldOp::Refresh => {
+                    h.at = now;
+                    h.letting_go = None;
+                }
+                HoldOp::Release => {
+                    log::info!("Phone remote: {} up", button.label());
+                    if crate::tablekeys::send(h.key, true) {
+                        self.remote_holds.retain(|h| h.button != button);
+                    } else {
+                        h.letting_go = Some(now);
+                    }
+                }
             }
             return Ok(());
         }
-        if !down {
-            return Ok(());
+        match op {
+            HoldOp::Release => return Ok(()),
+            HoldOp::Refresh => return Err(format!("{} was let go", button.label())),
+            HoldOp::Press => {}
         }
         let key = self.table_key(button)?;
+        log::info!("Phone remote: {} down ({key:?})", button.label());
         if !crate::tablekeys::send(key, false) {
             return Err("Windows didn't take the key press".into());
         }
-        self.remote_holds.push((button, key, Instant::now()));
+        self.remote_holds.push(PhoneHold { button, key, at: now, letting_go: None });
         Ok(())
     }
 
     /// Lets go of flippers the phone stopped holding (no word for a moment)
-    /// or whose game has ended; all of them with `all`.
+    /// or whose game has ended; all of them with `all`. A key-up Windows
+    /// refuses (a UAC prompt in front, say) is tried again every tick for a
+    /// while, so the key isn't left down.
     pub(crate) fn release_holds(&mut self, all: bool) {
         if self.remote_holds.is_empty() {
             return;
         }
         let game_gone = self.playing.as_ref().is_none_or(|p| p.exiting_since.is_some() || p.ctl.stop_requested());
-        self.remote_holds.retain(|&(button, key, at)| {
-            let keep = !all && !game_gone && at.elapsed() < HOLD_TIMEOUT;
-            if !keep {
-                log::info!("Phone remote: letting go of {}", button.label());
-                crate::tablekeys::send(key, true);
+        let now = Instant::now();
+        self.remote_holds.retain_mut(|h| {
+            if h.letting_go.is_none() {
+                if !all && !game_gone && now.duration_since(h.at) < HOLD_TIMEOUT {
+                    return true;
+                }
+                log::info!("Phone remote: letting go of {}", h.button.label());
+                h.letting_go = Some(now);
             }
-            keep
+            if crate::tablekeys::send(h.key, true) {
+                return false;
+            }
+            let since = h.letting_go.unwrap_or(now);
+            if now.duration_since(since) >= RELEASE_RETRY_FOR {
+                log::warn!("Phone remote: Windows kept refusing to let go of {}", h.button.label());
+                return false;
+            }
+            true
         });
-    }
-
-    pub(crate) fn release_stale_holds(&mut self) {
-        self.release_holds(false);
     }
 
     /// The key for Table Button `button`, if the table is up and its window
@@ -448,6 +475,8 @@ impl App {
     /// `take_focus`) the keyboard focus, even from another program.
     pub(crate) fn return_from_game(&mut self, el: &ActiveEventLoop, take_focus: bool) {
         self.playing = None;
+        // Flippers held from the phone go up with the game.
+        self.release_holds(true);
         self.waker.wake_on_frames(true);
         // Play statistics recorded without a backup of Popper's database: say so once.
         if let Some(why) = self.stats.lock().ok().and_then(|mut s| s.take_warning()) {

@@ -824,25 +824,27 @@ for (const b of document.querySelectorAll("button[data-menu]")) {
   });
 }
 // Flippers in a game: down while a finger is on the button, said again
-// every 250 ms so the cabinet lets go by itself if the phone drops off.
+// every 250 ms ("still down", which never puts a flipper down again) so the
+// cabinet lets go by itself if the phone drops off.
 // One request at a time, in order, so a late "still down" can't arrive
 // after the "up" and put the flipper back up.
 for (const b of document.querySelectorAll("button[data-hold]")) {
   let timer = 0, chain = Promise.resolve(), busy = false;
-  const post = (down) => fetch("/api/hold" + q + (q ? "&" : "?") + "button=" + b.dataset.hold + "&down=" + (down ? 1 : 0), { method: "POST", headers: { "X-Rusty-Popper": "1" } })
-    .then(async (r) => { if (!r.ok && down) { say(await r.text(), true); release(); } })
-    .catch(() => { if (down) { say("Couldn't reach the cabinet.", true); release(); } });
-  const send = (down) => {
-    if (down && busy) return; // a refresh is already on its way
-    busy = down;
-    chain = chain.then(() => post(down)).finally(() => { if (down) busy = false; });
+  // mode: 1 down, 2 still down, 0 up.
+  const post = (mode) => fetch("/api/hold" + q + (q ? "&" : "?") + "button=" + b.dataset.hold + "&down=" + mode, { method: "POST", headers: { "X-Rusty-Popper": "1" }, signal: mode === 2 ? within(800) : undefined })
+    .then(async (r) => { if (!r.ok && mode) { say(await r.text(), true); release(); } })
+    .catch(() => { if (mode) { say("Couldn't reach the cabinet.", true); release(); } });
+  const send = (mode) => {
+    if (mode === 2 && busy) return; // a refresh is already on its way
+    if (mode) busy = true;
+    chain = chain.then(() => post(mode)).finally(() => { if (mode) busy = false; });
   };
   const release = () => {
     if (!timer) return;
     clearInterval(timer);
     timer = 0;
     b.classList.remove("held");
-    send(false);
+    send(0);
   };
   b.addEventListener("pointerdown", (e) => {
     e.preventDefault();
@@ -850,8 +852,8 @@ for (const b of document.querySelectorAll("button[data-hold]")) {
     try { b.setPointerCapture(e.pointerId); } catch (_) {}
     b.classList.add("held");
     say("");
-    send(true);
-    timer = setInterval(() => send(true), 250);
+    send(1);
+    timer = setInterval(() => send(2), 250);
   });
   for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(ev, release);
   b.addEventListener("contextmenu", (e) => e.preventDefault());
