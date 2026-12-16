@@ -2,6 +2,12 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.27] - 2026-12-16
+
+### Changed
+- **Phone remote → Live Screens:** the Cabinet Buttons (on the wheel) or Table Buttons (in a game) now also sit under the Playfield picture, so you can watch what they do.
+- The Cabinet Buttons' magna-saves are now above the flippers, as on the cabinet, and labelled *Left Magna* / *Right Magna*.
+
 ## [0.4.26] - 2026-12-16
 
 ### Added
