@@ -2,6 +2,14 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.29] - 2026-12-16
+
+### Fixed
+- **Phone remote → Cabinet Buttons:** *Start* no longer launches a table while one started by another program (VPin Studio, say) is running.
+- **Phone remote security:** Live Screens and Performance & Processes now answer only the remote page itself, so another website open on a phone or PC on your network can't start the screen capture or the performance counters in the background while someone plays.
+- **Live Screens → Download:** a full-size picture tapped again within two seconds is sent from memory instead of being taken afresh, and its read-back texture is kept between downloads, so repeated taps cost the running game far less.
+- Live Screens and Performance & Processes start afresh if a reading ever crashes, instead of staying stuck (and keeping the screen capture open).
+
 ## [0.4.28] - 2026-12-16
 
 ### Changed

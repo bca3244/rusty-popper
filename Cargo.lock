@@ -1610,7 +1610,7 @@ dependencies = [
 
 [[package]]
 name = "rp-config"
-version = "0.4.28"
+version = "0.4.29"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -1618,7 +1618,7 @@ dependencies = [
 
 [[package]]
 name = "rp-db"
-version = "0.4.28"
+version = "0.4.29"
 dependencies = [
  "anyhow",
  "jiff",
@@ -1628,7 +1628,7 @@ dependencies = [
 
 [[package]]
 name = "rp-launch"
-version = "0.4.28"
+version = "0.4.29"
 dependencies = [
  "anyhow",
  "log",
@@ -1739,7 +1739,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rusty-popper"
-version = "0.4.28"
+version = "0.4.29"
 dependencies = [
  "anyhow",
  "femtovg",

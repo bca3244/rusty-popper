@@ -329,9 +329,7 @@ impl Remote {
 
     /// Sets the cabinet screens the Live Screens view shows.
     pub fn set_screens(&self, screens: Vec<crate::screencap::LiveScreen>) {
-        if let Ok(mut c) = self.shared.capture.lock() {
-            c.set_screens(screens);
-        }
+        capture(&self.shared).set_screens(screens);
     }
 
     /// Publishes what's on screen. `key` identifies it (state and item):
@@ -465,14 +463,18 @@ fn serve(listener: TcpListener, shared: Arc<Shared>, tx: Sender<Queued>, port: u
         // busy lock means one is).
         if load_checked.elapsed() >= LOAD_CHECK_EVERY {
             load_checked = std::time::Instant::now();
-            if let Ok(mut load) = shared.load.try_lock() {
-                load.idle();
+            match shared.load.try_lock() {
+                Ok(mut load) => load.idle(),
+                Err(std::sync::TryLockError::Poisoned(_)) => relock(&shared.load, |_| crate::sysload::Load::default()).idle(),
+                Err(std::sync::TryLockError::WouldBlock) => {}
             }
         }
         if capture_checked.elapsed() >= CAPTURE_CHECK_EVERY {
             capture_checked = std::time::Instant::now();
-            if let Ok(mut c) = shared.capture.try_lock() {
-                c.idle();
+            match shared.capture.try_lock() {
+                Ok(mut c) => c.idle(),
+                Err(std::sync::TryLockError::Poisoned(_)) => capture(&shared).idle(),
+                Err(std::sync::TryLockError::WouldBlock) => {}
             }
         }
         if address_checked.elapsed() >= ADDRESS_EVERY {
@@ -665,8 +667,13 @@ fn handle(req: &Req, shared: &Shared, tx: &Sender<Queued>) -> Response {
         "/" if get => page(),
         "/api/status" if get => status(shared),
         "/api/wheel.png" if get => wheel_image(shared),
-        "/api/perf" if get => perf(shared),
         "/api/news" if get => news(shared),
+        // These start the performance counters or the screen capture, which
+        // cost the running game something: only for the page itself (another
+        // website can't add the header without asking first, and browsers
+        // send no Sec-Fetch-Site to a plain-HTTP LAN address).
+        "/api/perf" | "/api/screens" | "/api/screen.jpg" if get && !has_header => text(403, "Missing header"),
+        "/api/perf" if get => perf(shared),
         "/api/screens" if get => live_screens(shared),
         "/api/screen.jpg" if get => match query_value(query, "n").and_then(|n| n.parse().ok()) {
             Some(n) => screen_jpeg(shared, n, query_value(query, "full") == Some("1")),
@@ -808,20 +815,40 @@ fn wheel_image(shared: &Shared) -> Response {
 /// The Performance & Processes reading, as JSON: the machine's load and
 /// each running pinball program (the ones `/api/kill` can end).
 fn perf(shared: &Shared) -> Response {
-    let stats = shared.load.lock().map(|mut l| l.read(KILLABLE)).unwrap_or_default();
+    let stats = relock(&shared.load, |_| crate::sysload::Load::default()).read(KILLABLE);
     respond(200, "application/json", serde_json::to_vec(&stats).unwrap_or_default())
+}
+
+/// Locks `m`; if a panic left it poisoned, starts it afresh with `fresh`
+/// (the old one may be half-done) rather than failing for good.
+fn relock<T>(m: &Mutex<T>, fresh: impl FnOnce(&T) -> T) -> std::sync::MutexGuard<'_, T> {
+    match m.lock() {
+        Ok(g) => g,
+        Err(poisoned) => {
+            let mut g = poisoned.into_inner();
+            *g = fresh(&g);
+            m.clear_poison();
+            log::warn!("Phone remote: starting a reading afresh after a crash in it");
+            g
+        }
+    }
+}
+
+fn capture(shared: &Shared) -> std::sync::MutexGuard<'_, crate::screencap::Capture> {
+    relock(&shared.capture, crate::screencap::Capture::fresh)
 }
 
 /// The Live Screens reading: which screens there are and whether each has
 /// a picture (taking a new one if the last is over most of a second old).
 fn live_screens(shared: &Shared) -> Response {
-    let listing = shared.capture.lock().map(|mut c| c.read()).unwrap_or_default();
+    let listing = capture(shared).read();
     respond(200, "application/json", serde_json::to_vec(&listing).unwrap_or_default())
 }
 
 /// Screen `n`'s latest picture, or (`full`) one taken now at its full size.
 fn screen_jpeg(shared: &Shared, n: usize, full: bool) -> Response {
-    match shared.capture.lock().ok().and_then(|mut c| if full { c.full(n) } else { c.jpeg(n) }) {
+    let mut c = capture(shared);
+    match if full { c.full(n) } else { c.jpeg(n) } {
         Some(bytes) => respond(200, "image/jpeg", bytes),
         None => text(404, "No picture"),
     }
@@ -1155,6 +1182,11 @@ impl crate::App {
                 Command::Menu(_) if self.playing.is_some() => {
                     let _ = reply.send(Err("A game is running".into()));
                 }
+                // A table another program started (VPin Studio, say): the
+                // menu has stepped aside and mustn't launch one on top.
+                Command::Menu(_) if self.aside.is_some() => {
+                    let _ = reply.send(Err("A table is running".into()));
+                }
                 Command::Menu(action) => {
                     self.act(el, action);
                     let _ = reply.send(Ok(()));
@@ -1390,9 +1422,13 @@ mod tests {
         assert!(get("GET /api/status HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").starts_with("HTTP/1.1 403"));
         assert!(get("GET /?pin=9 HTTP/1.1\r\nHost: evil.example.com\r\nConnection: close\r\n\r\n").starts_with("HTTP/1.1 403"));
         assert!(get("POST /api/kill?pin=9&pid=all HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").starts_with("HTTP/1.1 403"), "a kill needs the header");
-        let perf = get("GET /api/perf?pin=9 HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+        let perf = get("GET /api/perf?pin=9 HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Rusty-Popper: 1\r\nConnection: close\r\n\r\n");
         assert!(perf.starts_with("HTTP/1.1 200") && perf.contains("\"cores\":") && perf.contains("\"procs\":["), "{perf}");
         assert!(get("GET /api/perf HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").starts_with("HTTP/1.1 403"), "perf needs the PIN");
+        // Another website's <img> can't start the counters or the capture.
+        for path in ["/api/perf?pin=9", "/api/screens?pin=9", "/api/screen.jpg?pin=9&n=0&full=1"] {
+            assert!(get(&format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")).starts_with("HTTP/1.1 403"), "{path} needs the header");
+        }
         assert!(get("POST /api/exit?pin=9 HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").starts_with("HTTP/1.1 403"), "a command needs the header");
         // A command reaches the menu thread, which answers it.
         let answer = std::thread::spawn(move || {
