@@ -133,12 +133,12 @@
     <div id="menu-buttons" hidden>
       <h2>Cabinet Buttons</h2>
       <div class="keys three">
+        <button data-menu="lmagna">« Left Magna</button>
+        <span></span>
+        <button data-menu="rmagna">Right Magna »</button>
         <button data-menu="left">‹ Left Flipper</button>
         <button data-menu="start">Start</button>
         <button data-menu="right">Right Flipper ›</button>
-        <button data-menu="lmagna">« Left Magna-Save</button>
-        <span></span>
-        <button data-menu="rmagna">Right Magna-Save »</button>
       </div>
     </div>
   </section>
@@ -381,6 +381,7 @@ function route() {
   $("news").hidden = !news;
   for (const id of ["game", "actions"]) $(id).hidden = settings || perf || live || news;
   if (perf) pollPerf();
+  placeButtons();
   pollLive(); // starts, or stops, the pictures
   if (news) loadNews();
   window.scrollTo(0, 0);
@@ -571,15 +572,32 @@ function fileName(screen) {
   const d = new Date(), two = (n) => String(n).padStart(2, "0");
   return "rusty-popper-" + screen.toLowerCase().replace(/\s+/g, "-") + "-" + d.getFullYear() + two(d.getMonth() + 1) + two(d.getDate()) + "-" + two(d.getHours()) + two(d.getMinutes()) + two(d.getSeconds()) + ".jpg";
 }
+// On Live Screens, the Cabinet / Table Buttons (and the line that answers
+// them) sit under the Playfield's picture, so you can watch what they do;
+// elsewhere they're back under the game. Moving them keeps their handlers,
+// and show() still decides which set is visible.
+function placeButtons() {
+  const pf = view() === "live" ? $("live-list").querySelector('[data-screen="Playfield"]') || $("live-list").firstElementChild : null;
+  if (pf) {
+    if ($("msg").parentNode !== pf) pf.append($("table-buttons"), $("menu-buttons"), $("msg"));
+  } else if ($("msg").parentNode !== document.querySelector("main")) {
+    $("game").append($("table-buttons"), $("menu-buttons"));
+    $("actions").after($("msg"));
+  }
+}
 async function showLive(l, gen) {
   const box = $("live-list"), names = l.screens.map((s) => s.name).join("|");
   if (names !== liveNames) {
     liveNames = names;
     liveSeq = -1;
+    // Take the buttons out before the cards go.
+    $("game").append($("table-buttons"), $("menu-buttons"));
+    $("actions").after($("msg"));
     box.textContent = "";
     for (const s of l.screens) {
       const card = document.createElement("div"), h = document.createElement("h2"), img = document.createElement("img"), dl = document.createElement("a");
       card.className = "card group";
+      card.dataset.screen = s.name;
       h.textContent = s.name;
       // Saves the screen at its full size, named after the screen and the time.
       dl.className = "dl";
@@ -593,6 +611,7 @@ async function showLive(l, gen) {
       card.append(h, img);
       box.appendChild(card);
     }
+    placeButtons();
   }
   $("live-note").textContent = !l.available ? "Can't capture the cabinet's screens: " + (l.error || "unknown reason") : l.screens.length ? "" : "No screens set up.";
   // Nothing new on the cabinet: keep the pictures shown.
