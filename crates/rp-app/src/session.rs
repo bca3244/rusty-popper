@@ -326,6 +326,60 @@ impl App {
     /// The phone remote's Table Buttons: presses `button` in the running
     /// table, if it's the window in front.
     pub(crate) fn press_table_button(&mut self, button: crate::tablekeys::TableButton) -> Result<(), String> {
+        let key = self.table_key(button)?;
+        log::info!("Phone remote: {} ({key:?})", button.label());
+        crate::tablekeys::press(key, button.hold_ms());
+        Ok(())
+    }
+
+    /// The phone remote's Flipper buttons: puts `button`'s key down in the
+    /// running table (`down`, again every moment while it's held, which only
+    /// keeps it down) or lets it up.
+    pub(crate) fn hold_table_button(&mut self, button: crate::tablekeys::TableButton, down: bool) -> Result<(), String> {
+        if let Some(h) = self.remote_holds.iter_mut().find(|h| h.0 == button) {
+            if down {
+                h.2 = Instant::now();
+            } else {
+                crate::tablekeys::send(h.1, true);
+                self.remote_holds.retain(|h| h.0 != button);
+            }
+            return Ok(());
+        }
+        if !down {
+            return Ok(());
+        }
+        let key = self.table_key(button)?;
+        if !crate::tablekeys::send(key, false) {
+            return Err("Windows didn't take the key press".into());
+        }
+        self.remote_holds.push((button, key, Instant::now()));
+        Ok(())
+    }
+
+    /// Lets go of flippers the phone stopped holding (no word for a moment)
+    /// or whose game has ended; all of them with `all`.
+    pub(crate) fn release_holds(&mut self, all: bool) {
+        if self.remote_holds.is_empty() {
+            return;
+        }
+        let game_gone = self.playing.as_ref().is_none_or(|p| p.exiting_since.is_some() || p.ctl.stop_requested());
+        self.remote_holds.retain(|&(button, key, at)| {
+            let keep = !all && !game_gone && at.elapsed() < HOLD_TIMEOUT;
+            if !keep {
+                log::info!("Phone remote: letting go of {}", button.label());
+                crate::tablekeys::send(key, true);
+            }
+            keep
+        });
+    }
+
+    pub(crate) fn release_stale_holds(&mut self) {
+        self.release_holds(false);
+    }
+
+    /// The key for Table Button `button`, if the table is up and its window
+    /// is in front.
+    fn table_key(&self, button: crate::tablekeys::TableButton) -> Result<crate::tablekeys::Key, String> {
         let Some(p) = self.playing.as_ref() else { return Err("No game is running".into()) };
         if !p.game_up || p.exiting_since.is_some() || p.ctl.stop_requested() {
             return Err("The table isn't up yet".into());
@@ -339,10 +393,7 @@ impl App {
         // VPX 10.9's own tables use its key setup; others VPX's standard keys.
         let vpx_table = matches!(&self.lib.items[p.index].kind, Kind::Game { emu, .. } if emu.id == library::VPX_EMU_ID);
         let ini = self.source.vpx.as_ref().filter(|_| vpx_table).map(|v| &v.ini);
-        let key = button.key(ini)?;
-        log::info!("Phone remote: {} ({key:?})", button.label());
-        crate::tablekeys::press(key, button.hold_ms());
-        Ok(())
+        button.key(ini)
     }
 
     /// The phone remote's Exit (Table Buttons): the cabinet's Exit button,

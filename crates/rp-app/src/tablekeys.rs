@@ -1,5 +1,6 @@
 //! The phone remote's Table Buttons: pressing Start, Launch Ball, Coin or
-//! Pause in the table that's running, as its keyboard keys.
+//! Pause in the table that's running, as its keyboard keys, and holding its
+//! flippers down while a finger is on the phone's button.
 
 use rp_config::vpx;
 
@@ -10,6 +11,8 @@ pub enum TableButton {
     LaunchBall,
     Coin,
     Pause,
+    LeftFlipper,
+    RightFlipper,
 }
 
 impl TableButton {
@@ -19,6 +22,8 @@ impl TableButton {
             "launch" => TableButton::LaunchBall,
             "coin" => TableButton::Coin,
             "pause" => TableButton::Pause,
+            "lflip" => TableButton::LeftFlipper,
+            "rflip" => TableButton::RightFlipper,
             _ => return None,
         })
     }
@@ -30,10 +35,12 @@ impl TableButton {
             TableButton::LaunchBall => "launchball",
             TableButton::Coin => "credit1",
             TableButton::Pause => "pause",
+            TableButton::LeftFlipper => "leftflipper",
+            TableButton::RightFlipper => "rightflipper",
         }
     }
 
-    /// Visual Pinball's standard key (1, Enter, 5, P), which Future Pinball
+    /// Visual Pinball's standard key (1, Enter, 5, P, left / right Shift), which Future Pinball
     /// and older VPX versions use too unless set up otherwise.
     fn default_vk(self) -> u16 {
         match self {
@@ -41,6 +48,8 @@ impl TableButton {
             TableButton::LaunchBall => 0x0D,
             TableButton::Coin => 0x35,
             TableButton::Pause => 0x50,
+            TableButton::LeftFlipper => 0xA0,
+            TableButton::RightFlipper => 0xA1,
         }
     }
 
@@ -59,7 +68,15 @@ impl TableButton {
             TableButton::LaunchBall => "Launch Ball",
             TableButton::Coin => "Coin",
             TableButton::Pause => "Pause",
+            TableButton::LeftFlipper => "Left Flipper",
+            TableButton::RightFlipper => "Right Flipper",
         }
+    }
+
+    /// The flippers are held down for as long as the phone's button is,
+    /// rather than tapped.
+    pub fn is_flipper(self) -> bool {
+        matches!(self, TableButton::LeftFlipper | TableButton::RightFlipper)
     }
 
     /// The key to press: the first key VPX 10.9 maps to this action (`ini`,
@@ -88,36 +105,44 @@ pub enum Key {
     Vk(u16),
 }
 
-/// Presses `key` for `hold_ms` in whichever window has the keyboard, on a
-/// thread of its own, by scan code, which DirectInput and SDL (raw input)
-/// read.
+/// Puts `key` down (or lets it up) in whichever window has the keyboard, by
+/// scan code, which DirectInput and SDL (raw input) read. False if Windows
+/// didn't take it.
 #[cfg(windows)]
-pub fn press(key: Key, hold_ms: u64) {
+pub fn send(key: Key, up: bool) -> bool {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MAPVK_VK_TO_VSC_EX};
     let (vk, sc) = match key {
         Key::Scan(sc) => (0, sc),
+        // SAFETY: a plain lookup.
         Key::Vk(vk) => (vk, unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC_EX) }),
     };
-    let extended = sc & 0xFF00 == 0xE000;
-    let send = move |up: bool| {
-        let mut flags = if sc != 0 { KEYEVENTF_SCANCODE } else { 0 };
-        if extended {
-            flags |= KEYEVENTF_EXTENDEDKEY;
-        }
-        if up {
-            flags |= KEYEVENTF_KEYUP;
-        }
-        let input = INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: (sc & 0xFF) as u16, dwFlags: flags, time: 0, dwExtraInfo: 0 } } };
-        // SAFETY: one fully initialised INPUT, with its size.
-        unsafe { SendInput(1, &input, std::mem::size_of::<INPUT>() as i32) }
-    };
+    let mut flags = if sc != 0 { KEYEVENTF_SCANCODE } else { 0 };
+    if sc & 0xFF00 == 0xE000 {
+        flags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    if up {
+        flags |= KEYEVENTF_KEYUP;
+    }
+    let input = INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: (sc & 0xFF) as u16, dwFlags: flags, time: 0, dwExtraInfo: 0 } } };
+    // SAFETY: one fully initialised INPUT, with its size.
+    unsafe { SendInput(1, &input, std::mem::size_of::<INPUT>() as i32) != 0 }
+}
+
+#[cfg(not(windows))]
+pub fn send(_key: Key, _up: bool) -> bool {
+    true
+}
+
+/// Presses `key` for `hold_ms`, on a thread of its own.
+#[cfg(windows)]
+pub fn press(key: Key, hold_ms: u64) {
     let spawned = std::thread::Builder::new().name("table-key".into()).spawn(move || {
-        if send(false) == 0 {
+        if !send(key, false) {
             log::warn!("Phone remote: Windows didn't take the key press");
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(hold_ms));
-        send(true);
+        send(key, true);
     });
     if let Err(e) = spawned {
         log::warn!("Phone remote: couldn't press the key: {e}");
@@ -142,6 +167,11 @@ mod tests {
         // Not in VPX's setup at all, or not a VPX 10.9 table: the standard key.
         assert_eq!(TableButton::Coin.key(Some(&vpx::Ini::parse(""))), Ok(Key::Vk(0x35)));
         assert_eq!(TableButton::Start.key(None), Ok(Key::Vk(0x31)));
+        // VPX 10.9's flipper keys (225 = left Shift), else left / right Shift.
+        let ini = vpx::Ini::parse("[Input]\nMapping.LeftFlipper = Key;225 | SDLJoy_1;0\n");
+        assert_eq!(TableButton::LeftFlipper.key(Some(&ini)), Ok(Key::Scan(0x2A)));
+        assert_eq!(TableButton::RightFlipper.key(Some(&ini)), Ok(Key::Vk(0xA1)));
+        assert_eq!(["lflip", "rflip"].map(TableButton::from_name), [Some(TableButton::LeftFlipper), Some(TableButton::RightFlipper)]);
         assert_eq!(["start", "launch", "coin", "pause", "exit"].map(TableButton::from_name), [Some(TableButton::Start), Some(TableButton::LaunchBall), Some(TableButton::Coin), Some(TableButton::Pause), None]);
     }
 }

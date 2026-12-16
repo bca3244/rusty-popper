@@ -610,6 +610,7 @@ fn run() -> Result<()> {
         update_icon: settings.update.icon,
         remote_error: None,
         pending_power: None,
+        remote_holds: Vec::new(),
         exit_after_game: false,
     };
     if app.remote_cfg.enabled {
@@ -981,6 +982,9 @@ impl Gfx {
 /// A second Exit press this long after the first force-closes the game
 /// (sooner, a table may still be saving as it closes normally).
 const FORCE_AFTER: Duration = Duration::from_secs(3);
+/// A flipper held from the phone lets go when the phone hasn't said it's
+/// still held for this long (it repeats that every 250 ms).
+const HOLD_TIMEOUT: Duration = Duration::from_millis(1000);
 
 /// Exit menu entries. "Back" is first and selected on open so a stray press
 /// of Start never reboots or shuts down the cabinet.
@@ -1258,6 +1262,9 @@ struct App {
     /// A restart (`/r`) or shutdown (`/s`) from the phone, waiting for the
     /// game to close, and when it was asked for.
     pending_power: Option<(&'static str, Instant)>,
+    /// Flippers held down from the phone: the button, its key, and when the
+    /// phone last said it's still held.
+    remote_holds: Vec<(tablekeys::TableButton, tablekeys::Key, Instant)>,
     /// Windows asked the menu to close during a game: the game is being
     /// closed properly first (close script, statistics, DOF).
     exit_after_game: bool,
@@ -1371,6 +1378,7 @@ impl ApplicationHandler for App {
 
     fn exiting(&mut self, _el: &ActiveEventLoop) {
         MENU_UP.store(false, Ordering::Relaxed);
+        self.release_holds(true);
         // Frees the port at once, for a copy started by a restart or update.
         self.remote = None;
         self.dof.shutdown();

@@ -2,6 +2,12 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.26] - 2026-12-16
+
+### Added
+- **Phone remote → Magna-Save buttons:** on the wheel, *Left Magna-Save* and *Right Magna-Save* under the Cabinet Buttons jump a letter at a time, like the cabinet's own.
+- **Phone remote → Flipper buttons in a game:** *Left Flipper* and *Right Flipper* under the Table Buttons hold the table's flippers up while your finger is on them, using VPX 10.9's own flipper keys for its tables and left / right Shift for others. A bit of a party trick: Wi-Fi adds some lag. If the phone stops saying the button is held (it dropped off Wi-Fi, say), the flipper lets go by itself within a second, and always when the game closes.
+
 ## [0.4.25] - 2026-12-16
 
 ### Added
