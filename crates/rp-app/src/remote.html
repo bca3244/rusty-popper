@@ -541,7 +541,7 @@ async function pollPerf() {
   const gen = ++perfGen; // a newer call takes over this loop
   if (view() !== "perf" || document.hidden) return;
   try {
-    const r = await fetch("/api/perf" + q, { cache: "no-store", signal: within(4000) });
+    const r = await fetch("/api/perf" + q, { cache: "no-store", headers: { "X-Rusty-Popper": "1" }, signal: within(4000) });
     if (gen !== perfGen) return;
     if (r.ok) showPerf(await r.json());
     else $("perf-note").textContent = await r.text();
@@ -561,7 +561,7 @@ async function pollLive() {
   if (view() !== "live" || document.hidden) return;
   const started = Date.now();
   try {
-    const r = await fetch("/api/screens" + q, { cache: "no-store", signal: within(5000) });
+    const r = await fetch("/api/screens" + q, { cache: "no-store", headers: { "X-Rusty-Popper": "1" }, signal: within(5000) });
     if (gen !== liveGen) return;
     if (r.ok) await showLive(await r.json(), gen);
     else $("live-note").textContent = await r.text();
@@ -603,8 +603,24 @@ async function showLive(l, gen) {
       dl.className = "dl";
       dl.textContent = "Download";
       dl.hidden = true;
-      dl.href = "/api/screen.jpg" + q + (q ? "&" : "?") + "n=" + box.children.length + "&full=1";
-      dl.addEventListener("click", () => { dl.download = fileName(s.name); });
+      dl.href = "#";
+      const n = box.children.length;
+      // Fetched with the page's header (the cabinet answers nothing else),
+      // then saved from memory.
+      dl.addEventListener("click", async (e) => {
+        e.preventDefault();
+        try {
+          const r = await fetch("/api/screen.jpg" + q + (q ? "&" : "?") + "n=" + n + "&full=1", { cache: "no-store", headers: { "X-Rusty-Popper": "1" }, signal: within(15000) });
+          if (!r.ok) { say(await r.text(), true); return; }
+          const url = URL.createObjectURL(await r.blob()), a = document.createElement("a");
+          a.href = url;
+          a.download = fileName(s.name);
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 60000);
+        } catch (_) { say("Couldn't reach the cabinet.", true); }
+      });
       h.appendChild(dl);
       img.className = "shot";
       img.alt = s.name;
@@ -621,7 +637,7 @@ async function showLive(l, gen) {
   await Promise.all(l.screens.map(async (s, i) => {
     if (!s.ok) return;
     try {
-      const r = await fetch("/api/screen.jpg" + q + (q ? "&" : "?") + "n=" + i + "&s=" + l.seq, { cache: "no-store", signal: within(5000) });
+      const r = await fetch("/api/screen.jpg" + q + (q ? "&" : "?") + "n=" + i + "&s=" + l.seq, { cache: "no-store", headers: { "X-Rusty-Popper": "1" }, signal: within(5000) });
       if (!r.ok) { all = false; return; }
       if (gen !== liveGen) return;
       const url = URL.createObjectURL(await r.blob()), img = box.querySelectorAll("img")[i];

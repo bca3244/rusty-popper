@@ -25,6 +25,8 @@ const MAX_EDGE: u32 = 1280;
 const JPEG_QUALITY: u8 = 72;
 /// Full-size pictures (Download).
 const FULL_QUALITY: u8 = 92;
+/// A full-size picture is reused for this long.
+const FULL_REUSE: Duration = Duration::from_secs(2);
 
 /// A cabinet screen as the page shows it.
 #[derive(Debug, Clone, PartialEq)]
@@ -63,6 +65,9 @@ pub struct ListedScreen {
 #[derive(Default)]
 pub struct Capture {
     screens: Vec<LiveScreen>,
+    /// The last full-size picture (screen, when, JPEG): a Download tapped
+    /// again soon after is answered from it.
+    full_cache: Option<(usize, Instant, Vec<u8>)>,
     gpu: Option<gpu::Gpu>,
     failed: Option<(Instant, String)>,
     jpegs: Vec<Option<Vec<u8>>>,
@@ -72,6 +77,14 @@ pub struct Capture {
 }
 
 impl Capture {
+    /// A closed capture of the same screens, to start over after a crash
+    /// in this one.
+    pub fn fresh(old: &Capture) -> Capture {
+        let mut c = Capture::default();
+        c.set_screens(old.screens.clone());
+        c
+    }
+
     /// Sets which screens the page lists (at start).
     pub fn set_screens(&mut self, screens: Vec<LiveScreen>) {
         self.screens = screens;
@@ -152,17 +165,25 @@ impl Capture {
         let s = self.screens.get(n)?.clone();
         let now = Instant::now();
         self.asked_at = Some(now);
+        // Heavy (the whole monitor read back and encoded): not again for a
+        // moment, however often it's asked for.
+        if let Some((_, _, jpeg)) = self.full_cache.as_ref().filter(|(m, at, _)| *m == n && now - *at < FULL_REUSE) {
+            return Some(jpeg.clone());
+        }
         if self.gpu.is_none() || self.taken_at.is_none_or(|t| now - t >= FRESH) {
             self.take(now);
         }
         let (rect, pic) = self.gpu.as_mut()?.full(s.x + s.w / 2, s.y + s.h / 2)?;
-        pic.crop(s.x - rect.0, s.y - rect.1, s.w, s.h, 1)?.turned(s.turn).jpeg_q(FULL_QUALITY)
+        let jpeg = pic.crop(s.x - rect.0, s.y - rect.1, s.w, s.h, 1)?.turned(s.turn).jpeg_q(FULL_QUALITY)?;
+        self.full_cache = Some((n, Instant::now(), jpeg.clone()));
+        Some(jpeg)
     }
 
     /// Closes the capture once the page has stopped asking.
     pub fn idle(&mut self) {
         if self.gpu.is_some() && self.asked_at.is_none_or(|t| t.elapsed() >= IDLE) {
             self.gpu = None;
+            self.full_cache = None;
             self.taken_at = None;
             log::info!("Live Screens: capture closed");
         }
@@ -292,6 +313,8 @@ mod gpu {
         /// Degrees clockwise from the duplicated image to the desktop.
         turn: i32,
         shrink: Option<Shrink>,
+        /// The full-size read-back texture, kept for the next Download.
+        staging: Option<(ID3D11Texture2D, (u32, u32))>,
         last: Option<Rgb>,
         scale: i32,
         /// Just duplicated: the next frame is taken whole, waiting for it a little.
@@ -333,7 +356,7 @@ mod gpu {
                         continue;
                     }
                     let r = desc.DesktopCoordinates;
-                    let mut out = Out { ctx: ctx.clone(), device: device.clone(), output, dup: None, rect: (r.left, r.top, r.right - r.left, r.bottom - r.top), turn: 0, shrink: None, last: None, scale: 1, fresh: true };
+                    let mut out = Out { ctx: ctx.clone(), device: device.clone(), output, dup: None, rect: (r.left, r.top, r.right - r.left, r.bottom - r.top), turn: 0, shrink: None, staging: None, last: None, scale: 1, fresh: true };
                     if let Err(e) = out.duplicate() {
                         last_err = Some(e);
                     }
@@ -380,7 +403,7 @@ mod gpu {
         /// The monitor holding desktop point (`x`, `y`) at full size, in
         /// desktop orientation, with its rectangle.
         pub fn full(&mut self, x: i32, y: i32) -> Option<((i32, i32, i32, i32), Rgb)> {
-            let o = self.outs.iter().find(|o| x >= o.rect.0 && y >= o.rect.1 && x < o.rect.0 + o.rect.2 && y < o.rect.1 + o.rect.3)?;
+            let o = self.outs.iter_mut().find(|o| x >= o.rect.0 && y >= o.rect.1 && x < o.rect.0 + o.rect.2 && y < o.rect.1 + o.rect.3)?;
             match o.read_full() {
                 Ok(p) => Some((o.rect, p)),
                 Err(e) => {
@@ -394,32 +417,35 @@ mod gpu {
     impl Out {
         /// Reads the newest copied desktop image (the mip chain's top level)
         /// through a one-off staging texture.
-        fn read_full(&self) -> Result<Rgb, String> {
+        fn read_full(&mut self) -> Result<Rgb, String> {
             let s = self.shrink.as_ref().ok_or("no picture yet")?;
-            let desc = D3D11_TEXTURE2D_DESC {
-                Width: s.size.0,
-                Height: s.size.1,
-                MipLevels: 1,
-                ArraySize: 1,
-                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-                Usage: D3D11_USAGE_STAGING,
-                BindFlags: 0,
-                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
-                MiscFlags: 0,
-            };
-            let mut staging = None;
-            unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut staging)) }.map_err(|e| e.message())?;
-            let staging = staging.ok_or("no staging texture")?;
+            if self.staging.as_ref().is_none_or(|(_, size)| *size != s.size) {
+                let desc = D3D11_TEXTURE2D_DESC {
+                    Width: s.size.0,
+                    Height: s.size.1,
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    Usage: D3D11_USAGE_STAGING,
+                    BindFlags: 0,
+                    CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                    MiscFlags: 0,
+                };
+                let mut staging = None;
+                unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut staging)) }.map_err(|e| e.message())?;
+                self.staging = Some((staging.ok_or("no staging texture")?, s.size));
+            }
+            let staging = &self.staging.as_ref().ok_or("no staging texture")?.0;
             let mut map = D3D11_MAPPED_SUBRESOURCE::default();
             let pic = unsafe {
-                self.ctx.CopySubresourceRegion(&staging, 0, 0, 0, 0, &s.tex, 0, None);
-                self.ctx.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut map)).map_err(|e| e.message())?;
+                self.ctx.CopySubresourceRegion(staging, 0, 0, 0, 0, &s.tex, 0, None);
+                self.ctx.Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut map)).map_err(|e| e.message())?;
                 let (w, h) = (s.size.0 as usize, s.size.1 as usize);
                 let pitch = map.RowPitch as usize;
                 let data = std::slice::from_raw_parts(map.pData as *const u8, pitch * (h - 1) + w * 4);
                 let pic = Rgb::from_bgra(data, w, h, pitch);
-                self.ctx.Unmap(&staging, 0);
+                self.ctx.Unmap(staging, 0);
                 pic
             };
             Ok(pic.turned(self.turn))
@@ -468,6 +494,7 @@ mod gpu {
                     // Duplicated again on the next reading.
                     self.dup = None;
                     self.shrink = None;
+                    self.staging = None;
                     return Err(e);
                 }
             }
