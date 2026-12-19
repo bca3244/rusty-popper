@@ -898,7 +898,11 @@ fn kill(target: Option<u32>, shared: &Shared) -> Response {
 
 fn command_of(path: &str, query: &str) -> Option<Command> {
     // Setting names and values are short words and numbers.
-    let word = |s: &str| !s.is_empty() && s.len() <= 24 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    // A leading '-' too: the made-up "VPX 10.9" playlist's id is -109.
+    let word = |s: &str| {
+        let body = s.strip_prefix('-').unwrap_or(s);
+        !body.is_empty() && s.len() <= 24 && body.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    };
     match path {
         "/api/exit" => Some(Command::Exit),
         "/api/restart" => Some(Command::Restart),
@@ -1355,6 +1359,10 @@ mod tests {
         assert_eq!(command_of("/api/press", ""), None);
         assert_eq!(command_of("/api/set", "pin=1&key=volume&value=40"), Some(Command::Set("volume".into(), "40".into())));
         assert_eq!(command_of("/api/set", "key=volume&value=4%200"), None);
+        // The "VPX 10.9" playlist's id is negative.
+        assert_eq!(command_of("/api/set", "key=attract_playlist&value=-109"), Some(Command::Set("attract_playlist".into(), "-109".into())));
+        assert_eq!(command_of("/api/set", "key=attract_playlist&value=-"), None);
+        assert_eq!(command_of("/api/set", "key=attract_playlist&value=1-2"), None);
         assert_eq!(command_of("/api/set", "key=volume"), None);
         assert_eq!(kill_target("pin=1&pid=4242"), Some(Some(4242)));
         assert_eq!(kill_target("pid=all"), Some(None));
