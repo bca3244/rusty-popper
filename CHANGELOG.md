@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.30] - 2026-12-19
+
+### Fixed
+- **Phone remote → Settings → Attract Mode → Playlist:** picking *VPX 10.9* now sticks. The cabinet turned the choice down (its made-up playlist number is negative), so the drop-down jumped back to the playlist picked before.
+
 ## [0.4.29] - 2026-12-16
 
 ### Fixed
