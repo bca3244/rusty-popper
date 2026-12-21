@@ -43,6 +43,8 @@ pub struct Stats {
     pub gpu: Option<f64>,
     /// That GPU's main engines ("3D", "Video Decode", ...).
     pub gpu_engines: Vec<Named>,
+    /// That GPU's temperature in °C, where its driver reports one.
+    pub gpu_temp: Option<f64>,
     pub disks: Vec<Disk>,
     /// Memory (RAM), read without the counters, so it's there even when
     /// they aren't.
@@ -227,6 +229,38 @@ fn disks_from(idle: &[(String, f64)], bytes: &[(String, f64)]) -> Vec<Disk> {
 /// towards the GPU total).
 const ENGINES: &[(&str, &str)] = &[("3D", "3D"), ("VideoDecode", "Video Decode"), ("VideoProcessing", "Video Processing"), ("Copy", "Copy"), ("VideoEncode", "Video Encode")];
 
+/// The GPU shown: how busy, its engines, and which adapter it is.
+#[derive(Debug, Default, PartialEq)]
+struct Gpu {
+    pct: Option<f64>,
+    engines: Vec<Named>,
+    adapter: Option<Adapter>,
+}
+
+/// A graphics adapter as Windows names it until the next restart (its LUID),
+/// and which card of a linked set.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Adapter {
+    high: i32,
+    low: u32,
+    phys: u32,
+}
+
+/// From a counter instance's "0x00000000_0x0000D1B5_phys_0".
+fn adapter_from(s: &str) -> Option<Adapter> {
+    let (luid, phys) = s.split_once("_phys_")?;
+    let (high, low) = luid.split_once('_')?;
+    let hex = |s: &str| u32::from_str_radix(s.strip_prefix("0x")?, 16).ok();
+    Some(Adapter { high: hex(high)? as i32, low: hex(low)?, phys: phys.parse().ok()? })
+}
+
+/// °C from the driver's tenths of a degree; `None` for the 0 that drivers
+/// without a sensor report, and for nonsense.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn gpu_celsius(tenths: u32) -> Option<f64> {
+    (1..1500).contains(&tenths).then(|| f64::from(tenths) / 10.0)
+}
+
 /// The GPU from "\GPU Engine(*)\Utilization Percentage", whose instances are
 /// one per process and engine, like
 /// "pid_1234_luid_0x00000000_0x0000D1B5_phys_0_eng_0_engtype_3D". As in Task
@@ -235,7 +269,7 @@ const ENGINES: &[(&str, &str)] = &[("3D", "3D"), ("VideoDecode", "Video Decode")
 /// Decode engines) as busy as its busiest engine of that type. Shown is the
 /// GPU whose 3D engine is busiest (the one drawing the tables), then the
 /// busiest overall.
-fn gpu_from(items: &[(String, f64)]) -> (Option<f64>, Vec<Named>) {
+fn gpu_from(items: &[(String, f64)]) -> Gpu {
     use std::collections::BTreeMap;
     // adapter (luid and phys) -> engine (eng_N) -> (type, sum over processes)
     let mut gpus: BTreeMap<&str, BTreeMap<&str, (&str, f64)>> = BTreeMap::new();
@@ -251,14 +285,37 @@ fn gpu_from(items: &[(String, f64)]) -> (Option<f64>, Vec<Named>) {
     let of_type = |engines: &BTreeMap<&str, (&str, f64)>, t: &str| engines.values().filter(|(et, _)| *et == t).fold(None, |m: Option<f64>, (_, v)| Some(m.unwrap_or(0.0).max(pct(*v))));
     let busiest = |engines: &BTreeMap<&str, (&str, f64)>| engines.values().fold(0.0f64, |m, (_, v)| m.max(pct(*v)));
     let rank = |e: &BTreeMap<&str, (&str, f64)>| (of_type(e, "3D").unwrap_or(0.0), busiest(e));
-    let Some(engines) = gpus.values().max_by(|a, b| {
+    let Some((adapter, engines)) = gpus.iter().max_by(|(_, a), (_, b)| {
         let (a, b) = (rank(a), rank(b));
         a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
     }) else {
-        return (None, Vec::new());
+        return Gpu::default();
     };
     let named = ENGINES.iter().filter_map(|(key, label)| of_type(engines, key).map(|v| Named { name: (*label).into(), pct: tidy(v) })).collect();
-    (Some(tidy(busiest(engines))), named)
+    Gpu { pct: Some(tidy(busiest(engines))), engines: named, adapter: adapter_from(adapter) }
+}
+
+/// The adapter's temperature from its driver, as Task Manager reads it (no
+/// admin rights needed, any make of GPU).
+#[cfg(windows)]
+fn gpu_temp(adapter: Adapter) -> Option<f64> {
+    use windows_sys::Wdk::Graphics::Direct3D::*;
+    use windows_sys::Win32::Foundation::LUID;
+    let mut open = D3DKMT_OPENADAPTERFROMLUID { AdapterLuid: LUID { LowPart: adapter.low, HighPart: adapter.high }, hAdapter: 0 };
+    if unsafe { D3DKMTOpenAdapterFromLuid(&mut open) } != 0 {
+        return None;
+    }
+    let mut data: D3DKMT_ADAPTER_PERFDATA = unsafe { std::mem::zeroed() };
+    data.PhysicalAdapterIndex = adapter.phys;
+    let mut query = D3DKMT_QUERYADAPTERINFO {
+        hAdapter: open.hAdapter,
+        Type: KMTQAITYPE_ADAPTERPERFDATA,
+        pPrivateDriverData: (&raw mut data).cast(),
+        PrivateDriverDataSize: std::mem::size_of::<D3DKMT_ADAPTER_PERFDATA>() as u32,
+    };
+    let status = unsafe { D3DKMTQueryAdapterInfo(&mut query) };
+    unsafe { D3DKMTCloseAdapter(&D3DKMT_CLOSEADAPTER { hAdapter: open.hAdapter }) };
+    if status == 0 { gpu_celsius(data.Temperature) } else { None }
 }
 
 /// System memory in use, and Rusty Popper's own.
@@ -291,7 +348,7 @@ fn memory_from(total: u64, avail: u64, app: Option<f64>) -> Memory {
 
 #[cfg(windows)]
 mod pdh {
-    use super::{Stats, busiest_thread_from, cpu_from, disks_from, gpu_from};
+    use super::{Stats, busiest_thread_from, cpu_from, disks_from, gpu_from, gpu_temp};
     use windows_sys::Win32::System::Performance::*;
 
     /// One open PDH query with its counters.
@@ -356,7 +413,9 @@ mod pdh {
                 self.last.busiest_thread = busiest_thread_from(&v);
             }
             if let Some(v) = values(self.gpu) {
-                (self.last.gpu, self.last.gpu_engines) = gpu_from(&v);
+                let gpu = gpu_from(&v);
+                self.last.gpu_temp = gpu.adapter.and_then(gpu_temp);
+                (self.last.gpu, self.last.gpu_engines) = (gpu.pct, gpu.engines);
             }
             if let Some(idle) = values(self.disk_idle) {
                 self.last.disks = disks_from(&idle, &values(self.disk_bytes).unwrap_or_default());
@@ -481,10 +540,20 @@ mod tests {
             (&format!("pid_12_{b}_eng_2_engtype_VideoDecode"), 60.0),
             ("junk", 99.0),
         ]);
-        let (gpu, engines) = gpu_from(&list);
-        assert_eq!(gpu, Some(35.0));
-        assert_eq!(engines, vec![Named { name: "3D".into(), pct: 35.0 }, Named { name: "Video Decode".into(), pct: 12.0 }]);
-        assert_eq!(gpu_from(&[]), (None, vec![]));
+        let gpu = gpu_from(&list);
+        assert_eq!(gpu.pct, Some(35.0));
+        assert_eq!(gpu.adapter, Some(Adapter { high: 0, low: 0xD1B5, phys: 0 }), "the temperature is this GPU's");
+        assert_eq!(gpu.engines, vec![Named { name: "3D".into(), pct: 35.0 }, Named { name: "Video Decode".into(), pct: 12.0 }]);
+        assert_eq!(gpu_from(&[]), Gpu::default());
+    }
+
+    #[test]
+    fn gpu_temperatures() {
+        assert_eq!(gpu_celsius(615), Some(61.5));
+        assert_eq!(gpu_celsius(0), None, "no sensor");
+        assert_eq!(gpu_celsius(u32::MAX), None);
+        assert_eq!(adapter_from("0x00000001_0x0000AbCd_phys_1"), Some(Adapter { high: 1, low: 0xABCD, phys: 1 }));
+        assert_eq!(adapter_from("junk"), None);
     }
 
     #[test]

@@ -84,6 +84,7 @@
   #perf-note { color: var(--dim); font-size: 14px; }
   /* What's New: one card per version, its notes from the CHANGELOG. */
   .group h2 small { float: right; color: var(--dim); font-weight: 400; letter-spacing: 0; }
+  .group h2 small.temp { color: var(--text); font-size: 14px; font-weight: 650; text-transform: none; font-variant-numeric: tabular-nums; }
   .md { padding: 4px 0 8px; font-size: 15px; }
   .md h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .1em; color: var(--dim); margin: 12px 0 2px; }
   .md ul { margin: 4px 0; padding-left: 20px; }
@@ -199,7 +200,7 @@
       <div id="perf-cores" class="cores"></div>
     </div>
     <div class="card group meters">
-      <h2>GPU</h2>
+      <h2>GPU <small id="temp-gpu" class="temp"></small></h2>
       <div id="perf-gpu"></div>
     </div>
     <div class="card group meters">
@@ -686,7 +687,10 @@ function bytes(b) {
 }
 const BUSY_HOLD = 5000;
 let busy = null; // the busiest-thread line last shown, and when it was read
+// A temperature at the right of its card's header; nothing without a reading.
+function temp(id, c) { $(id).textContent = c == null ? "" : Math.round(c) + " °C"; }
 function showPerf(p) {
+  temp("temp-gpu", p.gpu_temp);
   const m = p.memory;
   meters($("perf-mem"), m ? [
     { label: "In Use", pct: m.pct, sub: bytes(m.used) + " of " + bytes(m.total) },
