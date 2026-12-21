@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.31] - 2026-12-21
+
+### Added
+- **Phone remote → Performance & Processes:** the GPU card shows the graphics card's temperature at the right of its header, refreshed every second. It comes from Windows and the GPU's driver, so it needs no admin rights or extra software; the header stays as it was if the driver reports none.
+
 ## [0.4.30] - 2026-12-19
 
 ### Fixed
