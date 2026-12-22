@@ -42,6 +42,11 @@ impl Ini {
         (!v.is_empty()).then_some(v)
     }
 
+    /// A section's keys that have a value, in lower case.
+    pub fn keys(&self, section: &str) -> impl Iterator<Item = &str> {
+        self.sections.get(&section.to_ascii_uppercase()).into_iter().flatten().filter(|(_, v)| !v.is_empty()).map(|(k, _)| k.as_str())
+    }
+
     fn num(&self, section: &str, key: &str) -> Option<f64> {
         self.get(section, key)?.parse().ok()
     }

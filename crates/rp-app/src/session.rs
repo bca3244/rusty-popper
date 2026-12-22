@@ -202,6 +202,7 @@ impl App {
         if self.playing.is_none() {
             // A trial's own view that couldn't be put back when it closed.
             crate::fit::end_trial(&crate::exe_dir().join("backups"));
+            crate::tableopts::settle(&crate::exe_dir().join("backups"));
         }
         self.start_game(index);
     }
@@ -548,6 +549,8 @@ impl App {
         self.playing = None;
         // A table started smaller for this run gets its own view back.
         crate::fit::end_trial(&crate::exe_dir().join("backups"));
+        // Options saved from the phone while it ran stay saved.
+        crate::tableopts::settle(&crate::exe_dir().join("backups"));
         // Flippers held from the phone go up with the game.
         self.release_holds(true);
         self.waker.wake_on_frames(true);

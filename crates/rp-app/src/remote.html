@@ -82,6 +82,20 @@
   .nudge button { width: 44px; min-height: 40px; margin: 0; padding: 0; flex: none; }
   .nudge output { min-width: 3.6em; text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
   #fit-edit[hidden], #fit-restart[hidden], #fit-small[hidden], #fit-undo[hidden], #open-fit[hidden] { display: none; }
+  /* Table Options: a row per F12 option, and a bar that stays in reach. */
+  #opts .row label { white-space: normal; overflow-wrap: anywhere; }
+  #opts .row { padding: 6px 0; }
+  #opts .row:first-child { border-top: 0; }
+  #opts .row.tall { display: block; }
+  #opts select { max-width: 55%; min-width: 0; text-overflow: ellipsis; }
+  #opts .changed label { color: var(--copper); }
+  #opts .changed label::after { content: " •"; }
+  #opts-help, #opts-more { color: var(--dim); font-size: 14px; margin: 0 0 12px; }
+  #opts-title { font-size: 18px; font-weight: 650; margin: 0 0 4px; }
+  #opts-bar { position: sticky; bottom: 0; background: var(--bg); padding: 6px 0 10px; border-top: 1px solid var(--line); }
+  #opts-note { text-align: center; font-size: 14px; color: var(--dim); }
+  #opts-note.err { color: #ff8a80; }
+  #opts [hidden], #open-opts[hidden] { display: none; }
   main.wide { max-width: 760px; }
   .meter { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: baseline; margin: 8px 0 10px; }
   .meter span { overflow-wrap: anywhere; }
@@ -252,6 +266,20 @@
       <button id="fit-undo" hidden>Undo Last Apply</button>
     </div>
   </section>
+  <section id="opts" hidden>
+    <button class="small back">‹ Back</button>
+    <p id="opts-title"></p>
+    <p id="opts-help"></p>
+    <div class="card group" id="opts-list" hidden></div>
+    <p id="opts-more" hidden>This table has more options than are listed here (DIP switches or ROM volume, say). Those are in its F12 menu.</p>
+    <button id="opts-defaults" hidden>Set All to Defaults</button>
+    <button id="opts-undo" hidden>Undo Last Save</button>
+    <button id="opts-restart" class="power" hidden>Restart Table</button>
+    <div id="opts-bar">
+      <div id="opts-note" role="status"></div>
+      <button id="opts-save" hidden>Save</button>
+    </div>
+  </section>
   <section id="news" hidden>
     <button class="small back">‹ Back</button>
     <div id="news-list"></div>
@@ -262,6 +290,7 @@
     <button id="open-perf">Performance &amp; Processes</button>
     <button id="open-live">Live Screens</button>
     <button id="open-fit" hidden>Fit Table Edges</button>
+    <button id="open-opts" hidden>Table Options</button>
     <button data-cmd="exit">Exit Rusty Popper</button>
     <button data-cmd="restart" class="power">Restart Cabinet</button>
     <button data-cmd="shutdown" class="power">Shut Down Cabinet</button>
@@ -341,6 +370,7 @@ function show(s) {
   // On the wheel: the cabinet's Start and flipper buttons.
   $("menu-buttons").hidden = s.state !== "menu";
   showFit(s);
+  showOpts(s);
   $("problem").hidden = !s.problem;
   $("problem").textContent = s.problem || "";
   if (s.settings && s.settings.style) { const first = !haveSettings; showSettings(s.settings); if (first) route(); }
@@ -407,21 +437,23 @@ function updateText(st) {
 // main view, so it can never leave the page. The "#/" keeps the address from
 // naming an element, which made Safari jump to it and fight the scroll reset.
 // #/procs (the old Pinball Processes page) now opens the merged page.
-const views = ["settings", "perf", "live", "fit", "news"];
+const views = ["settings", "perf", "live", "fit", "opts", "news"];
 function view() { const v = location.hash.replace(/^#\/?/, "").replace(/^procs$/, "perf"); return views.includes(v) ? v : ""; }
 function route() {
-  const v = view(), settings = v === "settings" && haveSettings, perf = v === "perf", live = v === "live", fit = v === "fit", news = v === "news";
+  const v = view(), settings = v === "settings" && haveSettings, perf = v === "perf", live = v === "live", fit = v === "fit", opts = v === "opts", news = v === "news";
   $("settings").hidden = !settings;
   $("perf").hidden = !perf;
   $("live").hidden = !live;
   $("fit").hidden = !fit;
   document.querySelector("main").classList.toggle("wide", fit);
+  $("opts").hidden = !opts;
   $("news").hidden = !news;
-  for (const id of ["game", "actions"]) $(id).hidden = settings || perf || live || fit || news;
+  for (const id of ["game", "actions"]) $(id).hidden = settings || perf || live || fit || opts || news;
   if (perf) pollPerf();
   placeButtons();
   pollLive(); // starts, or stops, the pictures
   pollFit();
+  if (opts) loadOpts(); else optsList = null; // read afresh next time
   if (news) loadNews();
   window.scrollTo(0, 0);
 }
@@ -454,6 +486,7 @@ $("open-perf").addEventListener("click", () => openView("perf"));
 $("open-live").addEventListener("click", () => openView("live"));
 $("open-news").addEventListener("click", () => openView("news"));
 $("open-fit").addEventListener("click", () => openView("fit"));
+$("open-opts").addEventListener("click", () => openView("opts"));
 
 // What's New: an update's notes (when one is on offer), then this version's
 // and the ones before, read once each time the page is opened. The notes are
@@ -588,7 +621,7 @@ async function pollPerf() {
   } catch (e) { if (gen === perfGen) $("perf-note").textContent = "Cabinet not reachable"; }
   if (gen === perfGen) perfTimer = setTimeout(pollPerf, 1000);
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { pollPerf(); pollLive(); pollFit(); } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { pollPerf(); pollLive(); pollFit(); if (view() === "opts" && !optsChanges().length) loadOpts(); } });
 
 // Live Screens: a picture of each cabinet screen, about once a second while
 // that view is open and the phone is looking at it. The cabinet captures
@@ -859,6 +892,158 @@ for (const row of document.querySelectorAll(".nudge")) {
   less.addEventListener("click", () => { input.stepDown(); moved(); });
   more.addEventListener("click", () => { input.stepUp(); moved(); });
 }
+// Table Options: what the table's script offers in VPX's F12 menu, with the
+// values saved for it. Changes are kept here until Save.
+let optsTable = "", optsState = "", optsList = null, optsId = "", optsGen = 0, optsBusy = false, optsArmed = 0;
+const optsNote = (text, err) => { $("opts-note").textContent = text; $("opts-note").className = err ? "err" : ""; };
+const optsSame = (o, a, b) => Math.abs(a - b) < o.step / 100;
+const optsChanges = () => (optsList || []).filter((o) => !optsSame(o, o.now, o.value));
+function showOpts(s) {
+  $("open-opts").hidden = !s.fit;
+  const table = s.fit && s.game ? s.game.title : "";
+  if (table === optsTable && s.state === optsState) return;
+  const other = table !== optsTable;
+  optsTable = table;
+  optsState = s.state;
+  if (other) { optsList = null; optsNote(""); }
+  // The table may have saved its own meanwhile: read again, but not over
+  // changes still being made here.
+  if (view() === "opts" && !optsChanges().length) loadOpts(); else optsButtons();
+}
+async function loadOpts(saved) {
+  const gen = ++optsGen;
+  optsButtons();
+  if (!optsTable || document.hidden) return;
+  let problem = "";
+  try {
+    const r = await fitAsk("/api/options", "", false);
+    const got = r.ok ? await r.json() : null, why = r.ok ? "" : await r.text();
+    if (gen !== optsGen) return;
+    if (got && got.title !== optsTable) return; // the next status reads again
+    // Changed here while it was read: that isn't thrown away.
+    if (got && !saved && optsChanges().length) { optsButtons(); return; }
+    if (got) {
+      optsId = got.table;
+      optsList = got.options.map((o) => ({ ...o, step: Number(o.step.toPrecision(6)), now: o.value }));
+      $("opts-more").hidden = !got.more;
+      $("opts-undo").dataset.undo = got.undo ? "1" : "";
+      optsDraw();
+    } else problem = why;
+  } catch (e) { if (gen === optsGen) problem = "Cabinet not reachable"; }
+  if (gen !== optsGen) return;
+  optsButtons();
+  if (problem) optsNote(problem, true);
+}
+function optsButtons() {
+  const n = optsChanges().length, some = !!(optsList && optsList.length), up = optsState === "playing";
+  $("opts-title").textContent = optsTable || "No VPX 10.9 table selected";
+  $("opts-help").textContent = !optsTable ? "Pick a VPX 10.9 table on the wheel." : !optsList ? "Reading the table's options…"
+    : !some ? "This table's script has no options of its own." : "The options in this table's F12 menu. " + (up ? "Saved changes show after a restart." : "Saved changes show when the table starts.");
+  $("opts-list").hidden = !some;
+  if (!optsList) $("opts-more").hidden = true;
+  $("opts-save").hidden = !n;
+  $("opts-save").textContent = "Save " + (n === 1 ? "1 Change" : n + " Changes");
+  $("opts-defaults").hidden = !some || optsList.every((o) => optsSame(o, o.now, o.default));
+  $("opts-undo").hidden = !optsList || !$("opts-undo").dataset.undo;
+  $("opts-restart").hidden = !up || !optsTable;
+  for (const id of ["opts-save", "opts-undo", "opts-defaults"]) $(id).disabled = optsBusy;
+  // Held still while a save is on its way.
+  for (const el of $("opts-list").querySelectorAll("input, select, button")) el.disabled = optsBusy;
+}
+function optsText(o) {
+  const scale = o.unit === 1 && o.step !== 1 ? 100 : 1, step = o.step * scale;
+  let digits = 0;
+  while (digits < 3 && Math.abs(step * 10 ** digits - Math.round(step * 10 ** digits)) > 1e-3) digits++;
+  return (o.now * scale).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits }) + (o.unit === 1 ? "%" : o.unit === 2 ? "°" : "");
+}
+function optsDraw() {
+  const rows = optsList.map((o, i) => {
+    const row = document.createElement("div"), label = document.createElement("label"), id = "opt-" + i;
+    row.className = "row";
+    label.textContent = o.label;
+    label.htmlFor = id;
+    let input;
+    const mark = () => { row.classList.toggle("changed", !optsSame(o, o.now, o.value)); };
+    const set = (v) => { o.now = v; mark(); optsNote(""); optsButtons(); };
+    if (o.kind === "toggle") {
+      input = document.createElement("input");
+      input.type = "checkbox";
+      o.show = () => { input.checked = o.now !== 0; mark(); };
+      input.addEventListener("change", () => set(input.checked ? 1 : 0));
+      row.append(label, input);
+    } else if (o.kind === "choice") {
+      input = document.createElement("select");
+      o.choices.forEach((c, k) => input.add(new Option(c || String(o.min + k), String(o.min + k))));
+      o.show = () => { input.value = String(o.now); mark(); };
+      input.addEventListener("change", () => set(Number(input.value)));
+      row.append(label, input);
+    } else {
+      const line = document.createElement("div"), less = document.createElement("button"), more = document.createElement("button"), out = document.createElement("output");
+      row.classList.add("tall");
+      line.className = "nudge";
+      input = document.createElement("input");
+      input.type = "range";
+      input.min = o.min;
+      input.max = o.max;
+      input.step = o.step;
+      less.textContent = "−";
+      more.textContent = "+";
+      less.setAttribute("aria-label", o.label + ": less");
+      more.setAttribute("aria-label", o.label + ": more");
+      o.show = () => { input.value = o.now; out.textContent = optsText(o); mark(); };
+      const moved = () => { set(Number(input.value)); out.textContent = optsText(o); };
+      input.addEventListener("input", moved);
+      less.addEventListener("click", () => { input.stepDown(); moved(); });
+      more.addEventListener("click", () => { input.stepUp(); moved(); });
+      line.append(less, input, more, out);
+      row.append(label, line);
+    }
+    input.id = id;
+    o.show();
+    return row;
+  });
+  $("opts-list").replaceChildren(...rows);
+}
+async function optsDo(path, args, wait) {
+  if (optsBusy) return;
+  optsBusy = true;
+  optsButtons();
+  optsNote(wait);
+  let done = false;
+  try {
+    const r = await fitAsk(path, "table=" + optsId + args, true);
+    done = r.ok;
+    optsNote(r.ok ? (await r.json()).message : await r.text(), !r.ok);
+  } catch (e) { optsNote("Couldn't reach the cabinet.", true); }
+  optsBusy = false;
+  if (done) await loadOpts(true); else optsButtons();
+}
+$("opts-save").addEventListener("click", () => optsDo("/api/options/save", optsChanges().map((o) => "&o." + o.key + "=" + Number(o.now.toFixed(6))).join(""), "Saving…"));
+$("opts-undo").addEventListener("click", () => optsDo("/api/options/undo", "", "Undoing…"));
+$("opts-defaults").addEventListener("click", () => {
+  for (const o of optsList) { o.now = o.default; o.show(); }
+  optsButtons();
+  optsNote(optsChanges().length ? "Not saved yet." : "");
+});
+function optsDisarm() {
+  clearTimeout(optsArmed);
+  optsArmed = 0;
+  $("opts-restart").classList.remove("armed");
+  $("opts-restart").textContent = "Restart Table";
+}
+$("opts-restart").addEventListener("click", async () => {
+  if (!optsArmed) {
+    $("opts-restart").classList.add("armed");
+    $("opts-restart").textContent = "Tap Again to Restart Table";
+    optsArmed = setTimeout(optsDisarm, 4000);
+    return;
+  }
+  optsDisarm();
+  try {
+    const r = await fitAsk("/api/fit/restart", "", true);
+    optsNote(r.ok ? "The table is closing, then it starts again." : await r.text(), !r.ok);
+  } catch (e) { optsNote("Couldn't reach the cabinet.", true); }
+});
 // Meters are updated in place (so the bars glide); rebuilt only when the
 // list changes.
 function meter() {

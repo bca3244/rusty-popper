@@ -2,6 +2,13 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.34] - 2026-12-22
+
+### Added
+- **Phone remote → Table Options** (VPX 10.9's own tables): lists the options the table's script puts in VPX's F12 menu, each with its saved value, and lets you change them from the phone with the table on the wheel or running. *Save* writes them to that table's own settings file, and the table uses them from its next start; *Restart Table* is there if it's running.
+- *Undo Last Save* puts back the options the last Save changed (each Save first keeps a copy of the file in `backups\table-options`), and *Set All to Defaults* fills in the table's own defaults for you to save.
+- Options that VPX adds while a table runs (DIP switches, the ROM's volume) aren't in the script, so those stay in F12; the page says so when a table has some.
+
 ## [0.4.33] - 2026-12-22
 
 ### Changed

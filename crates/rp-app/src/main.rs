@@ -37,6 +37,7 @@ mod settings;
 mod sfx;
 mod sysload;
 mod tablekeys;
+mod tableopts;
 mod textcache;
 mod updater;
 mod video;
@@ -621,6 +622,7 @@ fn run() -> Result<()> {
     };
     // Left from a run cut short: a table still 10% smaller.
     fit::end_trial(&exe_dir().join("backups"));
+    tableopts::settle(&exe_dir().join("backups"));
     if app.remote_cfg.enabled {
         // A copy this one replaces (a restart, an update) may still hold the port.
         let replacing = args.restarted > 0 || PROBATION_ACTIVE.load(Ordering::Relaxed);
