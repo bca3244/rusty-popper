@@ -208,42 +208,114 @@ impl Plane {
 
 /// A `.vpx` table's far and near ends (its `TOPX` and `BOTM`), in VPX units.
 pub fn table_ends(table: &Path) -> Result<(f64, f64)> {
+    let (top, bottom) = ends_in(&game_data(table)?);
+    Ok((top.unwrap_or(0.0), bottom.context("The table file doesn't say how long the table is")?))
+}
+
+/// A `.vpx` table's own data: its settings and script.
+pub(crate) fn game_data(table: &Path) -> Result<Vec<u8>> {
     use std::io::Read;
     let mut data = Vec::new();
     let mut file = cfb::open(table).context("The table file couldn't be read")?;
     file.open_stream("/GameStg/GameData").and_then(|s| s.take(64 << 20).read_to_end(&mut data)).context("The table file couldn't be read")?;
-    let (top, bottom) = ends_in(&data);
-    Ok((top.unwrap_or(0.0), bottom.context("The table file doesn't say how long the table is")?))
+    Ok(data)
 }
 
-/// `TOPX` and `BOTM` in a table's GameData: records of a length (the tag
-/// and data), a four-letter tag and the data. `CODE`'s script follows its
-/// record, after a length of its own.
+/// `TOPX` and `BOTM` in a table's GameData.
 fn ends_in(data: &[u8]) -> (Option<f64>, Option<f64>) {
-    let word = |at: usize| data.get(at..at.checked_add(4)?).map(|b| [b[0], b[1], b[2], b[3]]);
-    let float = |at: usize| word(at).map(|b| f64::from(f32::from_le_bytes(b))).filter(|v| v.is_finite());
-    let (mut top, mut bottom, mut at) = (None, None, 0usize);
-    while let (Some(len), Some(tag)) = (word(at), word(at.saturating_add(4))) {
-        let mut next = (at + 4).saturating_add(u32::from_le_bytes(len).max(4) as usize);
+    let float = |body: &[u8]| body.first_chunk().map(|b| f64::from(f32::from_le_bytes(*b))).filter(|v| v.is_finite());
+    let (mut top, mut bottom) = (None, None);
+    for (tag, body) in records(data) {
         match &tag {
-            b"TOPX" => top = float(at + 8),
-            b"BOTM" => bottom = float(at + 8),
-            b"CODE" => match word(next) {
-                Some(n) => next = (next + 4).saturating_add(u32::from_le_bytes(n) as usize),
-                None => break,
-            },
-            b"ENDB" => break,
+            b"TOPX" => top = float(body),
+            b"BOTM" => bottom = float(body),
             _ => {}
         }
-        at = next;
     }
     (top, bottom)
+}
+
+/// GameData's records: a length (the tag and data), a four-letter tag and
+/// the data. `CODE`'s data, the script, follows its record after a length of
+/// its own.
+pub(crate) fn records(data: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
+    let word = |at: usize| data.get(at..at.checked_add(4)?).and_then(|b| b.first_chunk::<4>().copied());
+    let mut at = 0usize;
+    std::iter::from_fn(move || {
+        let (len, tag) = (word(at)?, word(at.checked_add(4)?)?);
+        let mut from = at + 8;
+        let mut next = (at + 4).saturating_add(u32::from_le_bytes(len).max(4) as usize);
+        if &tag == b"CODE" {
+            from = next.saturating_add(4);
+            next = from.saturating_add(u32::from_le_bytes(word(next)?) as usize);
+        }
+        at = if &tag == b"ENDB" { usize::MAX } else { next };
+        Some((tag, data.get(from..next.min(data.len())).unwrap_or_default()))
+    })
 }
 
 /// `bytes` (an `.ini`) with each `key` of `section` set to its value, and
 /// every other byte as it was. `None` if the section lacks one of the keys
 /// or the file isn't plain text (UTF-16).
 pub fn set_ini_values(bytes: &[u8], section: &str, values: &[(&str, String)]) -> Option<Vec<u8>> {
+    let edits: Vec<(&str, Option<&str>)> = values.iter().map(|(k, v)| (*k, Some(v.as_str()))).collect();
+    let (out, found) = edited(bytes, section, &edits)?;
+    found.iter().all(|&f| f).then_some(out)
+}
+
+/// `bytes` (an `.ini`, or nothing yet) with each `key` of `section` set to
+/// its value, added if it's new, or taken out (`None`); every other byte
+/// stays as it was. `None` if the file isn't plain text (UTF-16).
+pub fn edit_ini(bytes: &[u8], section: &str, edits: &[(&str, Option<&str>)]) -> Option<Vec<u8>> {
+    let (mut out, found) = edited(bytes, section, edits)?;
+    let end: &[u8] = if bytes.contains(&b'\n') && !bytes.windows(2).any(|w| w == b"\r\n") { b"\n" } else { b"\r\n" };
+    let mut new = Vec::new();
+    for ((k, v), _) in edits.iter().zip(&found).filter(|(_, &found)| !found) {
+        if let Some(v) = v {
+            new.extend_from_slice(format!("{k} = {v}").as_bytes());
+            new.extend_from_slice(end);
+        }
+    }
+    if new.is_empty() {
+        return Some(out);
+    }
+    // After the section's last line that isn't blank; else in a new section.
+    let (mut at, mut inside, mut last) = (0, false, None);
+    for line in out.split_inclusive(|&b| b == b'\n') {
+        at += line.len();
+        if let Some(name) = section_of(line) {
+            inside = name.eq_ignore_ascii_case(section.as_bytes());
+        }
+        if inside && !line.trim_ascii().is_empty() {
+            last = Some(at);
+        }
+    }
+    let at = last.unwrap_or(out.len());
+    let mut add = Vec::new();
+    if at > 0 && out[at - 1] != b'\n' {
+        add.extend_from_slice(end);
+    }
+    if last.is_none() {
+        if !out.is_empty() {
+            add.extend_from_slice(end);
+        }
+        add.extend_from_slice(format!("[{section}]").as_bytes());
+        add.extend_from_slice(end);
+    }
+    add.extend(new);
+    out.splice(at..at, add);
+    Some(out)
+}
+
+/// The section a line opens, if it's a `[section]` line.
+fn section_of(line: &[u8]) -> Option<&[u8]> {
+    let text = line.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(line).trim_ascii();
+    text.strip_prefix(b"[").and_then(|l| l.strip_suffix(b"]")).map(<[u8]>::trim_ascii)
+}
+
+/// `bytes` with the keys it already has changed (or taken out), and which
+/// those were.
+fn edited(bytes: &[u8], section: &str, values: &[(&str, Option<&str>)]) -> Option<(Vec<u8>, Vec<bool>)> {
     if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
         return None;
     }
@@ -251,19 +323,19 @@ pub fn set_ini_values(bytes: &[u8], section: &str, values: &[(&str, String)]) ->
     let mut found = vec![false; values.len()];
     let mut inside = false;
     for line in bytes.split_inclusive(|&b| b == b'\n') {
-        let text = line.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(line).trim_ascii();
-        if let Some(name) = text.strip_prefix(b"[").and_then(|l| l.strip_suffix(b"]")) {
-            inside = name.trim_ascii().eq_ignore_ascii_case(section.as_bytes());
-        } else if inside && !text.starts_with(b";") {
+        if let Some(name) = section_of(line) {
+            inside = name.eq_ignore_ascii_case(section.as_bytes());
+        } else if inside && !line.trim_ascii().starts_with(b";") {
             if let Some(eq) = line.iter().position(|&b| b == b'=') {
                 let key = line[..eq].trim_ascii();
                 if let Some(i) = values.iter().position(|(k, _)| key.eq_ignore_ascii_case(k.as_bytes())) {
                     found[i] = true;
+                    let Some(value) = values[i].1 else { continue };
                     let rest = &line[eq + 1..];
                     let lead = rest.iter().take_while(|&&b| b == b' ' || b == b'\t').count();
                     let end = rest.iter().rposition(|&b| b != b'\n' && b != b'\r').map_or(0, |p| p + 1);
                     out.extend_from_slice(&line[..eq + 1 + lead.min(end)]);
-                    out.extend_from_slice(values[i].1.as_bytes());
+                    out.extend_from_slice(value.as_bytes());
                     out.extend_from_slice(&rest[end..]);
                     continue;
                 }
@@ -271,7 +343,7 @@ pub fn set_ini_values(bytes: &[u8], section: &str, values: &[(&str, String)]) ->
         }
         out.extend_from_slice(line);
     }
-    found.iter().all(|&f| f).then_some(out)
+    Some((out, found))
 }
 
 #[cfg(test)]
@@ -281,6 +353,19 @@ mod tests {
     /// Guardians of the Galaxy on the cabinet the maths was checked on.
     fn guardians() -> CabView {
         CabView { top: 0.0, bottom: 2246.0, scale_x: 1.069539, scale_y: 1.069539, vofs: 0.004402, window_top: 370.287964, window_bottom: 0.666, screen: 105.400002, inclination: 12.5, player_y: 7.6, player_z: 76.199997 }
+    }
+
+    #[test]
+    fn edits_adds_and_removes_ini_lines() {
+        let edit = |s: &str, e: &[(&str, Option<&str>)]| String::from_utf8(edit_ini(s.as_bytes(), "TableOption", e).unwrap()).unwrap();
+        assert_eq!(edit("", &[("A", Some("1"))]), "[TableOption]\r\nA = 1\r\n");
+        assert_eq!(edit("", &[("A", None)]), "");
+        assert_eq!(edit("[P]\nx=1", &[("A", Some("1"))]), "[P]\nx=1\n\n[TableOption]\nA = 1\n");
+        let ini = "[TableOption]\r\nA = 0\r\nB=2\r\n\r\n[P]\r\nA = 9\r\n";
+        assert_eq!(edit(ini, &[("a", Some("1")), ("C", Some("-3")), ("B", None)]), "[TableOption]\r\nA = 1\r\nC = -3\r\n\r\n[P]\r\nA = 9\r\n");
+        // The section last, without a line end.
+        assert_eq!(edit("[tableoption]\nA=0", &[("B", Some("1"))]), "[tableoption]\nA=0\nB = 1\n");
+        assert!(edit_ini(&[0xFF, 0xFE, 0], "S", &[]).is_none());
     }
 
     #[test]

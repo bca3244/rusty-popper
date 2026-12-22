@@ -35,7 +35,7 @@ const SHRINK: f64 = 0.9;
 /// web server's threads, trials from the menu's.
 static WRITING: Mutex<()> = Mutex::new(());
 
-fn writing() -> MutexGuard<'static, ()> {
+pub(crate) fn writing() -> MutexGuard<'static, ()> {
     WRITING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -108,9 +108,15 @@ pub fn supported(table: &Path) -> bool {
     table.extension().is_some_and(|e| e.eq_ignore_ascii_case("vpx"))
 }
 
-/// The table's settings file, beside it and named after it.
-fn table_ini(table: &Path) -> PathBuf {
-    table.with_file_name(format!("{}.ini", table_stem(table)))
+/// The table's settings file, beside it: named after it, else (if only that
+/// one is there) after its folder, as VPX looks for it.
+pub(crate) fn table_ini(table: &Path) -> PathBuf {
+    let own = table.with_file_name(format!("{}.ini", table_stem(table)));
+    let folder = table.parent().and_then(|d| Some(d.join(format!("{}.ini", d.file_name()?.to_string_lossy()))));
+    match folder {
+        Some(f) if !own.is_file() && f.is_file() => f,
+        _ => own,
+    }
 }
 
 fn modified(path: &Path) -> Option<SystemTime> {
@@ -352,27 +358,35 @@ fn with_values(ini: &[u8], values: &[String; 3]) -> Result<Vec<u8>, String> {
 }
 
 /// Writes `path` whole or not at all: a copy beside it, then swapped in.
-fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("ini.rp-new");
     std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path)).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
     })
 }
 
-/// Where a table's copies go: its name, and a number from its whole path
-/// (two folders may hold tables of the same name).
-fn backup_dir(backups: &Path, table: &Path) -> PathBuf {
+/// A table's name, and a number from its whole path (two folders may hold
+/// tables of the same name).
+pub(crate) fn table_id(table: &Path) -> String {
     let hash = table.to_string_lossy().to_lowercase().bytes().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
-    backups.join("table-views").join(format!("{} {hash:08x}", table_stem(table)))
+    format!("{} {hash:08x}", table_stem(table))
 }
 
-/// Keeps `bytes` as the newest copy. Copies are numbered, so they sort in
-/// order whatever the clock does.
+/// Where a table's copies go.
+fn backup_dir(backups: &Path, table: &Path) -> PathBuf {
+    backups.join("table-views").join(table_id(table))
+}
+
 fn keep(backups: &Path, table: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let dir = backup_dir(backups, table);
-    std::fs::create_dir_all(&dir)?;
-    let next = copies(&dir, false).last().map_or(1, |(n, _)| n + 1);
-    std::fs::write(dir.join(format!("{next:04} {}.ini", jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H%M%S"))), bytes)
+    std::fs::write(next_copy(&backup_dir(backups, table))?, bytes)
+}
+
+/// The name for the newest copy in `dir`. Copies are numbered, so they sort
+/// in order whatever the clock does.
+pub(crate) fn next_copy(dir: &Path) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let next = copies(dir, false).last().map_or(1, |(n, _)| n + 1);
+    Ok(dir.join(format!("{next:04} {}.ini", jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H%M%S"))))
 }
 
 fn last_backup(backups: &Path, table: &Path) -> Option<PathBuf> {
@@ -380,7 +394,7 @@ fn last_backup(backups: &Path, table: &Path) -> Option<PathBuf> {
 }
 
 /// The copies in `dir`, oldest first; with `live`, without the undone ones.
-fn copies(dir: &Path, live: bool) -> Vec<(u32, PathBuf)> {
+pub(crate) fn copies(dir: &Path, live: bool) -> Vec<(u32, PathBuf)> {
     let mut out: Vec<(u32, PathBuf)> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()

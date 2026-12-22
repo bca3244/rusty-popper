@@ -23,7 +23,8 @@
 //! picture of each cabinet screen about once a second, captured only while
 //! it's open (see `screencap`). Fit Table Edges shows a running VPX 10.9 table
 //! the same way, every 5 seconds, and saves the view that puts the marked edges on the
-//! screen's (see `fit`).
+//! screen's (see `fit`). Table Options lists and saves the options in such a
+//! table's F12 menu (see `tableopts`).
 
 use anyhow::{Context, Result};
 use serde::Serialize;
@@ -270,6 +271,8 @@ struct Shared {
     /// Fit Table Edges' last picture. Held while a table's settings are
     /// written, so two phones can't do it at once.
     fit: Mutex<Option<crate::fit::Shot>>,
+    /// The options last read from a table's script.
+    options: Mutex<crate::tableopts::Cache>,
     /// Wakes the menu thread, so a command (a flipper) is carried out at
     /// once rather than at its next tick.
     wake: Option<Waker>,
@@ -324,6 +327,7 @@ impl Remote {
             load: Mutex::new(crate::sysload::Load::default()),
             capture: Mutex::new(crate::screencap::Capture::default()),
             fit: Mutex::new(None),
+            options: Mutex::new(crate::tableopts::Cache::default()),
             wake,
         });
         let (tx, rx) = std::sync::mpsc::channel();
@@ -692,12 +696,15 @@ fn handle(req: &Req, shared: &Shared, tx: &Sender<Queued>) -> Response {
             Some(n) => screen_jpeg(shared, n, query_value(query, "full") == Some("1")),
             None => text(400, "Bad screen"),
         },
-        "/api/fit" | "/api/fit.jpg" | "/api/fit/shot" | "/api/fit/apply" | "/api/fit/undo" if !has_header => text(403, "Missing header"),
+        "/api/fit" | "/api/fit.jpg" | "/api/fit/shot" | "/api/fit/apply" | "/api/fit/undo" | "/api/options" | "/api/options/save" | "/api/options/undo" if !has_header => text(403, "Missing header"),
         "/api/fit" if get => fit_info(shared),
         "/api/fit.jpg" if get => fit_jpeg(shared, query),
         "/api/fit/shot" if post => fit_shot(shared),
         "/api/fit/apply" if post => fit_apply(shared, query),
         "/api/fit/undo" if post => fit_undo(shared),
+        "/api/options" if get => options_info(shared),
+        "/api/options/save" if post => options_save(shared, query),
+        "/api/options/undo" if post => options_undo(shared, query),
         // Ended here, not on the menu thread (closing can take a few
         // seconds). A game Rusty Popper started then ends as if it had exited.
         "/api/kill" if post && !has_header => text(403, "Missing header"),
@@ -1028,16 +1035,56 @@ fn fit_run(query: &str) -> Option<u64> {
 
 fn fit_undo(shared: &Shared) -> Response {
     let Some(target) = fit_target(shared) else { return text(409, "Pick a VPX 10.9 table on the wheel first") };
+    json_or(changing_settings(shared, &target, || crate::fit::undo(&backups(), &target)))
+}
+
+/// Runs `change`, which writes `target`'s settings file, without spoiling
+/// Fit Table Edges' picture of a running table.
+fn changing_settings<T>(shared: &Shared, target: &crate::fit::Target, change: impl FnOnce() -> T) -> T {
     let mut shot = relock(&shared.fit, |_| None);
-    let ours = shot.as_ref().zip(shared.snapshot.lock().ok().and_then(|s| s.since)).is_some_and(|(s, since)| s.of_run(&target, millis(since)) && s.check(since).is_ok());
-    let done = crate::fit::undo(&backups(), &target);
-    // Only if the run's view was still good: Undo doesn't make up for a
+    let ours = shot.as_ref().zip(shared.snapshot.lock().ok().and_then(|s| s.since)).is_some_and(|(s, since)| s.of_run(target, millis(since)) && s.check(since).is_ok());
+    let done = change();
+    // Only if the run's view was still good: this doesn't make up for a
     // change made in VPX. Even if it failed: it may have got as far as the
     // settings file.
     if let Some(s) = shot.as_mut().filter(|_| ours) {
         s.wrote();
     }
-    json_or(done)
+    done
+}
+
+/// The table Table Options is about, and whether it's up (or on its way).
+fn options_target(shared: &Shared) -> Option<(crate::fit::Target, bool)> {
+    let s = shared.snapshot.lock().ok()?;
+    Some((s.fit_target.clone()?, s.state != "menu"))
+}
+
+fn options_info(shared: &Shared) -> Response {
+    let Some((target, _)) = options_target(shared) else { return text(409, "Pick a VPX 10.9 table on the wheel first") };
+    let options = relock(&shared.options, |_| Default::default()).read(&target.table);
+    json_or(options.and_then(|o| crate::tableopts::info(&backups(), &target, &o)))
+}
+
+/// The table a change is for: refused if the cabinet has moved on to another.
+fn options_change(shared: &Shared, query: &str, change: impl FnOnce(&crate::fit::Target, bool) -> Result<crate::tableopts::Change, String>) -> Response {
+    let Some((target, running)) = options_target(shared).filter(|(t, _)| query_value(query, "table") == Some(crate::tableopts::number(&t.table).as_str())) else {
+        return text(409, "The cabinet is on another table now");
+    };
+    json_or(changing_settings(shared, &target, || change(&target, running)))
+}
+
+/// `o.<key>=<number>` for each option to change.
+fn options_save(shared: &Shared, query: &str) -> Response {
+    let wanted: Option<Vec<(&str, f64)>> = query.split('&').filter_map(|kv| kv.strip_prefix("o.")).map(|kv| kv.split_once('=').and_then(|(k, v)| Some((k, v.parse().ok()?)))).collect();
+    let Some(wanted) = wanted.filter(|w| !w.is_empty()) else { return text(400, "Bad options") };
+    options_change(shared, query, |target, running| {
+        let options = relock(&shared.options, |_| Default::default()).read(&target.table)?;
+        crate::tableopts::save(&backups(), &target.table, &options, &wanted, running)
+    })
+}
+
+fn options_undo(shared: &Shared, query: &str) -> Response {
+    options_change(shared, query, |target, running| crate::tableopts::undo(&backups(), &target.table, running))
 }
 
 /// How many of the installed version's newest CHANGELOG sections the What's
