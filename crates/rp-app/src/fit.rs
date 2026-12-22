@@ -1,7 +1,8 @@
 //! Fit Table Edges, on the phone remote: sets how much of a VPX 10.9 table
 //! the playfield screen shows.
 //!
-//! The page takes a picture of the running table and lets the user mark
+//! The page shows the running table, refreshed every few seconds while it's
+//! open, and lets the user mark
 //! where the screen's top and bottom edges should be. Apply works out the
 //! scale and vertical offset that do it (see `rp_config::view`) and writes
 //! them to the table's own `.ini`, which VPX reads at the next start. Each
@@ -58,10 +59,17 @@ pub struct Target {
     pub main_ini: PathBuf,
 }
 
-/// The picture the page marks edges on, and the view it was taken with.
+/// The picture the page marks edges on, and the view it was taken with. One
+/// per run of a table: a newer picture of the same run replaces `jpeg` and
+/// `id` only, so marks and Apply carry on across refreshes.
 #[derive(Debug)]
 pub struct Shot {
+    /// Milliseconds since 1970 when the picture was taken, and when the
+    /// first of this run was (which names the run).
     pub id: u64,
+    pub run: u64,
+    /// The settings file's time after our own last change to it.
+    written: Option<SystemTime>,
     pub target: Target,
     view: CabView,
     /// The table's own view: `view`, unless this is a trial's picture.
@@ -72,8 +80,9 @@ pub struct Shot {
 /// What the page is told.
 #[derive(Debug, Default, Serialize)]
 pub struct Info {
-    /// The picture's number (`/api/fit.jpg?id=`).
+    /// The picture's number (0: none), and that of the run it shows.
     pub id: u64,
+    pub run: u64,
     pub title: String,
     /// Width scale over length scale, in percent.
     pub stretch: f64,
@@ -104,13 +113,19 @@ fn table_ini(table: &Path) -> PathBuf {
     table.with_file_name(format!("{}.ini", table_stem(table)))
 }
 
+fn modified(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+const CHANGED: &str = "This table's view settings changed after it started. Restart the table to fit it";
+
 /// The view the running table was started with. `started` is when it was
 /// launched: a settings file changed since then no longer describes what's
 /// on the screen.
 pub fn running_view(target: &Target, started: SystemTime) -> Result<CabView, String> {
     let path = table_ini(&target.table);
-    if std::fs::metadata(&path).and_then(|m| m.modified()).is_ok_and(|t| t > started) {
-        return Err("This table's settings changed after it started. Restart the table, then take the picture".into());
+    if modified(&path).is_some_and(|t| t > started) {
+        return Err(CHANGED.into());
     }
     let own = if path.is_file() { Ini::read(&path).map_err(|e| format!("{e:#}"))? } else { Ini::default() };
     let main = Ini::read(&target.main_ini).map_err(|e| format!("{e:#}"))?;
@@ -133,13 +148,34 @@ impl Shot {
             let [x, y, v] = numbers(&t.own)?;
             Some(CabView { scale_x: x, scale_y: y, vofs: v, ..view })
         });
-        Shot { id, target, own: own.unwrap_or(view), view, jpeg }
+        Shot { id, run: id, written: None, target, own: own.unwrap_or(view), view, jpeg }
+    }
+
+    /// Whether this is a picture of `target`'s run that started at `started`
+    /// (milliseconds since 1970).
+    pub fn of_run(&self, target: &Target, started: u64) -> bool {
+        self.target == *target && self.run >= started
+    }
+
+    /// Whether the view this run started with is still the one to go by:
+    /// nobody but us changed the settings file since.
+    pub fn check(&self, started: SystemTime) -> Result<(), String> {
+        match modified(&table_ini(&self.target.table)) {
+            Some(t) if t > started && self.written != Some(t) => Err(CHANGED.into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Remembers that the settings file's last change was ours.
+    pub fn wrote(&mut self) {
+        self.written = modified(&table_ini(&self.target.table));
     }
 
     pub fn info(&self, backups: &Path) -> Info {
         let (top, bottom) = if self.own == self.view { (0.0, 1.0) } else { self.view.edges_of(&self.own) };
         Info {
             id: self.id,
+            run: self.run,
             title: self.target.title.clone(),
             stretch: (self.view.scale_x / self.view.scale_y * 1e6).round() / 1e4,
             top: top * 100.0,
@@ -478,6 +514,17 @@ mod tests {
         let hour = std::time::Duration::from_secs(3600);
         assert!(running_view(&target, SystemTime::now() - hour).unwrap_err().contains("Restart the table"));
         assert!(!running_view(&target, SystemTime::now() + hour).unwrap_err().contains("Restart the table"));
+        // A run's later pictures go by its first one's view: our own changes
+        // don't end that, anyone else's do.
+        let started = SystemTime::now() - hour;
+        let mut shot = Shot::new(5000, target.clone(), view(), Vec::new(), &root);
+        assert!(shot.check(started).is_err());
+        shot.wrote();
+        assert!(shot.check(started).is_ok());
+        let later = std::fs::File::options().write(true).open(root.join("a.ini")).unwrap();
+        later.set_modified(SystemTime::now() + hour).unwrap();
+        assert!(shot.check(started).is_err());
+        assert!(shot.of_run(&target, 4000) && !shot.of_run(&target, 6000));
         assert!(supported(Path::new("x.VPX")) && !supported(Path::new("x.vpz")));
         let _ = std::fs::remove_dir_all(&root);
     }

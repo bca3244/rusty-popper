@@ -21,8 +21,8 @@
 //! the running pinball programs it can end, from `/api/perf` once a second
 //! while it's open (see `sysload`). Its Live Screens view shows a small
 //! picture of each cabinet screen about once a second, captured only while
-//! it's open (see `screencap`). Fit Table Edges takes a picture of a running
-//! VPX 10.9 table and saves the view that puts the marked edges on the
+//! it's open (see `screencap`). Fit Table Edges shows a running VPX 10.9 table
+//! the same way, every 5 seconds, and saves the view that puts the marked edges on the
 //! screen's (see `fit`).
 
 use anyhow::{Context, Result};
@@ -876,6 +876,8 @@ fn screen_jpeg(shared: &Shared, n: usize, full: bool) -> Response {
 /// Between opening the screen capture and Fit Table Edges' picture: the
 /// first image Windows hands over can be one from before the table.
 const FIT_SETTLE: Duration = Duration::from_millis(500);
+/// A Fit Table Edges picture this new is reused (the page asks every 5 s).
+const FIT_REUSE: Duration = Duration::from_secs(3);
 
 /// The table on the cabinet that Fit Table Edges is about, if it is one.
 fn fit_target(shared: &Shared) -> Option<crate::fit::Target> {
@@ -901,7 +903,7 @@ fn fit_info(shared: &Shared) -> Response {
     let Some(target) = fit_target(shared) else { return text(409, "Pick a VPX 10.9 table on the wheel first") };
     let since = shared.snapshot.lock().ok().and_then(|s| s.since);
     let shot = relock(&shared.fit, |_| None);
-    json_or(Ok(match shot.as_ref().filter(|s| s.target.table == target.table && since.is_none_or(|t| s.id >= millis(t))) {
+    json_or(Ok(match shot.as_ref().filter(|s| s.target.table == target.table && since.is_none_or(|t| s.run >= millis(t))) {
         Some(s) => s.info(&backups()),
         None => crate::fit::Info::of(&target, &backups()),
     }))
@@ -913,60 +915,108 @@ fn millis(t: SystemTime) -> u64 {
 }
 
 fn fit_jpeg(shared: &Shared, query: &str) -> Response {
-    let id = query_value(query, "id").and_then(|v| v.parse::<u64>().ok());
-    match relock(&shared.fit, |_| None).as_ref().filter(|s| Some(s.id) == id) {
+    // The run's newest: another phone may have refreshed it since.
+    match relock(&shared.fit, |_| None).as_ref().filter(|s| Some(s.run) == fit_run(query)) {
         Some(s) => respond(200, "image/jpeg", s.jpeg.clone()),
         None => text(404, "No picture"),
     }
 }
 
 /// Takes the running table's picture, with the view it was started with.
+/// A new picture of the running table, unless the last is only just taken
+/// (two phones looking). The run's first picture reads the view it was
+/// started with; the later ones keep it. "Gone" (410) means that view can't
+/// be used, so neither can marks made on it; other refusals may pass.
 fn fit_shot(shared: &Shared) -> Response {
     let running = |shared: &Shared| {
         let s = shared.snapshot.lock().ok()?;
         (s.state == "playing").then(|| Some((s.fit_target.clone()?, s.since?))).flatten()
     };
-    let Some((target, since)) = running(shared) else { return text(409, "Start a VPX 10.9 table first, and wait until it's on the playfield") };
-    let taken = || -> Result<crate::fit::Shot, String> {
-        let view = crate::fit::running_view(&target, since)?;
+    let Some((target, since)) = running(shared) else { return text(409, "No VPX 10.9 table is on the playfield") };
+    let started = millis(since);
+    let view = {
+        let shot = relock(&shared.fit, |_| None);
+        match shot.as_ref().filter(|s| s.of_run(&target, started)) {
+            Some(s) => {
+                if let Err(why) = s.check(since) {
+                    return text(410, &why);
+                }
+                if millis(SystemTime::now()).saturating_sub(s.id) < FIT_REUSE.as_millis() as u64 {
+                    return json_or(Ok(s.info(&backups())));
+                }
+                None
+            }
+            None => match crate::fit::running_view(&target, since) {
+                Ok(v) => Some(v),
+                Err(why) => return text(410, &why),
+            },
+        }
+    };
+    let taken = || -> Result<Vec<u8>, String> {
         let (n, upright) = capture(shared).playfield().ok_or("The cabinet has no playfield screen")?;
         if !upright {
             return Err("This only works with a playfield screen that stands upright for the player".into());
         }
-        let listing = capture(shared).read();
-        if let Some(why) = listing.error {
-            return Err(format!("Can't capture the cabinet's screens: {why}"));
+        if !capture(shared).is_open() {
+            let listing = capture(shared).read();
+            if let Some(why) = listing.error {
+                return Err(format!("Can't capture the cabinet's screens: {why}"));
+            }
+            std::thread::sleep(FIT_SETTLE);
         }
-        std::thread::sleep(FIT_SETTLE);
-        let jpeg = capture(shared).full_now(n).ok_or("No picture of the playfield")?;
+        let jpeg = capture(shared).half_now(n).ok_or("No picture of the playfield")?;
         // Closed or changed meanwhile: that may not be this table.
         if running(shared).is_none_or(|(t, _)| t != target) {
             return Err("The table closed".into());
         }
-        Ok(crate::fit::Shot::new(millis(SystemTime::now()), target.clone(), view, jpeg, &backups()))
+        Ok(jpeg)
     }();
-    json_or(taken.map(|s| {
-        let info = s.info(&backups());
-        *relock(&shared.fit, |_| None) = Some(s);
-        info
+    json_or(taken.and_then(|jpeg| {
+        let now = millis(SystemTime::now());
+        let mut shot = relock(&shared.fit, |_| None);
+        match (shot.as_mut().filter(|s| s.of_run(&target, started)), view) {
+            (Some(s), _) => (s.id, s.jpeg) = (now.max(s.id + 1), jpeg),
+            (None, Some(view)) => *shot = Some(crate::fit::Shot::new(now, target.clone(), view, jpeg, &backups())),
+            // Another table's picture took its place meanwhile.
+            (None, None) => return Err("The table closed".into()),
+        }
+        shot.as_ref().map(|s| s.info(&backups())).ok_or_else(|| "No picture".into())
     }))
 }
 
 fn fit_apply(shared: &Shared, query: &str) -> Response {
     let num = |key: &str| query_value(query, key).and_then(|v| v.parse::<f64>().ok());
-    let id = query_value(query, "id").and_then(|v| v.parse::<u64>().ok());
     let (Some(top), Some(bottom), Some(stretch)) = (num("top"), num("bottom"), num("stretch")) else { return text(400, "Bad edges") };
-    let shot = relock(&shared.fit, |_| None);
-    match shot.as_ref().filter(|s| Some(s.id) == id) {
-        Some(s) => json_or(s.apply(&backups(), top, bottom, stretch)),
-        None => text(409, "That picture is gone: take a new one"),
+    let run = fit_run(query);
+    let mut shot = relock(&shared.fit, |_| None);
+    match shot.as_mut().filter(|s| Some(s.run) == run) {
+        Some(s) => {
+            let done = s.apply(&backups(), top, bottom, stretch);
+            if done.is_ok() {
+                s.wrote();
+            }
+            json_or(done)
+        }
+        None => text(409, "That run of the table is over: wait for its new picture"),
     }
+}
+
+/// The run (`run=`) a request's picture or marks belong to.
+fn fit_run(query: &str) -> Option<u64> {
+    query_value(query, "run")?.parse().ok()
 }
 
 fn fit_undo(shared: &Shared) -> Response {
     let Some(target) = fit_target(shared) else { return text(409, "Pick a VPX 10.9 table on the wheel first") };
-    let _writing = relock(&shared.fit, |_| None);
-    json_or(crate::fit::undo(&backups(), &target))
+    let mut shot = relock(&shared.fit, |_| None);
+    let ours = shot.as_ref().zip(shared.snapshot.lock().ok().and_then(|s| s.since)).is_some_and(|(s, since)| s.target == target && s.check(since).is_ok());
+    let done = crate::fit::undo(&backups(), &target);
+    // Only if the run's view was still good: Undo doesn't make up for a
+    // change made in VPX.
+    if let Some(s) = shot.as_mut().filter(|_| ours && done.is_ok()) {
+        s.wrote();
+    }
+    json_or(done)
 }
 
 /// How many of the installed version's newest CHANGELOG sections the What's

@@ -238,7 +238,6 @@
     <div class="card">
       <p id="fit-title"></p>
       <p id="fit-help"></p>
-      <button id="fit-shot">Take Picture</button>
       <div id="fit-edit" hidden>
         <div class="end" id="end-top"><img alt="Top of the playfield screen"><div class="cut"></div></div>
         <div class="nudge" data-for="fit-top"><button aria-label="Top edge up">−</button><input type="range" id="fit-top" aria-label="Top edge" min="-6" max="22" step="0.1"><button aria-label="Top edge down">+</button><output></output></div>
@@ -422,8 +421,8 @@ function route() {
   if (perf) pollPerf();
   placeButtons();
   pollLive(); // starts, or stops, the pictures
+  pollFit();
   if (news) loadNews();
-  if (fit) loadFit();
   window.scrollTo(0, 0);
 }
 const home = () => location.pathname + location.search;
@@ -589,7 +588,7 @@ async function pollPerf() {
   } catch (e) { if (gen === perfGen) $("perf-note").textContent = "Cabinet not reachable"; }
   if (gen === perfGen) perfTimer = setTimeout(pollPerf, 1000);
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { pollPerf(); pollLive(); } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { pollPerf(); pollLive(); pollFit(); } });
 
 // Live Screens: a picture of each cabinet screen, about once a second while
 // that view is open and the phone is looking at it. The cabinet captures
@@ -692,12 +691,13 @@ async function showLive(l, gen) {
   }));
   if (all && gen === liveGen) liveSeq = l.seq;
 }
-// Fit Table Edges: a picture of the running VPX 10.9 table, a slider for each
+// Fit Table Edges: the running VPX 10.9 table (a new picture every 5 seconds
+// while this view is open and the phone is looking at it), a slider for each
 // end of the screen, and Apply, which saves the view that puts those lines on
 // the screen's edges. Marks are percentages down the picture; a little past
 // its ends is allowed (dark: the picture can't show what's there).
 const FIT_SPAN = 28.125; // percent of a 9:16 picture's length each end shows (half a square)
-let fitTable = "", fitState = "", fitId = 0, fitTrial = false, fitStretch = 100, fitUrl = "", fitArmed = 0, fitBusy = false;
+let fitTable = "", fitState = "", fitId = 0, fitRun = 0, fitProblem = "", fitTimer = 0, fitGen = 0, fitHeld = false, fitTrial = false, fitStretch = 100, fitUrl = "", fitArmed = 0, fitBusy = false;
 const fitAsk = (path, args, post) => fetch(path + q + (q ? "&" : "?") + args, { method: post ? "POST" : "GET", cache: "no-store", headers: { "X-Rusty-Popper": "1" }, signal: within(20000) });
 function showFit(s) {
   $("open-fit").hidden = !s.fit;
@@ -708,11 +708,12 @@ function showFit(s) {
   fitState = s.state;
   // Another run of the table: the old picture no longer shows it.
   if (other || s.state === "launching") clearFit();
+  fitProblem = "";
   fitButtons();
-  if (view() === "fit") loadFit();
+  pollFit();
 }
 function clearFit() {
-  fitId = 0;
+  fitId = fitRun = 0;
   fitTrial = false;
   $("fit-edit").hidden = true;
   $("fit-undo").hidden = true;
@@ -720,10 +721,8 @@ function clearFit() {
 function fitButtons() {
   const up = fitState === "playing";
   $("fit-title").textContent = fitTable || "No VPX 10.9 table selected";
-  $("fit-help").textContent = fitId ? "Move each line to where the screen should end. The dark part is cut off. Apply saves it, and the table shows it after a restart." + (fitTrial ? " The lines start where your saved view ends. If you don't Apply, that view comes back when the table closes." : "")
-    : !fitTable ? "Pick a VPX 10.9 table on the wheel." : up ? "Take a picture once the table has loaded, then mark where the screen should end." : fitState === "menu" ? "Start this table first. If it already runs past the screen's edges, start it 10% smaller to see what's beyond them. That's for one run only." : "Wait for the table to load.";
-  $("fit-shot").disabled = !up || fitBusy;
-  $("fit-shot").textContent = fitId ? "Take New Picture" : "Take Picture";
+  $("fit-help").textContent = fitProblem ? fitProblem : fitId ? "Move each line to where the screen should end. The dark part is cut off. Apply saves it, and the table shows it after a restart." + (fitTrial ? " The lines start where your saved view ends. If you don't Apply, that view comes back when the table closes." : "")
+    : !fitTable ? "Pick a VPX 10.9 table on the wheel." : up ? "Getting a picture of the table…" : fitState === "menu" ? "Start this table first. If it already runs past the screen's edges, start it 10% smaller to see what's beyond them. That's for one run only." : "Wait for the table to load.";
   $("fit-apply").disabled = fitBusy;
   $("fit-undo").disabled = fitBusy;
   $("fit-restart").hidden = !up || !fitTable;
@@ -743,36 +742,69 @@ function fitDraw() {
   out("fit-bottom", (100 - bottom).toFixed(1) + "%");
   out("fit-stretch", fitStretch.toFixed(1) + "%");
 }
-async function fitShow(info) {
+// Shows the cabinet's newest picture. Lines already placed stay where they
+// are for as long as it's the same run of the table.
+async function fitShow(info, gen) {
   if (info.title !== fitTable) return;
   // No picture of this run yet: an older one isn't what's on the screen.
   if (!info.id && fitState === "playing") clearFit();
   $("fit-undo").hidden = !info.undo;
   fitTrial = info.trial;
   if (info.id && info.id !== fitId) {
-    const r = await fitAsk("/api/fit.jpg", "id=" + info.id);
-    if (!r.ok) throw new Error(await r.text());
-    const url = URL.createObjectURL(await r.blob());
+    const r = await fitAsk("/api/fit.jpg", "run=" + info.run + "&id=" + info.id);
+    if (!r.ok) return; // replaced meanwhile: the next one comes soon
+    const url = URL.createObjectURL(await r.blob()), next = new Image();
+    next.src = url;
+    // Ready to draw before it's swapped in, so nothing flickers; and not
+    // under a finger that has started to move a line.
+    try { await next.decode(); } catch (e) { URL.revokeObjectURL(url); return; }
+    if (gen !== fitGen || (fitHeld && fitRun === info.run)) { URL.revokeObjectURL(url); return; }
     for (const img of document.querySelectorAll(".end img")) img.src = url;
     if (fitUrl) URL.revokeObjectURL(fitUrl);
     fitUrl = url;
     fitId = info.id;
-    $("fit-top").value = info.top;
-    $("fit-bottom").value = info.bottom;
-    $("fit-stretch").value = fitStretch = info.stretch;
+    if (fitRun !== info.run) {
+      fitRun = info.run;
+      $("fit-top").value = info.top;
+      $("fit-bottom").value = info.bottom;
+      $("fit-stretch").value = fitStretch = info.stretch;
+    }
     $("fit-edit").hidden = false;
     fitDraw();
   }
   fitButtons();
 }
-async function loadFit() {
+async function pollFit() {
+  clearTimeout(fitTimer);
+  const gen = ++fitGen; // a newer call takes over this loop
+  if (view() !== "fit" || document.hidden) return;
+  const started = Date.now(), up = fitState === "playing";
   fitButtons();
-  if (!fitTable) return;
-  try {
-    const r = await fitAsk("/api/fit", "");
-    if (r.ok) await fitShow(await r.json());
-  } catch (e) { say("Couldn't reach the cabinet.", true); }
+  if (!fitTable) return; // the next status with a table starts it again
+  if (!fitHeld && !fitBusy) {
+    try {
+      const r = await fitAsk(up ? "/api/fit/shot" : "/api/fit", "", up);
+      if (gen !== fitGen) return;
+      if (r.ok) { fitProblem = ""; await fitShow(await r.json(), gen); }
+      else {
+        const why = await r.text();
+        if (gen !== fitGen) return;
+        // 410: lines on this run's picture would give the wrong view.
+        if (r.status === 410) clearFit();
+        fitProblem = up && (r.status === 410 || !fitId) ? why : "";
+      }
+    } catch (e) { if (gen === fitGen && !fitId) fitProblem = "Cabinet not reachable"; }
+    if (gen !== fitGen) return;
+    fitButtons();
+  }
+  // On the wheel nothing changes by itself: only a running table is polled.
+  if (up) fitTimer = setTimeout(pollFit, Math.max(500, 5000 - (Date.now() - started)));
 }
+// While a finger is on a slider the picture holds still.
+const fitRelease = () => { fitHeld = false; };
+for (const id of ["fit-top", "fit-bottom", "fit-stretch"]) $(id).addEventListener("pointerdown", () => { fitHeld = true; });
+for (const ev of ["pointerup", "pointercancel", "blur"]) window.addEventListener(ev, fitRelease);
+for (const ev of ["touchend", "touchcancel"]) window.addEventListener(ev, (e) => { if (!e.touches.length) fitRelease(); });
 // One request at a time, its button greyed out meanwhile.
 async function fitDo(path, args, wait, done) {
   if (fitBusy) return;
@@ -788,8 +820,7 @@ async function fitDo(path, args, wait, done) {
   fitButtons();
 }
 const fitChanged = (c) => { say(c.message); $("fit-undo").hidden = !c.undo; };
-$("fit-shot").addEventListener("click", () => fitDo("/api/fit/shot", "", "Taking a picture…", async (i) => { await fitShow(i); say(""); }));
-$("fit-apply").addEventListener("click", () => fitDo("/api/fit/apply", "id=" + fitId + "&top=" + ($("fit-top").value / 100).toFixed(4) + "&bottom=" + ($("fit-bottom").value / 100).toFixed(4) + "&stretch=" + fitStretch, "Saving…", fitChanged));
+$("fit-apply").addEventListener("click", () => fitDo("/api/fit/apply", "run=" + fitRun + "&top=" + ($("fit-top").value / 100).toFixed(4) + "&bottom=" + ($("fit-bottom").value / 100).toFixed(4) + "&stretch=" + fitStretch, "Saving…", fitChanged));
 $("fit-undo").addEventListener("click", () => fitDo("/api/fit/undo", "", "Undoing…", fitChanged));
 // Restarting ends the game being played, so it takes a second tap.
 let fitArmedBtn = null;
@@ -814,7 +845,7 @@ for (const b of [$("fit-restart"), $("fit-small")]) b.addEventListener("click", 
   const small = b.id === "fit-small", first = fitState === "menu";
   try {
     const r = await fitAsk("/api/fit/restart", small ? "smaller=1" : "", true);
-    say(r.ok ? (first ? "The table is starting." : "The table is closing, then it starts again.") + " Take a picture once it has loaded." : await r.text(), !r.ok);
+    say(r.ok ? (first ? "The table is starting." : "The table is closing, then it starts again.") + " Its picture shows up here by itself." : await r.text(), !r.ok);
   } catch (e) { say("Couldn't reach the cabinet.", true); }
 });
 for (const row of document.querySelectorAll(".nudge")) {
