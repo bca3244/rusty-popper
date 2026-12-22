@@ -141,7 +141,7 @@ impl Shot {
         Info {
             id: self.id,
             title: self.target.title.clone(),
-            stretch: (self.view.scale_x / self.view.scale_y * 1000.0).round() / 10.0,
+            stretch: (self.view.scale_x / self.view.scale_y * 1e6).round() / 1e4,
             top: top * 100.0,
             bottom: bottom * 100.0,
             ..Info::of(&self.target, backups)
@@ -174,8 +174,8 @@ impl Shot {
         if after != before {
             replace(&path, &after).map_err(|e| format!("Couldn't write the table's settings: {e}"))?;
         }
-        if trial.is_some() {
-            forget_trial(backups);
+        if let Some(t) = trial {
+            keep_own(backups, t, &values);
         }
         log::info!("Fit Table Edges: {}: scale {} x {}, vertical offset {} (was {:.6} x {:.6}, {:.6})", path.display(), values[0], values[1], values[2], self.own.scale_x, self.own.scale_y, self.own.vofs);
         Ok(Change {
@@ -198,8 +198,8 @@ pub fn undo(backups: &Path, target: &Target) -> Result<Change, String> {
     let path = table_ini(&target.table);
     let before = std::fs::read(&path).map_err(|e| format!("Couldn't read the table's settings: {e}"))?;
     replace(&path, &with_values(&before, &values)?).map_err(|e| format!("Couldn't write the table's settings: {e}"))?;
-    if trial_of(backups, &target.table).is_some() {
-        forget_trial(backups);
+    if let Some(t) = trial_of(backups, &target.table) {
+        keep_own(backups, t, &values);
     }
     // Kept, but no longer the one to go back to.
     std::fs::rename(&kept, kept.with_extension("ini.undone")).map_err(|e| format!("Undone, but the backup couldn't be renamed: {e}"))?;
@@ -217,6 +217,22 @@ fn trial(backups: &Path) -> Option<Trial> {
 
 fn trial_of(backups: &Path, table: &Path) -> Option<Trial> {
     trial(backups).filter(|t| t.table == table)
+}
+
+/// Notes `values` as the table's own from now on (saved during its trial):
+/// if VPX writes the trial's back as it closes, `end_trial` mends that.
+fn keep_own(backups: &Path, mut t: Trial, values: &[String; 3]) {
+    t.own = values.clone();
+    if let Err(e) = write_trial(backups, &t) {
+        // A stale note would undo what was just saved.
+        log::warn!("Fit Table Edges: couldn't update the trial's note: {e}");
+        forget_trial(backups);
+    }
+}
+
+fn write_trial(backups: &Path, t: &Trial) -> std::io::Result<()> {
+    std::fs::create_dir_all(backups.join("table-views"))?;
+    replace(&trial_file(backups), &serde_json::to_vec(t)?)
 }
 
 fn forget_trial(backups: &Path) {
@@ -254,8 +270,7 @@ pub fn start_trial(backups: &Path, table: &Path) -> Result<(), String> {
     let before = std::fs::read(&path).map_err(|e| format!("Couldn't read the table's settings: {e}"))?;
     let after = with_values(&before, &small)?;
     // The way back is on disk before anything changes.
-    let note = serde_json::to_vec(&Trial { table: table.to_path_buf(), own, small }).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(backups.join("table-views")).and_then(|()| std::fs::write(trial_file(backups), note)).map_err(|e| format!("Couldn't note the table's own view, so nothing was changed: {e}"))?;
+    write_trial(backups, &Trial { table: table.to_path_buf(), own, small }).map_err(|e| format!("Couldn't note the table's own view, so nothing was changed: {e}"))?;
     if let Err(e) = replace(&path, &after) {
         forget_trial(backups);
         return Err(format!("Couldn't write the table's settings: {e}"));
@@ -270,7 +285,14 @@ pub fn start_trial(backups: &Path, table: &Path) -> Result<(), String> {
 /// the file can't be written now.
 pub fn end_trial(backups: &Path) {
     let _writing = writing();
-    let Some(t) = trial(backups) else { return };
+    let Some(t) = trial(backups) else {
+        // Unreadable: it can't help any more, and mustn't block the next one.
+        if trial_file(backups).is_file() {
+            log::warn!("Fit Table Edges: {} can't be read; dropping it", trial_file(backups).display());
+            forget_trial(backups);
+        }
+        return;
+    };
     let path = table_ini(&t.table);
     let now = saved_values(&path).and_then(|v| numbers(&v));
     let ours = now.zip(numbers(&t.small)).is_some_and(|(a, b)| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4));
@@ -419,6 +441,21 @@ mod tests {
         end_trial(&backups);
         assert_eq!(std::fs::read_to_string(&ini).unwrap(), applied);
         undo(&backups, &target).unwrap();
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), INI);
+
+        // VPX wrote the trial's view back as it closed: what was applied wins.
+        start_trial(&backups, &table).unwrap();
+        let shrunk = std::fs::read_to_string(&ini).unwrap();
+        shot.apply(&backups, info.top / 100.0 + 0.02, info.bottom / 100.0, 100.0).unwrap();
+        std::fs::write(&ini, &shrunk).unwrap();
+        end_trial(&backups);
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), applied);
+        undo(&backups, &target).unwrap();
+
+        // A note cut short doesn't block the next trial.
+        std::fs::write(trial_file(&backups), "{").unwrap();
+        start_trial(&backups, &table).unwrap();
+        end_trial(&backups);
         assert_eq!(std::fs::read_to_string(&ini).unwrap(), INI);
 
         // Another view saved in VPX during the trial is left alone.

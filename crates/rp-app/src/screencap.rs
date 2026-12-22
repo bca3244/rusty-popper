@@ -187,6 +187,14 @@ impl Capture {
         Some(jpeg)
     }
 
+    /// Screen `n` at its full size as it is now: never a picture kept from
+    /// a moment ago.
+    pub fn full_now(&mut self, n: usize) -> Option<Vec<u8>> {
+        self.taken_at = None;
+        self.full_cache = None;
+        self.full(n)
+    }
+
     /// Closes the capture once the page has stopped asking.
     pub fn idle(&mut self) {
         if self.gpu.is_some() && self.asked_at.is_none_or(|t| t.elapsed() >= IDLE) {

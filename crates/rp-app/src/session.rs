@@ -199,6 +199,15 @@ impl App {
     /// Shows the launch screen and runs the selected game's emulator scripts
     /// on a worker thread.
     pub(crate) fn launch(&mut self, index: usize) {
+        if self.playing.is_none() {
+            // A trial's own view that couldn't be put back when it closed.
+            crate::fit::end_trial(&crate::exe_dir().join("backups"));
+        }
+        self.start_game(index);
+    }
+
+    /// `launch`, with the table's settings file as it is (a trial's, maybe).
+    fn start_game(&mut self, index: usize) {
         if self.playing.is_some() {
             return;
         }
@@ -498,7 +507,7 @@ impl App {
                     return;
                 }
             }
-            self.launch(index);
+            self.start_game(index);
             if self.playing.is_none() {
                 crate::fit::end_trial(&backups);
             }

@@ -938,7 +938,7 @@ fn fit_shot(shared: &Shared) -> Response {
             return Err(format!("Can't capture the cabinet's screens: {why}"));
         }
         std::thread::sleep(FIT_SETTLE);
-        let jpeg = capture(shared).full(n).ok_or("No picture of the playfield")?;
+        let jpeg = capture(shared).full_now(n).ok_or("No picture of the playfield")?;
         // Closed or changed meanwhile: that may not be this table.
         if running(shared).is_none_or(|(t, _)| t != target) {
             return Err("The table closed".into());
