@@ -910,7 +910,7 @@ function showOpts(s) {
   // changes still being made here.
   if (view() === "opts" && !optsChanges().length) loadOpts(); else optsButtons();
 }
-async function loadOpts() {
+async function loadOpts(saved) {
   const gen = ++optsGen;
   optsButtons();
   if (!optsTable || document.hidden) return;
@@ -920,6 +920,8 @@ async function loadOpts() {
     const got = r.ok ? await r.json() : null, why = r.ok ? "" : await r.text();
     if (gen !== optsGen) return;
     if (got && got.title !== optsTable) return; // the next status reads again
+    // Changed here while it was read: that isn't thrown away.
+    if (got && !saved && optsChanges().length) { optsButtons(); return; }
     if (got) {
       optsId = got.table;
       optsList = got.options.map((o) => ({ ...o, step: Number(o.step.toPrecision(6)), now: o.value }));
@@ -1014,7 +1016,7 @@ async function optsDo(path, args, wait) {
     optsNote(r.ok ? (await r.json()).message : await r.text(), !r.ok);
   } catch (e) { optsNote("Couldn't reach the cabinet.", true); }
   optsBusy = false;
-  if (done) await loadOpts(); else optsButtons();
+  if (done) await loadOpts(true); else optsButtons();
 }
 $("opts-save").addEventListener("click", () => optsDo("/api/options/save", optsChanges().map((o) => "&o." + o.key + "=" + Number(o.now.toFixed(6))).join(""), "Saving…"));
 $("opts-undo").addEventListener("click", () => optsDo("/api/options/undo", "", "Undoing…"));

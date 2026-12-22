@@ -55,16 +55,21 @@ impl TableOption {
     /// there's none or it makes no sense.
     pub fn value(&self, saved: Option<&str>) -> f64 {
         let Some(s) = saved.map(str::trim) else { return self.default };
-        let number = s.parse::<f64>().ok().filter(|n| n.is_finite());
+        // Only a plain whole number counts, but for an option in steps: VPX
+        // passes over a "1.000000" left from 10.8.
+        let number = match self.kind {
+            Kind::Steps => s.parse::<f64>().ok().filter(|n| n.is_finite()),
+            _ => s.parse::<i32>().ok().map(f64::from),
+        };
         match &self.kind {
             Kind::Toggle => match (number, s.to_ascii_lowercase().as_str()) {
-                (Some(n), _) => f64::from(n.trunc() != 0.0),
+                (Some(n), _) => f64::from(n != 0.0),
                 (_, "true" | "on" | "enable") => 1.0,
                 (_, "false" | "off" | "disable") => 0.0,
                 _ => self.default,
             },
-            Kind::Choice(names) => number.map(f64::trunc).filter(|n| (self.min..=self.max).contains(n)).or_else(|| names.iter().position(|c| c == s).map(|i| self.min + i as f64)).unwrap_or(self.default),
-            Kind::Whole => number.map_or(self.default, |n| n.trunc().clamp(self.min, self.max)),
+            Kind::Choice(names) => number.filter(|n| (self.min..=self.max).contains(n)).or_else(|| names.iter().position(|c| c == s).map(|i| self.min + i as f64)).unwrap_or(self.default),
+            Kind::Whole => number.map_or(self.default, |n| n.clamp(self.min, self.max)),
             Kind::Steps => number.map_or(self.default, |n| self.stepped(n)),
         }
     }
@@ -281,6 +286,12 @@ impl Value {
 
 /// How deep brackets may nest (a script is anyone's text).
 const MAX_DEPTH: u32 = 40;
+/// How many tokens one expression, call or condition may take, how many `If`s
+/// may be open at once and how many calls are looked at: far more than real
+/// scripts have, so an odd one can't keep the phone waiting.
+const MAX_TOKENS: usize = 1000;
+const MAX_OPEN: usize = 200;
+const MAX_CALLS: usize = 2000;
 
 /// Works out constant expressions: literals, `&`, `+ - * /`, brackets,
 /// `Array(...)`, `Split(...)` and names that only ever get one value.
@@ -291,7 +302,11 @@ struct Reader<'a> {
     depth: u32,
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
+    fn new(tokens: &'a [Token], at: usize, names: &'a HashMap<String, Value>) -> Self {
+        Reader { tokens: &tokens[..tokens.len().min(at + MAX_TOKENS)], at, names, depth: 0 }
+    }
+
     fn eat(&mut self, mark: char) -> bool {
         let hit = self.tokens.get(self.at) == Some(&Token::Mark(mark));
         self.at += usize::from(hit);
@@ -427,16 +442,22 @@ fn n_is_whole(t: &Token) -> bool {
     matches!(t, Token::Name(n) if n == "cint" || n == "clng")
 }
 
-/// `Const` names only: the ones an `If` can be judged by.
+/// The script's own `Const` names only: the ones an `If` can be judged by.
 fn consts(tokens: &[Token]) -> HashMap<String, Value> {
     let mut names = HashMap::new();
+    let mut inside = false;
     for i in 0..tokens.len() {
-        if tokens[i] != Token::Name("const".into()) {
+        let Token::Name(word) = &tokens[i] else { continue };
+        if matches!(word.as_str(), "sub" | "function" | "property") {
+            inside = !matches!(i.checked_sub(1).map(|p| &tokens[p]), Some(Token::Name(p)) if p == "end");
+        }
+        // One in a Sub is that Sub's own.
+        if word != "const" || inside {
             continue;
         }
         let mut at = i + 1;
         while let (Some(Token::Name(n)), Some(Token::Mark('='))) = (tokens.get(at), tokens.get(at + 1)) {
-            let mut r = Reader { tokens, at: at + 2, names: &names, depth: 0 };
+            let mut r = Reader::new(tokens, at + 2, &names);
             let Some(v) = r.value() else { break };
             at = r.at + 1;
             let more = tokens.get(r.at) == Some(&Token::Mark(','));
@@ -463,9 +484,9 @@ fn live(tokens: Vec<Token>) -> Vec<Token> {
     let names = consts(&tokens);
     // The condition from `at`: its answer, if there's one, and where `Then` is.
     let judge = |at: usize| -> (Option<bool>, usize) {
-        let then = tokens[at..].iter().position(|t| matches!(t, Token::Name(n) if n == "then") || *t == Token::End).map_or(tokens.len(), |p| at + p);
+        let then = tokens[at..].iter().take(MAX_TOKENS).position(|t| matches!(t, Token::Name(n) if n == "then") || *t == Token::End).map_or(tokens.len().min(at + MAX_TOKENS), |p| at + p);
         let not = tokens.get(at) == Some(&Token::Name("not".into()));
-        let mut r = Reader { tokens: &tokens, at: at + usize::from(not), names: &names, depth: 0 };
+        let mut r = Reader::new(&tokens, at + usize::from(not), &names);
         let answer = r.value().and_then(|a| {
             let same = r.eat('=');
             let differs = !same && r.eat('<') && r.eat('>');
@@ -486,6 +507,9 @@ fn live(tokens: Vec<Token>) -> Vec<Token> {
     let mut i = 0;
     while i < tokens.len() {
         let mut next = i + 1;
+        if open.len() > MAX_OPEN {
+            open.clear();
+        }
         match &tokens[i] {
             Token::Name(n) if n == "if" && !matches!(i.checked_sub(1).map(|p| &tokens[p]), Some(Token::Name(p)) if p == "end") => {
                 let (answer, then) = judge(i + 1);
@@ -553,7 +577,7 @@ fn constants(tokens: &[Token]) -> HashMap<String, Value> {
             unsure.insert(name.clone());
         }
         if word(before, &["function", "sub"]) && tokens.get(i + 1) == Some(&Token::Mark('(')) {
-            for t in tokens[i + 1..].iter().take_while(|t| !ends(Some(t)) && **t != Token::Mark(')')) {
+            for t in tokens[i + 1..].iter().take(MAX_TOKENS).take_while(|t| !ends(Some(t)) && **t != Token::Mark(')')) {
                 if let Token::Name(n) = t {
                     unsure.insert(n.clone());
                 }
@@ -566,7 +590,7 @@ fn constants(tokens: &[Token]) -> HashMap<String, Value> {
         if !starts {
             continue; // a comparison, or an object's property
         }
-        let mut r = Reader { tokens, at: i + 2, names: &names, depth: 0 };
+        let mut r = Reader::new(tokens, i + 2, &names);
         let value = r.value().filter(|_| match tokens.get(r.at) {
             t if ends(t) => true,
             Some(Token::Mark(',')) => inside_const,
@@ -593,12 +617,17 @@ pub fn parse(script: &str) -> Options {
     let mut out = Options::default();
     let mut keys = HashSet::new();
     let mut unread = HashSet::new();
+    let mut calls = 0;
     for i in 0..tokens.len() {
         // `Table1.Option(`, also `.Option(` inside a With.
         if tokens[i] != Token::Mark('.') || tokens.get(i + 1) != Some(&Token::Name("option".into())) || tokens.get(i + 2) != Some(&Token::Mark('(')) {
             continue;
         }
-        let mut r = Reader { tokens: &tokens, at: i + 3, names: &names, depth: 0 };
+        let mut r = Reader::new(&tokens, i + 3, &names);
+        calls += 1;
+        if calls > MAX_CALLS {
+            break;
+        }
         let args = r.arguments().unwrap_or_default();
         match option(&args) {
             Ok(o) => {
@@ -607,7 +636,7 @@ pub fn parse(script: &str) -> Options {
                 }
             }
             Err(Bad::Unknown(name)) => {
-                unread.insert(name.map_or_else(|| format!("{:?}", &tokens[i + 3..r.at.max(i + 3)]), |n| key_of(&n).to_ascii_lowercase()));
+                unread.insert(name.map_or_else(|| format!("#{i}"), |n| key_of(&n).to_ascii_lowercase()));
             }
             Err(Bad::Refused) => {}
         }
@@ -759,6 +788,7 @@ Sub Opts
 End Sub
 "#,
         );
+        assert_eq!(parse("Sub A\nConst Q = 0\nEnd Sub\nSub B\nIf Q Then x = T.Option(\"R\", 0, 1, 1, 0, 0)\nEnd Sub").list.len(), 1);
         let names: Vec<&str> = o.list.iter().map(|o| o.label.as_str()).collect();
         assert_eq!(names, ["Yes 1", "Yes 2", "Yes 3", "Yes 4", "Yes 5", "Yes 6", "Max", "Bloom"]);
         assert!((o.list[6].default - 0.8).abs() < 1e-6 && (o.list[7].default - 0.25).abs() < 1e-6 && o.unread == 0);
@@ -776,6 +806,8 @@ End Sub
         assert_eq!((volume.text(1.0).as_deref(), volume.text(0.0).as_deref()), (Some("1.0"), Some("0.0")));
         assert_eq!((height.text(-7.0).as_deref(), height.text(0.5), height.text(101.0)), (Some("-7"), None, None));
         assert_eq!((glow.text(1.0).as_deref(), glow.text(2.0), lut.text(f64::NAN)), (Some("1"), None, None));
+        // VPX passes over 10.8's way of writing these.
+        assert_eq!((glow.value(Some("0.000000")), lut.value(Some("3.000000")), height.value(Some("7.0"))), (1.0, 2.0, -5.0));
         let ini = Ini::parse("[TableOption]\nLUT = 1\nDIP_4=1\nOld name=1\n[Other]\nx=1\n");
         assert_eq!(others_saved(&ini, &o), 1);
     }
@@ -786,6 +818,12 @@ End Sub
         for s in ["", "\"", "T.Option(", "T.Option(\"a\"", "x = 1 / 0", "a.Option(\"é\",0,1e999,1,0,0)", "_", "&h", deep.as_str()] {
             assert!(parse(s).list.is_empty(), "{s:.20}");
         }
+        // Endless lines and blocks take no longer than any other script.
+        let start = std::time::Instant::now();
+        for s in ["x.Option(", "x.Option(1, _\n", "sub x(", "if a then ", "if x then\n", "x.Option(a(a(a(", "x = a(a("] {
+            parse(&s.repeat(50_000 / s.len()));
+        }
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
         assert_eq!(parse("a.Option(\"é1\",0,1,1,0,0)").list[0].key, "__1");
         assert_eq!(decode(b"caf\xE9 \x93x\x94"), "café \u{201C}x\u{201D}");
     }
