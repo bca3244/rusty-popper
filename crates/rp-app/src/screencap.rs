@@ -16,8 +16,9 @@ use std::time::{Duration, Instant};
 
 /// Answers within this long of the last reading reuse it.
 const FRESH: Duration = Duration::from_millis(700);
-/// The capture is closed after this long without a request.
-const IDLE: Duration = Duration::from_secs(4);
+/// The capture is closed after this long without a request (longer than Fit
+/// Table Edges waits between pictures, so it isn't reopened for each).
+const IDLE: Duration = Duration::from_secs(8);
 /// After the capture couldn't be opened, wait this long before trying again.
 const RETRY: Duration = Duration::from_secs(10);
 /// A monitor's picture is shrunk (by halves) until its longer side is at most this.
@@ -25,6 +26,8 @@ const MAX_EDGE: u32 = 1280;
 const JPEG_QUALITY: u8 = 72;
 /// Full-size pictures (Download).
 const FULL_QUALITY: u8 = 92;
+/// Half-size pictures (Fit Table Edges).
+const HALF_QUALITY: u8 = 82;
 /// A full-size picture is reused for this long.
 const FULL_REUSE: Duration = Duration::from_secs(2);
 
@@ -187,12 +190,26 @@ impl Capture {
         Some(jpeg)
     }
 
-    /// Screen `n` at its full size as it is now: never a picture kept from
-    /// a moment ago.
-    pub fn full_now(&mut self, n: usize) -> Option<Vec<u8>> {
-        self.taken_at = None;
-        self.full_cache = None;
-        self.full(n)
+    /// Why the screens can't be captured, if they can't.
+    pub fn error(&self) -> Option<String> {
+        self.failed.as_ref().map(|f| f.1.clone())
+    }
+
+    /// How long ago a monitor's capture last (re)started: its first frames
+    /// can be black.
+    pub fn age(&self) -> Option<Duration> {
+        self.gpu.as_ref()?.age()
+    }
+
+    /// Screen `n` as it is now (never a picture kept from a moment ago), at
+    /// half its size: sharp on a phone, and a quarter of the work.
+    pub fn half_now(&mut self, n: usize) -> Option<Vec<u8>> {
+        let s = self.screens.get(n)?.clone();
+        let now = Instant::now();
+        self.asked_at = Some(now);
+        self.take(now);
+        let (rect, pic) = self.gpu.as_mut()?.full(s.x + s.w / 2, s.y + s.h / 2)?;
+        pic.crop(s.x - rect.0, s.y - rect.1, s.w, s.h, 1)?.halved().turned(s.turn).jpeg_q(HALF_QUALITY)
     }
 
     /// Closes the capture once the page has stopped asking.
@@ -284,6 +301,23 @@ impl Rgb {
         Rgb { w: nw, h: nh, px }
     }
 
+    /// Half as wide and high, each pixel the mean of four (an odd last row
+    /// or column is dropped).
+    pub fn halved(&self) -> Rgb {
+        let (w, h) = (self.w / 2, self.h / 2);
+        let stride = self.w * 3;
+        let mut px = Vec::with_capacity(w * h * 3);
+        for y in 0..h {
+            let (a, b) = self.px[2 * y * stride..(2 * y + 2) * stride].split_at(stride);
+            for (p, q) in a.as_chunks::<6>().0.iter().zip(b.as_chunks::<6>().0) {
+                for c in 0..3 {
+                    px.push(((u16::from(p[c]) + u16::from(p[c + 3]) + u16::from(q[c]) + u16::from(q[c + 3]) + 2) / 4) as u8);
+                }
+            }
+        }
+        Rgb { w, h, px }
+    }
+
     pub fn jpeg(&self) -> Option<Vec<u8>> {
         self.jpeg_q(JPEG_QUALITY)
     }
@@ -308,6 +342,7 @@ fn halvings(w: u32, h: u32) -> u32 {
 #[cfg(windows)]
 mod gpu {
     use super::{halvings, Monitor, Rgb};
+    use std::time::{Duration, Instant};
     use windows::core::Interface;
     use windows::Win32::Foundation::HMODULE;
     use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
@@ -335,6 +370,8 @@ mod gpu {
         scale: i32,
         /// Just duplicated: the next frame is taken whole, waiting for it a little.
         fresh: bool,
+        /// When it was last duplicated.
+        started: Option<Instant>,
     }
 
     /// A copy of the desktop with mipmaps, and a CPU-readable copy of one level.
@@ -372,7 +409,7 @@ mod gpu {
                         continue;
                     }
                     let r = desc.DesktopCoordinates;
-                    let mut out = Out { ctx: ctx.clone(), device: device.clone(), output, dup: None, rect: (r.left, r.top, r.right - r.left, r.bottom - r.top), turn: 0, shrink: None, staging: None, last: None, scale: 1, fresh: true };
+                    let mut out = Out { ctx: ctx.clone(), device: device.clone(), output, dup: None, rect: (r.left, r.top, r.right - r.left, r.bottom - r.top), turn: 0, shrink: None, staging: None, last: None, scale: 1, fresh: true, started: None };
                     if let Err(e) = out.duplicate() {
                         last_err = Some(e);
                     }
@@ -383,6 +420,11 @@ mod gpu {
                 return Err(last_err.unwrap_or_else(|| "no monitors found".into()));
             }
             Ok(Gpu { outs })
+        }
+
+        /// How long the newest duplication has been up.
+        pub fn age(&self) -> Option<Duration> {
+            self.outs.iter().filter_map(|o| o.started).max().map(|t| t.elapsed())
         }
 
         pub fn monitors(&self) -> usize {
@@ -483,6 +525,7 @@ mod gpu {
                 _ => 0,
             };
             self.dup = Some(dup);
+            self.started = Some(Instant::now());
             Ok(())
         }
 
@@ -619,6 +662,9 @@ mod gpu {
         pub fn open() -> Result<Gpu, String> {
             Err("only on Windows".into())
         }
+        pub fn age(&self) -> Option<std::time::Duration> {
+            None
+        }
         pub fn monitors(&self) -> usize {
             0
         }
@@ -642,6 +688,13 @@ mod tests {
 
     fn reds(p: &Rgb) -> Vec<u8> {
         p.px.chunks(3).map(|c| c[0]).collect()
+    }
+
+    #[test]
+    fn halving_averages_and_drops_an_odd_edge() {
+        let px = [0, 10, 20, 4, 10, 20, 99, 99, 99, 8, 10, 20, 4, 10, 24, 99, 99, 99].to_vec();
+        let half = Rgb { w: 3, h: 2, px }.halved();
+        assert_eq!(half, Rgb { w: 1, h: 1, px: vec![4, 10, 21] });
     }
 
     #[test]

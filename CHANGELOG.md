@@ -2,6 +2,12 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.33] - 2026-12-22
+
+### Changed
+- **Phone remote → Fit Table Edges** shows the running table by itself, with a new picture every 5 seconds, so the *Take Picture* button is gone. The picture holds still while you drag a line, and lines you've placed stay put when it refreshes. The cabinet takes these pictures only while the page is open and the phone is awake.
+- *Apply* can be used again in the same run of the table: lines moved after an Apply are still worked out from the view the table was started with. If the view was changed in VPX meanwhile, the page asks for a restart instead.
+
 ## [0.4.32] - 2026-12-22
 
 ### Added
