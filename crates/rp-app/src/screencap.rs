@@ -190,8 +190,15 @@ impl Capture {
         Some(jpeg)
     }
 
-    pub fn is_open(&self) -> bool {
-        self.gpu.is_some()
+    /// Why the screens can't be captured, if they can't.
+    pub fn error(&self) -> Option<String> {
+        self.failed.as_ref().map(|f| f.1.clone())
+    }
+
+    /// How long ago a monitor's capture last (re)started: its first frames
+    /// can be black.
+    pub fn age(&self) -> Option<Duration> {
+        self.gpu.as_ref()?.age()
     }
 
     /// Screen `n` as it is now (never a picture kept from a moment ago), at
@@ -335,6 +342,7 @@ fn halvings(w: u32, h: u32) -> u32 {
 #[cfg(windows)]
 mod gpu {
     use super::{halvings, Monitor, Rgb};
+    use std::time::{Duration, Instant};
     use windows::core::Interface;
     use windows::Win32::Foundation::HMODULE;
     use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
@@ -362,6 +370,8 @@ mod gpu {
         scale: i32,
         /// Just duplicated: the next frame is taken whole, waiting for it a little.
         fresh: bool,
+        /// When it was last duplicated.
+        started: Option<Instant>,
     }
 
     /// A copy of the desktop with mipmaps, and a CPU-readable copy of one level.
@@ -399,7 +409,7 @@ mod gpu {
                         continue;
                     }
                     let r = desc.DesktopCoordinates;
-                    let mut out = Out { ctx: ctx.clone(), device: device.clone(), output, dup: None, rect: (r.left, r.top, r.right - r.left, r.bottom - r.top), turn: 0, shrink: None, staging: None, last: None, scale: 1, fresh: true };
+                    let mut out = Out { ctx: ctx.clone(), device: device.clone(), output, dup: None, rect: (r.left, r.top, r.right - r.left, r.bottom - r.top), turn: 0, shrink: None, staging: None, last: None, scale: 1, fresh: true, started: None };
                     if let Err(e) = out.duplicate() {
                         last_err = Some(e);
                     }
@@ -410,6 +420,11 @@ mod gpu {
                 return Err(last_err.unwrap_or_else(|| "no monitors found".into()));
             }
             Ok(Gpu { outs })
+        }
+
+        /// How long the newest duplication has been up.
+        pub fn age(&self) -> Option<Duration> {
+            self.outs.iter().filter_map(|o| o.started).max().map(|t| t.elapsed())
         }
 
         pub fn monitors(&self) -> usize {
@@ -510,6 +525,7 @@ mod gpu {
                 _ => 0,
             };
             self.dup = Some(dup);
+            self.started = Some(Instant::now());
             Ok(())
         }
 
@@ -645,6 +661,9 @@ mod gpu {
     impl Gpu {
         pub fn open() -> Result<Gpu, String> {
             Err("only on Windows".into())
+        }
+        pub fn age(&self) -> Option<std::time::Duration> {
+            None
         }
         pub fn monitors(&self) -> usize {
             0

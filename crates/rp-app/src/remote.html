@@ -697,7 +697,7 @@ async function showLive(l, gen) {
 // the screen's edges. Marks are percentages down the picture; a little past
 // its ends is allowed (dark: the picture can't show what's there).
 const FIT_SPAN = 28.125; // percent of a 9:16 picture's length each end shows (half a square)
-let fitTable = "", fitState = "", fitId = 0, fitRun = 0, fitProblem = "", fitTimer = 0, fitGen = 0, fitHeld = false, fitTrial = false, fitStretch = 100, fitUrl = "", fitArmed = 0, fitBusy = false;
+let fitTable = "", fitState = "", fitId = 0, fitRun = 0, fitProblem = "", fitTimer = 0, fitGen = 0, fitHeld = null, fitTrial = false, fitStretch = 100, fitUrl = "", fitArmed = 0, fitBusy = false;
 const fitAsk = (path, args, post) => fetch(path + q + (q ? "&" : "?") + args, { method: post ? "POST" : "GET", cache: "no-store", headers: { "X-Rusty-Popper": "1" }, signal: within(20000) });
 function showFit(s) {
   $("open-fit").hidden = !s.fit;
@@ -758,7 +758,7 @@ async function fitShow(info, gen) {
     // Ready to draw before it's swapped in, so nothing flickers; and not
     // under a finger that has started to move a line.
     try { await next.decode(); } catch (e) { URL.revokeObjectURL(url); return; }
-    if (gen !== fitGen || (fitHeld && fitRun === info.run)) { URL.revokeObjectURL(url); return; }
+    if (gen !== fitGen || (fitHeld !== null && fitRun === info.run)) { URL.revokeObjectURL(url); return; }
     for (const img of document.querySelectorAll(".end img")) img.src = url;
     if (fitUrl) URL.revokeObjectURL(fitUrl);
     fitUrl = url;
@@ -781,7 +781,7 @@ async function pollFit() {
   const started = Date.now(), up = fitState === "playing";
   fitButtons();
   if (!fitTable) return; // the next status with a table starts it again
-  if (!fitHeld && !fitBusy) {
+  if (fitHeld === null && !fitBusy) {
     try {
       const r = await fitAsk(up ? "/api/fit/shot" : "/api/fit", "", up);
       if (gen !== fitGen) return;
@@ -801,9 +801,11 @@ async function pollFit() {
   if (up) fitTimer = setTimeout(pollFit, Math.max(500, 5000 - (Date.now() - started)));
 }
 // While a finger is on a slider the picture holds still.
-const fitRelease = () => { fitHeld = false; };
-for (const id of ["fit-top", "fit-bottom", "fit-stretch"]) $(id).addEventListener("pointerdown", () => { fitHeld = true; });
-for (const ev of ["pointerup", "pointercancel", "blur"]) window.addEventListener(ev, fitRelease);
+const fitRelease = () => { fitHeld = null; };
+for (const id of ["fit-top", "fit-bottom", "fit-stretch"]) $(id).addEventListener("pointerdown", (e) => { fitHeld = e.pointerId; });
+// (That finger: another one lifting doesn't count.)
+for (const ev of ["pointerup", "pointercancel"]) window.addEventListener(ev, (e) => { if (e.pointerId === fitHeld) fitRelease(); });
+window.addEventListener("blur", fitRelease);
 for (const ev of ["touchend", "touchcancel"]) window.addEventListener(ev, (e) => { if (!e.touches.length) fitRelease(); });
 // One request at a time, its button greyed out meanwhile.
 async function fitDo(path, args, wait, done) {

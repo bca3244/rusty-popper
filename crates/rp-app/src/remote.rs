@@ -922,7 +922,6 @@ fn fit_jpeg(shared: &Shared, query: &str) -> Response {
     }
 }
 
-/// Takes the running table's picture, with the view it was started with.
 /// A new picture of the running table, unless the last is only just taken
 /// (two phones looking). The run's first picture reads the view it was
 /// started with; the later ones keep it. "Gone" (410) means that view can't
@@ -957,23 +956,39 @@ fn fit_shot(shared: &Shared) -> Response {
         if !upright {
             return Err("This only works with a playfield screen that stands upright for the player".into());
         }
-        if !capture(shared).is_open() {
-            let listing = capture(shared).read();
-            if let Some(why) = listing.error {
-                return Err(format!("Can't capture the cabinet's screens: {why}"));
-            }
-            std::thread::sleep(FIT_SETTLE);
+        let mut jpeg = capture(shared).half_now(n);
+        // Only just opened (or reopened, after a mode change): once more.
+        // (Read first: the lock must be free again inside the `if`.)
+        let age = capture(shared).age();
+        if let Some(left) = age.and_then(|age| FIT_SETTLE.checked_sub(age)) {
+            std::thread::sleep(left);
+            jpeg = capture(shared).half_now(n);
         }
-        let jpeg = capture(shared).half_now(n).ok_or("No picture of the playfield")?;
+        let jpeg = jpeg.ok_or_else(|| match capture(shared).error() {
+            Some(why) => format!("Can't capture the cabinet's screens: {why}"),
+            None => "No picture of the playfield".into(),
+        })?;
         // Closed or changed meanwhile: that may not be this table.
         if running(shared).is_none_or(|(t, _)| t != target) {
             return Err("The table closed".into());
         }
         Ok(jpeg)
     }();
-    json_or(taken.and_then(|jpeg| {
-        let now = millis(SystemTime::now());
-        let mut shot = relock(&shared.fit, |_| None);
+    let jpeg = match taken {
+        Ok(jpeg) => jpeg,
+        Err(why) => return text(409, &why),
+    };
+    let now = millis(SystemTime::now());
+    let mut shot = relock(&shared.fit, |_| None);
+    // The settings may have been changed while the picture was taken.
+    let good = match shot.as_ref().filter(|s| s.of_run(&target, started)) {
+        Some(s) => s.check(since),
+        None => crate::fit::running_view(&target, since).map(|_| ()),
+    };
+    if let Err(why) = good {
+        return text(410, &why);
+    }
+    json_or((|| {
         match (shot.as_mut().filter(|s| s.of_run(&target, started)), view) {
             (Some(s), _) => (s.id, s.jpeg) = (now.max(s.id + 1), jpeg),
             (None, Some(view)) => *shot = Some(crate::fit::Shot::new(now, target.clone(), view, jpeg, &backups())),
@@ -981,7 +996,7 @@ fn fit_shot(shared: &Shared) -> Response {
             (None, None) => return Err("The table closed".into()),
         }
         shot.as_ref().map(|s| s.info(&backups())).ok_or_else(|| "No picture".into())
-    }))
+    })())
 }
 
 fn fit_apply(shared: &Shared, query: &str) -> Response {
@@ -989,16 +1004,21 @@ fn fit_apply(shared: &Shared, query: &str) -> Response {
     let (Some(top), Some(bottom), Some(stretch)) = (num("top"), num("bottom"), num("stretch")) else { return text(400, "Bad edges") };
     let run = fit_run(query);
     let mut shot = relock(&shared.fit, |_| None);
-    match shot.as_mut().filter(|s| Some(s.run) == run) {
-        Some(s) => {
-            let done = s.apply(&backups(), top, bottom, stretch);
-            if done.is_ok() {
-                s.wrote();
-            }
-            json_or(done)
-        }
-        None => text(409, "That run of the table is over: wait for its new picture"),
+    let Some((state, target, since)) = shared.snapshot.lock().ok().map(|s| (s.state, s.fit_target.clone(), s.since)) else { return text(409, "The cabinet is busy") };
+    // On the wheel, the last run's picture still counts. While a table is
+    // up, only a picture of this very run does.
+    let shot = shot.as_mut().filter(|s| Some(s.run) == run).filter(|s| match (since, &target) {
+        (Some(t), Some(target)) => s.of_run(target, millis(t)),
+        (None, _) => state == "menu",
+        _ => false,
+    });
+    let Some(s) = shot else { return text(409, "That run of the table is over: wait for its new picture") };
+    if let Some(Err(why)) = since.map(|t| s.check(t)) {
+        return text(410, &why);
     }
+    let done = s.apply(&backups(), top, bottom, stretch);
+    s.wrote();
+    json_or(done)
 }
 
 /// The run (`run=`) a request's picture or marks belong to.
@@ -1009,11 +1029,12 @@ fn fit_run(query: &str) -> Option<u64> {
 fn fit_undo(shared: &Shared) -> Response {
     let Some(target) = fit_target(shared) else { return text(409, "Pick a VPX 10.9 table on the wheel first") };
     let mut shot = relock(&shared.fit, |_| None);
-    let ours = shot.as_ref().zip(shared.snapshot.lock().ok().and_then(|s| s.since)).is_some_and(|(s, since)| s.target == target && s.check(since).is_ok());
+    let ours = shot.as_ref().zip(shared.snapshot.lock().ok().and_then(|s| s.since)).is_some_and(|(s, since)| s.of_run(&target, millis(since)) && s.check(since).is_ok());
     let done = crate::fit::undo(&backups(), &target);
     // Only if the run's view was still good: Undo doesn't make up for a
-    // change made in VPX.
-    if let Some(s) = shot.as_mut().filter(|_| ours && done.is_ok()) {
+    // change made in VPX. Even if it failed: it may have got as far as the
+    // settings file.
+    if let Some(s) = shot.as_mut().filter(|_| ours) {
         s.wrote();
     }
     json_or(done)
