@@ -21,7 +21,9 @@
 //! the running pinball programs it can end, from `/api/perf` once a second
 //! while it's open (see `sysload`). Its Live Screens view shows a small
 //! picture of each cabinet screen about once a second, captured only while
-//! it's open (see `screencap`).
+//! it's open (see `screencap`). Fit Table Edges takes a picture of a running
+//! VPX 10.9 table and saves the view that puts the marked edges on the
+//! screen's (see `fit`).
 
 use anyhow::{Context, Result};
 use serde::Serialize;
@@ -126,6 +128,9 @@ pub enum Command {
     /// Press a cabinet button on the menu (Start, Left / Right Flipper,
     /// Left / Right Magna-Save), as the real button would.
     Menu(crate::input::Action),
+    /// Close the running table and start it again (Fit Table Edges), 10%
+    /// smaller for that run if so asked.
+    RestartTable { smaller: bool },
     /// Hold a flipper down in the running table, keep it down, or let it go.
     Hold(crate::tablekeys::TableButton, HoldOp),
 }
@@ -235,6 +240,10 @@ pub struct Snapshot {
     pub image: u64,
     /// Why the last VPX 10.9 table didn't start or stopped, for a while after.
     pub problem: Option<String>,
+    /// The game is a VPX 10.9 table whose edges can be fitted.
+    pub fit: bool,
+    #[serde(skip)]
+    pub fit_target: Option<crate::fit::Target>,
     #[serde(skip)]
     pub since: Option<SystemTime>,
     #[serde(skip)]
@@ -258,6 +267,9 @@ struct Shared {
     load: Mutex<crate::sysload::Load>,
     /// The Live Screens capture, open only while a page reads it.
     capture: Mutex<crate::screencap::Capture>,
+    /// Fit Table Edges' last picture. Held while a table's settings are
+    /// written, so two phones can't do it at once.
+    fit: Mutex<Option<crate::fit::Shot>>,
     /// Wakes the menu thread, so a command (a flipper) is carried out at
     /// once rather than at its next tick.
     wake: Option<Waker>,
@@ -311,6 +323,7 @@ impl Remote {
             address,
             load: Mutex::new(crate::sysload::Load::default()),
             capture: Mutex::new(crate::screencap::Capture::default()),
+            fit: Mutex::new(None),
             wake,
         });
         let (tx, rx) = std::sync::mpsc::channel();
@@ -679,6 +692,12 @@ fn handle(req: &Req, shared: &Shared, tx: &Sender<Queued>) -> Response {
             Some(n) => screen_jpeg(shared, n, query_value(query, "full") == Some("1")),
             None => text(400, "Bad screen"),
         },
+        "/api/fit" | "/api/fit.jpg" | "/api/fit/shot" | "/api/fit/apply" | "/api/fit/undo" if !has_header => text(403, "Missing header"),
+        "/api/fit" if get => fit_info(shared),
+        "/api/fit.jpg" if get => fit_jpeg(shared, query),
+        "/api/fit/shot" if post => fit_shot(shared),
+        "/api/fit/apply" if post => fit_apply(shared, query),
+        "/api/fit/undo" if post => fit_undo(shared),
         // Ended here, not on the menu thread (closing can take a few
         // seconds). A game Rusty Popper started then ends as if it had exited.
         "/api/kill" if post && !has_header => text(403, "Missing header"),
@@ -854,6 +873,102 @@ fn screen_jpeg(shared: &Shared, n: usize, full: bool) -> Response {
     }
 }
 
+/// Between opening the screen capture and Fit Table Edges' picture: the
+/// first image Windows hands over can be one from before the table.
+const FIT_SETTLE: Duration = Duration::from_millis(500);
+
+/// The table on the cabinet that Fit Table Edges is about, if it is one.
+fn fit_target(shared: &Shared) -> Option<crate::fit::Target> {
+    shared.snapshot.lock().ok()?.fit_target.clone()
+}
+
+fn backups() -> PathBuf {
+    crate::exe_dir().join("backups")
+}
+
+/// Answers with `value` as JSON, or why not.
+fn json_or<T: Serialize>(value: Result<T, String>) -> Response {
+    match value {
+        Ok(v) => respond(200, "application/json", serde_json::to_vec(&v).unwrap_or_default()),
+        Err(why) => text(409, &why),
+    }
+}
+
+/// The last picture's details, if it's of the table on the cabinet now (and,
+/// while that runs, of this run: it may have started with another view since);
+/// else just that table (picture number 0).
+fn fit_info(shared: &Shared) -> Response {
+    let Some(target) = fit_target(shared) else { return text(409, "Pick a VPX 10.9 table on the wheel first") };
+    let since = shared.snapshot.lock().ok().and_then(|s| s.since);
+    let shot = relock(&shared.fit, |_| None);
+    json_or(Ok(match shot.as_ref().filter(|s| s.target.table == target.table && since.is_none_or(|t| s.id >= millis(t))) {
+        Some(s) => s.info(&backups()),
+        None => crate::fit::Info::of(&target, &backups()),
+    }))
+}
+
+/// Milliseconds since 1970: pictures are numbered by when they were taken.
+fn millis(t: SystemTime) -> u64 {
+    t.duration_since(SystemTime::UNIX_EPOCH).map_or(1, |d| d.as_millis() as u64)
+}
+
+fn fit_jpeg(shared: &Shared, query: &str) -> Response {
+    let id = query_value(query, "id").and_then(|v| v.parse::<u64>().ok());
+    match relock(&shared.fit, |_| None).as_ref().filter(|s| Some(s.id) == id) {
+        Some(s) => respond(200, "image/jpeg", s.jpeg.clone()),
+        None => text(404, "No picture"),
+    }
+}
+
+/// Takes the running table's picture, with the view it was started with.
+fn fit_shot(shared: &Shared) -> Response {
+    let running = |shared: &Shared| {
+        let s = shared.snapshot.lock().ok()?;
+        (s.state == "playing").then(|| Some((s.fit_target.clone()?, s.since?))).flatten()
+    };
+    let Some((target, since)) = running(shared) else { return text(409, "Start a VPX 10.9 table first, and wait until it's on the playfield") };
+    let taken = || -> Result<crate::fit::Shot, String> {
+        let view = crate::fit::running_view(&target, since)?;
+        let (n, upright) = capture(shared).playfield().ok_or("The cabinet has no playfield screen")?;
+        if !upright {
+            return Err("This only works with a playfield screen that stands upright for the player".into());
+        }
+        let listing = capture(shared).read();
+        if let Some(why) = listing.error {
+            return Err(format!("Can't capture the cabinet's screens: {why}"));
+        }
+        std::thread::sleep(FIT_SETTLE);
+        let jpeg = capture(shared).full_now(n).ok_or("No picture of the playfield")?;
+        // Closed or changed meanwhile: that may not be this table.
+        if running(shared).is_none_or(|(t, _)| t != target) {
+            return Err("The table closed".into());
+        }
+        Ok(crate::fit::Shot::new(millis(SystemTime::now()), target.clone(), view, jpeg, &backups()))
+    }();
+    json_or(taken.map(|s| {
+        let info = s.info(&backups());
+        *relock(&shared.fit, |_| None) = Some(s);
+        info
+    }))
+}
+
+fn fit_apply(shared: &Shared, query: &str) -> Response {
+    let num = |key: &str| query_value(query, key).and_then(|v| v.parse::<f64>().ok());
+    let id = query_value(query, "id").and_then(|v| v.parse::<u64>().ok());
+    let (Some(top), Some(bottom), Some(stretch)) = (num("top"), num("bottom"), num("stretch")) else { return text(400, "Bad edges") };
+    let shot = relock(&shared.fit, |_| None);
+    match shot.as_ref().filter(|s| Some(s.id) == id) {
+        Some(s) => json_or(s.apply(&backups(), top, bottom, stretch)),
+        None => text(409, "That picture is gone: take a new one"),
+    }
+}
+
+fn fit_undo(shared: &Shared) -> Response {
+    let Some(target) = fit_target(shared) else { return text(409, "Pick a VPX 10.9 table on the wheel first") };
+    let _writing = relock(&shared.fit, |_| None);
+    json_or(crate::fit::undo(&backups(), &target))
+}
+
 /// How many of the installed version's newest CHANGELOG sections the What's
 /// New page shows.
 const NEWS_VERSIONS: usize = 10;
@@ -907,6 +1022,7 @@ fn command_of(path: &str, query: &str) -> Option<Command> {
         "/api/exit" => Some(Command::Exit),
         "/api/restart" => Some(Command::Restart),
         "/api/shutdown" => Some(Command::Shutdown),
+        "/api/fit/restart" => Some(Command::RestartTable { smaller: query_value(query, "smaller") == Some("1") }),
         "/api/press" => match query_value(query, "button")? {
             "exit" => Some(Command::ExitGame),
             name => crate::tablekeys::TableButton::from_name(name).map(Command::Press),
@@ -1147,6 +1263,7 @@ impl crate::App {
         // it's still held (it dropped off Wi-Fi, say), or the game ends.
         // After the commands, so a "still held" that was waiting counts.
         self.release_holds(false);
+        self.restart_table_when_closed();
     }
 
     fn take_remote_commands(&mut self, el: &winit::event_loop::ActiveEventLoop) {
@@ -1194,6 +1311,9 @@ impl crate::App {
                 Command::Menu(action) => {
                     self.act(el, action);
                     let _ = reply.send(Ok(()));
+                }
+                Command::RestartTable { smaller } => {
+                    let _ = reply.send(self.restart_table_from_remote(smaller));
                 }
                 Command::Hold(button, op) => {
                     let _ = reply.send(self.hold_table_button(button, op));
@@ -1245,6 +1365,7 @@ impl crate::App {
         let problem_key = self.problem.as_ref().map_or(0, |(text, _)| text.bytes().fold(5381u64, |h, b| h.wrapping_mul(33) ^ b as u64) | 1);
         let Some(r) = self.remote.as_mut() else { return };
         let lib = &self.lib;
+        let vpx = self.source.vpx.as_ref();
         r.publish((state, key, problem_key), || {
             let item = index.and_then(|i| lib.items.get(i));
             let (game, note) = match item.map(|it| (it, &it.kind)) {
@@ -1269,8 +1390,19 @@ impl crate::App {
                 OTHER => "other",
                 _ => "menu",
             };
+            // A VPX 10.9 table's edges can be fitted from the page.
+            let fit_target = item.zip(vpx).and_then(|(it, v)| match &it.kind {
+                crate::Kind::Game { game, emu } if emu.id == crate::library::VPX_EMU_ID && crate::fit::supported(game.file_name.as_ref()) => Some(crate::fit::Target {
+                    title: it.title.clone(),
+                    table: PathBuf::from(&game.file_name),
+                    main_ini: v.ini_path.clone().or_else(|| rp_config::vpx::ini_candidates(Some(&v.root)).into_iter().find(|p| p.is_file()))?,
+                }),
+                _ => None,
+            });
             Snapshot {
                 state,
+                fit: fit_target.is_some(),
+                fit_target,
                 wheel_png: game.as_ref().and(item).and_then(|it| it.wheel_png.clone()),
                 game,
                 note,

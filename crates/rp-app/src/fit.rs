@@ -1,0 +1,484 @@
+//! Fit Table Edges, on the phone remote: sets how much of a VPX 10.9 table
+//! the playfield screen shows.
+//!
+//! The page takes a picture of the running table and lets the user mark
+//! where the screen's top and bottom edges should be. Apply works out the
+//! scale and vertical offset that do it (see `rp_config::view`) and writes
+//! them to the table's own `.ini`, which VPX reads at the next start. Each
+//! Apply first keeps a copy of that file, which Undo steps back through.
+//!
+//! A table already fitted past its edges has nothing outside them in its
+//! picture, so it can be started once 10% smaller (a trial): its own scale
+//! goes back into the file when the table closes, unless Apply saved a new
+//! one, or at Rusty Popper's next start if it never got to.
+//!
+//! The rest runs on the web server's request threads: small files
+//! only, and nothing the menu needs.
+
+use rp_config::view::{set_ini_values, CabView, VIEW_SECTION};
+use rp_config::vpx::{table_stem, Ini};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+use std::time::SystemTime;
+
+/// The view values Apply changes (and Undo puts back).
+const KEYS: [&str; 3] = ["ViewCabScaleX", "ViewCabScaleY", "ViewCabVOfs"];
+/// How far past the picture's edges a mark may be, as a share of its length.
+const BEYOND: f64 = 0.1;
+
+/// A trial's scale, as a share of the table's own.
+const SHRINK: f64 = 0.9;
+
+/// Held while a table's settings are changed: Apply and Undo come from the
+/// web server's threads, trials from the menu's.
+static WRITING: Mutex<()> = Mutex::new(());
+
+fn writing() -> MutexGuard<'static, ()> {
+    WRITING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A table started smaller for one run, kept on disk until its own view is
+/// back in its settings file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Trial {
+    table: PathBuf,
+    /// The table's own values for `KEYS`, as its file had them, and the trial's.
+    own: [String; 3],
+    small: [String; 3],
+}
+
+/// A VPX 10.9 table the page can fit.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Target {
+    pub title: String,
+    /// The `.vpx`.
+    pub table: PathBuf,
+    /// VPX's own settings file.
+    pub main_ini: PathBuf,
+}
+
+/// The picture the page marks edges on, and the view it was taken with.
+#[derive(Debug)]
+pub struct Shot {
+    pub id: u64,
+    pub target: Target,
+    view: CabView,
+    /// The table's own view: `view`, unless this is a trial's picture.
+    own: CabView,
+    pub jpeg: Vec<u8>,
+}
+
+/// What the page is told.
+#[derive(Debug, Default, Serialize)]
+pub struct Info {
+    /// The picture's number (`/api/fit.jpg?id=`).
+    pub id: u64,
+    pub title: String,
+    /// Width scale over length scale, in percent.
+    pub stretch: f64,
+    /// Where the table's own view has the screen's edges in the picture, in
+    /// percent down it: 0 and 100, but for a trial's.
+    pub top: f64,
+    pub bottom: f64,
+    /// The table was started smaller, for this run only.
+    pub trial: bool,
+    /// There is an Apply to undo.
+    pub undo: bool,
+}
+
+/// What Apply or Undo did.
+#[derive(Debug, Serialize)]
+pub struct Change {
+    pub message: String,
+    pub undo: bool,
+}
+
+/// Whether `table` can be fitted at all (a pack's length isn't read).
+pub fn supported(table: &Path) -> bool {
+    table.extension().is_some_and(|e| e.eq_ignore_ascii_case("vpx"))
+}
+
+/// The table's settings file, beside it and named after it.
+fn table_ini(table: &Path) -> PathBuf {
+    table.with_file_name(format!("{}.ini", table_stem(table)))
+}
+
+/// The view the running table was started with. `started` is when it was
+/// launched: a settings file changed since then no longer describes what's
+/// on the screen.
+pub fn running_view(target: &Target, started: SystemTime) -> Result<CabView, String> {
+    let path = table_ini(&target.table);
+    if std::fs::metadata(&path).and_then(|m| m.modified()).is_ok_and(|t| t > started) {
+        return Err("This table's settings changed after it started. Restart the table, then take the picture".into());
+    }
+    let own = if path.is_file() { Ini::read(&path).map_err(|e| format!("{e:#}"))? } else { Ini::default() };
+    let main = Ini::read(&target.main_ini).map_err(|e| format!("{e:#}"))?;
+    CabView::read(&target.table, &own, &main).map_err(|e| {
+        log::warn!("Fit Table Edges: {}: {e:#}", target.table.display());
+        e.to_string()
+    })
+}
+
+impl Info {
+    /// A table with no picture yet.
+    pub fn of(target: &Target, backups: &Path) -> Info {
+        Info { title: target.title.clone(), stretch: 100.0, bottom: 100.0, trial: trial_of(backups, &target.table).is_some(), undo: last_backup(backups, &target.table).is_some(), ..Info::default() }
+    }
+}
+
+impl Shot {
+    pub fn new(id: u64, target: Target, view: CabView, jpeg: Vec<u8>, backups: &Path) -> Shot {
+        let own = trial_of(backups, &target.table).and_then(|t| {
+            let [x, y, v] = numbers(&t.own)?;
+            Some(CabView { scale_x: x, scale_y: y, vofs: v, ..view })
+        });
+        Shot { id, target, own: own.unwrap_or(view), view, jpeg }
+    }
+
+    pub fn info(&self, backups: &Path) -> Info {
+        let (top, bottom) = if self.own == self.view { (0.0, 1.0) } else { self.view.edges_of(&self.own) };
+        Info {
+            id: self.id,
+            title: self.target.title.clone(),
+            stretch: (self.view.scale_x / self.view.scale_y * 1e6).round() / 1e4,
+            top: top * 100.0,
+            bottom: bottom * 100.0,
+            ..Info::of(&self.target, backups)
+        }
+    }
+
+    /// Writes the view that puts the marks (0..1 down the picture) on the
+    /// screen's edges, keeping a copy of the file as it was. Always worked
+    /// out from the picture's own view, so applying again (after moving a
+    /// mark) doesn't add up.
+    pub fn apply(&self, backups: &Path, top: f64, bottom: f64, stretch: f64) -> Result<Change, String> {
+        if !(-BEYOND..=1.0 + BEYOND).contains(&top) || !(-BEYOND..=1.0 + BEYOND).contains(&bottom) || !(50.0..=150.0).contains(&stretch) {
+            return Err("Those edges are out of range".into());
+        }
+        let v = self.view.fitted(top, bottom, stretch / 100.0).map_err(|e| e.to_string())?;
+        let _writing = writing();
+        let path = table_ini(&self.target.table);
+        let before = std::fs::read(&path).map_err(|e| format!("Couldn't read the table's settings: {e}"))?;
+        let values = [v.scale_x, v.scale_y, v.vofs].map(|n| format!("{n:.6}"));
+        let after = with_values(&before, &values)?;
+        // The copy kept is of the table's own view, not a trial's.
+        let trial = trial_of(backups, &self.target.table);
+        let own = match &trial {
+            Some(t) => with_values(&before, &t.own)?,
+            None => before.clone(),
+        };
+        if after != own {
+            keep(backups, &self.target.table, &own).map_err(|e| format!("Couldn't back up the table's settings, so nothing was changed: {e}"))?;
+        }
+        if after != before {
+            replace(&path, &after).map_err(|e| format!("Couldn't write the table's settings: {e}"))?;
+        }
+        if let Some(t) = trial {
+            keep_own(backups, t, &values);
+        }
+        log::info!("Fit Table Edges: {}: scale {} x {}, vertical offset {} (was {:.6} x {:.6}, {:.6})", path.display(), values[0], values[1], values[2], self.own.scale_x, self.own.scale_y, self.own.vofs);
+        Ok(Change {
+            message: format!("Saved: scale {:.3} (was {:.3}), offset {:.2} (was {:.2}). Restart the table to see it.", v.scale_y, self.own.scale_y, v.vofs, self.own.vofs),
+            undo: last_backup(backups, &self.target.table).is_some(),
+        })
+    }
+}
+
+/// Puts back the scale and offset from before the last Apply. The rest of
+/// the file stays as it is now (VPX may have saved other settings since).
+pub fn undo(backups: &Path, target: &Target) -> Result<Change, String> {
+    let _writing = writing();
+    let kept = last_backup(backups, &target.table).ok_or("Nothing to undo for this table")?;
+    let old = Ini::read(&kept).map_err(|e| format!("{e:#}"))?;
+    let mut values: [String; 3] = Default::default();
+    for (v, k) in values.iter_mut().zip(KEYS) {
+        *v = old.get(VIEW_SECTION, k).ok_or("The backup has no saved view")?.to_string();
+    }
+    let path = table_ini(&target.table);
+    let before = std::fs::read(&path).map_err(|e| format!("Couldn't read the table's settings: {e}"))?;
+    replace(&path, &with_values(&before, &values)?).map_err(|e| format!("Couldn't write the table's settings: {e}"))?;
+    if let Some(t) = trial_of(backups, &target.table) {
+        keep_own(backups, t, &values);
+    }
+    // Kept, but no longer the one to go back to.
+    std::fs::rename(&kept, kept.with_extension("ini.undone")).map_err(|e| format!("Undone, but the backup couldn't be renamed: {e}"))?;
+    log::info!("Fit Table Edges: {}: back to scale {} x {}, vertical offset {}", path.display(), values[0], values[1], values[2]);
+    Ok(Change { message: "The view from before the last Apply is back. Restart the table to see it.".into(), undo: last_backup(backups, &target.table).is_some() })
+}
+
+fn trial_file(backups: &Path) -> PathBuf {
+    backups.join("table-views").join("trial.json")
+}
+
+fn trial(backups: &Path) -> Option<Trial> {
+    serde_json::from_slice(&std::fs::read(trial_file(backups)).ok()?).ok()
+}
+
+fn trial_of(backups: &Path, table: &Path) -> Option<Trial> {
+    trial(backups).filter(|t| t.table == table)
+}
+
+/// Notes `values` as the table's own from now on (saved during its trial):
+/// if VPX writes the trial's back as it closes, `end_trial` mends that.
+fn keep_own(backups: &Path, mut t: Trial, values: &[String; 3]) {
+    t.own = values.clone();
+    if let Err(e) = write_trial(backups, &t) {
+        // A stale note would undo what was just saved.
+        log::warn!("Fit Table Edges: couldn't update the trial's note: {e}");
+        forget_trial(backups);
+    }
+}
+
+fn write_trial(backups: &Path, t: &Trial) -> std::io::Result<()> {
+    std::fs::create_dir_all(backups.join("table-views"))?;
+    replace(&trial_file(backups), &serde_json::to_vec(t)?)
+}
+
+fn forget_trial(backups: &Path) {
+    if let Err(e) = std::fs::remove_file(trial_file(backups)) {
+        log::warn!("Fit Table Edges: {}: {e}", trial_file(backups).display());
+    }
+}
+
+fn numbers(values: &[String; 3]) -> Option<[f64; 3]> {
+    let [a, b, c] = values;
+    Some([a.parse().ok()?, b.parse().ok()?, c.parse().ok()?])
+}
+
+fn saved_values(path: &Path) -> Option<[String; 3]> {
+    let ini = Ini::read(path).ok()?;
+    let [a, b, c] = KEYS.map(|k| ini.get(VIEW_SECTION, k).map(str::to_string));
+    Some([a?, b?, c?])
+}
+
+/// Makes `table` 10% smaller for its next run. `end_trial` puts its own
+/// view back.
+pub fn start_trial(backups: &Path, table: &Path) -> Result<(), String> {
+    end_trial(backups);
+    let _writing = writing();
+    if trial_file(backups).exists() {
+        return Err("Another table's own view couldn't be put back yet".into());
+    }
+    let path = table_ini(table);
+    let own = saved_values(&path).ok_or("This table has no saved cabinet view yet. In the table, press F12 and save its view once")?;
+    let [x, y, v] = numbers(&own).ok_or("This table's saved view can't be read")?;
+    if x.min(y) * SHRINK < 0.5 {
+        return Err("This table is already as small as VPX allows".into());
+    }
+    let small = [x * SHRINK, y * SHRINK, v].map(|n| format!("{n:.6}"));
+    let before = std::fs::read(&path).map_err(|e| format!("Couldn't read the table's settings: {e}"))?;
+    let after = with_values(&before, &small)?;
+    // The way back is on disk before anything changes.
+    write_trial(backups, &Trial { table: table.to_path_buf(), own, small }).map_err(|e| format!("Couldn't note the table's own view, so nothing was changed: {e}"))?;
+    if let Err(e) = replace(&path, &after) {
+        forget_trial(backups);
+        return Err(format!("Couldn't write the table's settings: {e}"));
+    }
+    log::info!("Fit Table Edges: {}: 10% smaller for this run", path.display());
+    Ok(())
+}
+
+/// Ends a trial, if one is on: the table's own view goes back into its
+/// settings file, unless another was saved there meanwhile (in VPX's F12
+/// menu, say). Tried again at the next table's end, or the next start, if
+/// the file can't be written now.
+pub fn end_trial(backups: &Path) {
+    let _writing = writing();
+    let Some(t) = trial(backups) else {
+        // Unreadable: it can't help any more, and mustn't block the next one.
+        if trial_file(backups).is_file() {
+            log::warn!("Fit Table Edges: {} can't be read; dropping it", trial_file(backups).display());
+            forget_trial(backups);
+        }
+        return;
+    };
+    let path = table_ini(&t.table);
+    let now = saved_values(&path).and_then(|v| numbers(&v));
+    let ours = now.zip(numbers(&t.small)).is_some_and(|(a, b)| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4));
+    if ours {
+        let back = std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| with_values(&b, &t.own)).and_then(|b| replace(&path, &b).map_err(|e| e.to_string()));
+        if let Err(e) = back {
+            log::warn!("Fit Table Edges: {}: couldn't put the table's own view back yet: {e}", path.display());
+            return;
+        }
+        log::info!("Fit Table Edges: {}: the table's own view is back", path.display());
+    } else if path.is_file() && now.is_none() && std::fs::read(&path).is_err() {
+        log::warn!("Fit Table Edges: {}: can't be read now; its own view goes back later", path.display());
+        return;
+    }
+    forget_trial(backups);
+}
+
+fn with_values(ini: &[u8], values: &[String; 3]) -> Result<Vec<u8>, String> {
+    let pairs: Vec<(&str, String)> = KEYS.into_iter().zip(values.iter().cloned()).collect();
+    set_ini_values(ini, VIEW_SECTION, &pairs).ok_or_else(|| "The table's settings file has no saved view to change".into())
+}
+
+/// Writes `path` whole or not at all: a copy beside it, then swapped in.
+fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension("ini.rp-new");
+    std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path)).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
+/// Where a table's copies go: its name, and a number from its whole path
+/// (two folders may hold tables of the same name).
+fn backup_dir(backups: &Path, table: &Path) -> PathBuf {
+    let hash = table.to_string_lossy().to_lowercase().bytes().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+    backups.join("table-views").join(format!("{} {hash:08x}", table_stem(table)))
+}
+
+/// Keeps `bytes` as the newest copy. Copies are numbered, so they sort in
+/// order whatever the clock does.
+fn keep(backups: &Path, table: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let dir = backup_dir(backups, table);
+    std::fs::create_dir_all(&dir)?;
+    let next = copies(&dir, false).last().map_or(1, |(n, _)| n + 1);
+    std::fs::write(dir.join(format!("{next:04} {}.ini", jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H%M%S"))), bytes)
+}
+
+fn last_backup(backups: &Path, table: &Path) -> Option<PathBuf> {
+    copies(&backup_dir(backups, table), true).pop().map(|(_, p)| p)
+}
+
+/// The copies in `dir`, oldest first; with `live`, without the undone ones.
+fn copies(dir: &Path, live: bool) -> Vec<(u32, PathBuf)> {
+    let mut out: Vec<(u32, PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let n = name.split(' ').next()?.parse().ok()?;
+            (name.ends_with(".ini") || (!live && name.ends_with(".undone"))).then(|| (n, e.path()))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const INI: &str = "[Player]\r\nVolume = 5\r\n[TableOverride]\r\nViewCabScaleX = 1.069539\r\nViewCabScaleY = 1.069539\r\nViewCabVOfs = 0.004402\r\n";
+
+    fn view() -> CabView {
+        CabView { top: 0.0, bottom: 2246.0, scale_x: 1.069539, scale_y: 1.069539, vofs: 0.004402, window_top: 370.287964, window_bottom: 0.666, screen: 105.4, inclination: 12.5, player_y: 7.6, player_z: 76.2 }
+    }
+
+    #[test]
+    fn applies_and_undoes_step_by_step() {
+        let root = std::env::temp_dir().join(format!("rp-fit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let (table, backups) = (root.join("Dr. Dude v1.2.vpx"), root.join("backups"));
+        let ini = root.join("Dr. Dude v1.2.ini");
+        std::fs::write(&ini, INI).unwrap();
+        let target = Target { title: "Dr. Dude".into(), table, main_ini: root.join("none.ini") };
+        let shot = Shot::new(7, target.clone(), view(), Vec::new(), &backups);
+        assert!(!shot.info(&backups).undo && shot.info(&backups).stretch == 100.0);
+        assert!(undo(&backups, &target).is_err());
+
+        assert!(shot.apply(&backups, 0.04, 0.95, 100.0).unwrap().undo);
+        let first = std::fs::read_to_string(&ini).unwrap();
+        assert!(first.starts_with("[Player]\r\nVolume = 5\r\n") && first != INI, "{first}");
+        // The same again changes (and keeps) nothing; another mark starts
+        // from the picture, not from what was applied.
+        shot.apply(&backups, 0.04, 0.95, 100.0).unwrap();
+        assert_eq!(copies(&backup_dir(&backups, &target.table), true).len(), 1);
+        shot.apply(&backups, 0.0, 1.0, 110.0).unwrap();
+        let wide = Ini::read(&ini).unwrap();
+        let n = |k: &str| wide.get(VIEW_SECTION, k).unwrap().parse::<f64>().unwrap();
+        assert!((n("ViewCabScaleX") - 1.069539 * 1.1).abs() < 1e-5 && (n("ViewCabScaleY") - 1.069539).abs() < 1e-5);
+
+        // VPX saved something else meanwhile: Undo leaves that alone.
+        let edited = std::fs::read_to_string(&ini).unwrap().replace("Volume = 5", "Volume = 9");
+        std::fs::write(&ini, edited).unwrap();
+        assert!(undo(&backups, &target).unwrap().undo);
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), first.replace("Volume = 5", "Volume = 9"));
+        assert!(!undo(&backups, &target).unwrap().undo);
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), INI.replace("Volume = 5", "Volume = 9"));
+        // A new Apply after undoing is the one the next Undo takes back.
+        shot.apply(&backups, 0.05, 0.9, 100.0).unwrap();
+        assert!(!undo(&backups, &target).unwrap().undo);
+
+        assert!(shot.apply(&backups, -0.2, 0.95, 100.0).is_err() && shot.apply(&backups, 0.0, 1.0, f64::NAN).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_trial_gives_the_table_its_own_view_back() {
+        let root = std::env::temp_dir().join(format!("rp-fit-trial-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let (table, ini, backups) = (root.join("T.vpx"), root.join("T.ini"), root.join("backups"));
+        let target = Target { title: "T".into(), table: table.clone(), main_ini: root.join("none.ini") };
+        std::fs::write(&ini, INI).unwrap();
+        end_trial(&backups); // none on: nothing happens
+
+        // Closed without Apply: the file is as it was, to the byte.
+        start_trial(&backups, &table).unwrap();
+        assert!(std::fs::read_to_string(&ini).unwrap().contains("ViewCabScaleY = 0.962585\r\n"));
+        let small = CabView { scale_x: 0.962585, scale_y: 0.962585, ..view() };
+        let shot = Shot::new(1, target.clone(), small, Vec::new(), &backups);
+        let info = shot.info(&backups);
+        assert!(info.trial && info.top > 3.0 && info.bottom < 97.0 && !info.undo, "{info:?}");
+        // Started again while one is on: still from the table's own view.
+        start_trial(&backups, &table).unwrap();
+        assert_eq!(numbers(&trial(&backups).unwrap().own).unwrap()[0], 1.069539);
+        end_trial(&backups);
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), INI);
+        assert!(!trial_file(&backups).exists());
+
+        // Applied: that stays when the table closes, and Undo goes back to
+        // the table's own view, not the trial's.
+        start_trial(&backups, &table).unwrap();
+        shot.apply(&backups, info.top / 100.0 + 0.02, info.bottom / 100.0, 100.0).unwrap();
+        let applied = std::fs::read_to_string(&ini).unwrap();
+        end_trial(&backups);
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), applied);
+        undo(&backups, &target).unwrap();
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), INI);
+
+        // VPX wrote the trial's view back as it closed: what was applied wins.
+        start_trial(&backups, &table).unwrap();
+        let shrunk = std::fs::read_to_string(&ini).unwrap();
+        shot.apply(&backups, info.top / 100.0 + 0.02, info.bottom / 100.0, 100.0).unwrap();
+        std::fs::write(&ini, &shrunk).unwrap();
+        end_trial(&backups);
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), applied);
+        undo(&backups, &target).unwrap();
+
+        // A note cut short doesn't block the next trial.
+        std::fs::write(trial_file(&backups), "{").unwrap();
+        start_trial(&backups, &table).unwrap();
+        end_trial(&backups);
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), INI);
+
+        // Another view saved in VPX during the trial is left alone.
+        start_trial(&backups, &table).unwrap();
+        let f12 = INI.replace("1.069539", "1.2");
+        std::fs::write(&ini, &f12).unwrap();
+        end_trial(&backups);
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), f12);
+        assert!(!trial_file(&backups).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_view_changed_since_the_start_is_refused() {
+        let root = std::env::temp_dir().join(format!("rp-fit-started-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.ini"), INI).unwrap();
+        let target = Target { title: "A".into(), table: root.join("a.vpx"), main_ini: root.join("main.ini") };
+        std::fs::write(&target.main_ini, "[Player]\nBGSet=1\n").unwrap();
+        let hour = std::time::Duration::from_secs(3600);
+        assert!(running_view(&target, SystemTime::now() - hour).unwrap_err().contains("Restart the table"));
+        assert!(!running_view(&target, SystemTime::now() + hour).unwrap_err().contains("Restart the table"));
+        assert!(supported(Path::new("x.VPX")) && !supported(Path::new("x.vpz")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

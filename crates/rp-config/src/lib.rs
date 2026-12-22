@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+pub mod view;
 pub mod vpx;
 
 /// Media extensions Popper accepts, in lookup order.

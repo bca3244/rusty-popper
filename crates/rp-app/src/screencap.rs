@@ -155,6 +155,14 @@ impl Capture {
         self.taken_at = Some(Instant::now());
     }
 
+    /// The playfield's place in the list, and whether its picture stands
+    /// upright (taller than wide) as the player sees it.
+    pub fn playfield(&self) -> Option<(usize, bool)> {
+        let n = self.screens.iter().position(|s| s.name == "Playfield")?;
+        let s = &self.screens[n];
+        Some((n, if s.turn % 180 == 0 { s.h > s.w } else { s.w > s.h }))
+    }
+
     /// Screen `n`'s latest picture.
     pub fn jpeg(&self, n: usize) -> Option<Vec<u8>> {
         self.jpegs.get(n)?.clone()
@@ -177,6 +185,14 @@ impl Capture {
         let jpeg = pic.crop(s.x - rect.0, s.y - rect.1, s.w, s.h, 1)?.turned(s.turn).jpeg_q(FULL_QUALITY)?;
         self.full_cache = Some((n, Instant::now(), jpeg.clone()));
         Some(jpeg)
+    }
+
+    /// Screen `n` at its full size as it is now: never a picture kept from
+    /// a moment ago.
+    pub fn full_now(&mut self, n: usize) -> Option<Vec<u8>> {
+        self.taken_at = None;
+        self.full_cache = None;
+        self.full(n)
     }
 
     /// Closes the capture once the page has stopped asking.
