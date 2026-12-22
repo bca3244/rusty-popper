@@ -2,6 +2,13 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.32] - 2026-12-22
+
+### Added
+- **Phone remote → Fit Table Edges** (VPX 10.9's own tables): take a picture of the running table, move one line to where the top of the screen should be and one to the bottom, and *Apply*. Rusty Popper works out the scale and vertical offset, saves them in that table's own settings file and shows them after *Restart Table*. An optional *Horizontal Stretch* widens or narrows the table.
+- *Shrink 10% & Restart* is for a table that already runs past the screen's edges: it starts 10% smaller for one run, so you can see what's beyond them. Your own view comes back when the table closes, unless you apply a new one.
+- Every *Apply* first keeps a copy of the table's settings file in `backups\table-views`, and *Undo Last Apply* steps back through them.
+
 ## [0.4.31] - 2026-12-21
 
 ### Added

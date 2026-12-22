@@ -443,6 +443,68 @@ impl App {
         Ok(())
     }
 
+    /// The phone remote's Restart Table (Fit Table Edges): closes the running
+    /// table as Exit does, and starts it again once the menu is back. With
+    /// `smaller` it starts 10% smaller, for that run only; the table on the
+    /// wheel can be started that way too.
+    pub(crate) fn restart_table_from_remote(&mut self, smaller: bool) -> Result<(), String> {
+        if self.pending_power.is_some() || self.exit_after_game {
+            return Err("The cabinet is closing".into());
+        }
+        if self.aside.is_some() {
+            return Err("A table is running".into());
+        }
+        let index = match (&self.playing, &self.gfx) {
+            (Some(p), _) => Some(p.index),
+            (None, Some(g)) if smaller => self.view.get(g.wheel.selected()).copied(),
+            _ => None,
+        };
+        let id = index.and_then(|i| self.lib.items[i].game_id()).ok_or("No game is running")?;
+        if smaller && self.fit_table(id).is_none() {
+            return Err("Only VPX 10.9 tables can be fitted".into());
+        }
+        // Already closing: just start it again after.
+        if self.playing.as_ref().is_some_and(|p| p.stop_pressed.is_none()) {
+            self.exit_game_from_remote()?;
+        }
+        self.restart_table = Some((id, Instant::now(), smaller));
+        Ok(())
+    }
+
+    /// The `.vpx` of VPX 10.9 table `id`, if its edges can be fitted.
+    fn fit_table(&self, id: i64) -> Option<std::path::PathBuf> {
+        self.lib.items.iter().find(|it| it.game_id() == Some(id)).and_then(|it| match &it.kind {
+            Kind::Game { game, emu } if emu.id == library::VPX_EMU_ID && crate::fit::supported(game.file_name.as_ref()) => Some(game.file_name.clone().into()),
+            _ => None,
+        })
+    }
+
+    /// Starts the table the phone asked to restart, once it has closed and
+    /// the menu has settled (its library re-read, nothing else on screen).
+    pub(crate) fn restart_table_when_closed(&mut self) {
+        let Some((id, at, smaller)) = self.restart_table else { return };
+        if at.elapsed() >= crate::RESTART_WITHIN || self.pending_power.is_some() || self.exit_after_game {
+            log::warn!("Phone remote: the table took too long to close; not starting it again");
+            self.restart_table = None;
+        } else if self.playing.is_none() && self.reload.is_none() && self.aside.is_none() {
+            self.restart_table = None;
+            let Some(index) = self.lib.items.iter().position(|it| it.game_id() == Some(id)) else { return };
+            let backups = crate::exe_dir().join("backups");
+            if let Some(table) = self.fit_table(id).filter(|_| smaller) {
+                if let Err(why) = crate::fit::start_trial(&backups, &table) {
+                    log::warn!("Fit Table Edges: {}: {why}", table.display());
+                    self.problem = Some((why.clone(), Instant::now()));
+                    self.notice = Some((why, Instant::now()));
+                    return;
+                }
+            }
+            self.launch(index);
+            if self.playing.is_none() {
+                crate::fit::end_trial(&backups);
+            }
+        }
+    }
+
     /// Why VPX 10.9 table `index` stopped, from `vpinball.log` since it was
     /// launched (`None` for other tables, or when it logged no error).
     fn vpx_failure(&self, index: usize, launched_at: &str, script_only: bool) -> Option<String> {
@@ -475,6 +537,8 @@ impl App {
     /// `take_focus`) the keyboard focus, even from another program.
     pub(crate) fn return_from_game(&mut self, el: &ActiveEventLoop, take_focus: bool) {
         self.playing = None;
+        // A table started smaller for this run gets its own view back.
+        crate::fit::end_trial(&crate::exe_dir().join("backups"));
         // Flippers held from the phone go up with the game.
         self.release_holds(true);
         self.waker.wake_on_frames(true);

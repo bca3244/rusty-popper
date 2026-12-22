@@ -18,6 +18,7 @@ mod assets;
 mod discover;
 mod dof;
 mod errscreen;
+mod fit;
 mod gameaudio;
 mod input;
 mod library;
@@ -78,6 +79,8 @@ const MIN_PLAY_SECS: u64 = 20;
 /// A VPX 10.9 table that stops sooner than this is checked for an error in
 /// its log (a script error usually ends it within seconds of loading).
 const QUICK_EXIT_SECS: u64 = 30;
+/// How long a table restarted from the phone has to close and start again.
+const RESTART_WITHIN: Duration = Duration::from_secs(60);
 /// How long the phone remote shows why the last table stopped.
 const PROBLEM_SECS: Duration = Duration::from_secs(120);
 /// How many entries Page Prior/Next move in a playlist that isn't alphabetical.
@@ -612,9 +615,12 @@ fn run() -> Result<()> {
         update_icon: settings.update.icon,
         remote_error: None,
         pending_power: None,
+        restart_table: None,
         remote_holds: Vec::new(),
         exit_after_game: false,
     };
+    // Left from a run cut short: a table still 10% smaller.
+    fit::end_trial(&exe_dir().join("backups"));
     if app.remote_cfg.enabled {
         // A copy this one replaces (a restart, an update) may still hold the port.
         let replacing = args.restarted > 0 || PROBATION_ACTIVE.load(Ordering::Relaxed);
@@ -1276,6 +1282,9 @@ struct App {
     /// A restart (`/r`) or shutdown (`/s`) from the phone, waiting for the
     /// game to close, and when it was asked for.
     pending_power: Option<(&'static str, Instant)>,
+    /// A table the phone asked to restart (its game id), when, and whether
+    /// it starts 10% smaller this once (Fit Table Edges).
+    restart_table: Option<(i64, Instant, bool)>,
     /// Flippers held down from the phone.
     remote_holds: Vec<PhoneHold>,
     /// Windows asked the menu to close during a game: the game is being

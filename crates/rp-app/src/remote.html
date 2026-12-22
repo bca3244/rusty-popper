@@ -69,6 +69,20 @@
   .group h2 a.dl[hidden] { display: none; }
   #live-warn { color: var(--dim); font-size: 14px; margin: 0 0 12px; }
   #live-note { color: var(--dim); font-size: 14px; text-align: center; }
+  /* Fit Table Edges: the picture's top and bottom ends, square together,
+     with a line on each and everything past the line darkened. */
+  #fit-title { font-size: 18px; font-weight: 650; margin: 0 0 4px; }
+  #fit-help { color: var(--dim); font-size: 14px; margin: 0 0 12px; }
+  .end { position: relative; overflow: hidden; background: #000; border-radius: 6px; margin: 12px 0 4px; aspect-ratio: 2 / 1; }
+  .end img { position: absolute; left: 0; width: 100%; height: auto; display: block; }
+  .end .cut { position: absolute; left: 0; right: 0; background: rgba(8,10,14,.72); }
+  #end-top .cut { top: 0; border-bottom: 2px solid var(--copper); }
+  #end-bottom .cut { bottom: 0; border-top: 2px solid var(--copper); }
+  .nudge { display: flex; align-items: center; gap: 8px; min-height: 48px; }
+  .nudge button { width: 44px; min-height: 40px; margin: 0; padding: 0; flex: none; }
+  .nudge output { min-width: 3.6em; text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
+  #fit-edit[hidden], #fit-restart[hidden], #fit-small[hidden], #fit-undo[hidden], #open-fit[hidden] { display: none; }
+  main.wide { max-width: 760px; }
   .meter { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: baseline; margin: 8px 0 10px; }
   .meter span { overflow-wrap: anywhere; }
   .meter output { color: var(--dim); font-variant-numeric: tabular-nums; text-align: right; }
@@ -219,6 +233,26 @@
     <div id="live-list"></div>
     <p id="live-note">Reading…</p>
   </section>
+  <section id="fit" hidden>
+    <button class="small back">‹ Back</button>
+    <div class="card">
+      <p id="fit-title"></p>
+      <p id="fit-help"></p>
+      <button id="fit-shot">Take Picture</button>
+      <div id="fit-edit" hidden>
+        <div class="end" id="end-top"><img alt="Top of the playfield screen"><div class="cut"></div></div>
+        <div class="nudge" data-for="fit-top"><button aria-label="Top edge up">−</button><input type="range" id="fit-top" aria-label="Top edge" min="-6" max="22" step="0.1"><button aria-label="Top edge down">+</button><output></output></div>
+        <div class="end" id="end-bottom"><img alt="Bottom of the playfield screen"><div class="cut"></div></div>
+        <div class="nudge" data-for="fit-bottom"><button aria-label="Bottom edge up">−</button><input type="range" id="fit-bottom" aria-label="Bottom edge" min="78" max="106" step="0.1"><button aria-label="Bottom edge down">+</button><output></output></div>
+        <h2>Horizontal Stretch</h2>
+        <div class="nudge" data-for="fit-stretch"><button aria-label="Narrower">−</button><input type="range" id="fit-stretch" aria-label="Horizontal stretch" min="80" max="120" step="0.5"><button aria-label="Wider">+</button><output></output></div>
+        <button id="fit-apply">Apply</button>
+      </div>
+      <button id="fit-restart" class="power" hidden>Restart Table</button>
+      <button id="fit-small" class="power" hidden></button>
+      <button id="fit-undo" hidden>Undo Last Apply</button>
+    </div>
+  </section>
   <section id="news" hidden>
     <button class="small back">‹ Back</button>
     <div id="news-list"></div>
@@ -228,6 +262,7 @@
     <button id="open-settings" hidden>Settings</button>
     <button id="open-perf">Performance &amp; Processes</button>
     <button id="open-live">Live Screens</button>
+    <button id="open-fit" hidden>Fit Table Edges</button>
     <button data-cmd="exit">Exit Rusty Popper</button>
     <button data-cmd="restart" class="power">Restart Cabinet</button>
     <button data-cmd="shutdown" class="power">Shut Down Cabinet</button>
@@ -306,6 +341,7 @@ function show(s) {
   $("table-buttons").hidden = s.state !== "playing";
   // On the wheel: the cabinet's Start and flipper buttons.
   $("menu-buttons").hidden = s.state !== "menu";
+  showFit(s);
   $("problem").hidden = !s.problem;
   $("problem").textContent = s.problem || "";
   if (s.settings && s.settings.style) { const first = !haveSettings; showSettings(s.settings); if (first) route(); }
@@ -372,19 +408,22 @@ function updateText(st) {
 // main view, so it can never leave the page. The "#/" keeps the address from
 // naming an element, which made Safari jump to it and fight the scroll reset.
 // #/procs (the old Pinball Processes page) now opens the merged page.
-const views = ["settings", "perf", "live", "news"];
+const views = ["settings", "perf", "live", "fit", "news"];
 function view() { const v = location.hash.replace(/^#\/?/, "").replace(/^procs$/, "perf"); return views.includes(v) ? v : ""; }
 function route() {
-  const v = view(), settings = v === "settings" && haveSettings, perf = v === "perf", live = v === "live", news = v === "news";
+  const v = view(), settings = v === "settings" && haveSettings, perf = v === "perf", live = v === "live", fit = v === "fit", news = v === "news";
   $("settings").hidden = !settings;
   $("perf").hidden = !perf;
   $("live").hidden = !live;
+  $("fit").hidden = !fit;
+  document.querySelector("main").classList.toggle("wide", fit);
   $("news").hidden = !news;
-  for (const id of ["game", "actions"]) $(id).hidden = settings || perf || live || news;
+  for (const id of ["game", "actions"]) $(id).hidden = settings || perf || live || fit || news;
   if (perf) pollPerf();
   placeButtons();
   pollLive(); // starts, or stops, the pictures
   if (news) loadNews();
+  if (fit) loadFit();
   window.scrollTo(0, 0);
 }
 const home = () => location.pathname + location.search;
@@ -415,6 +454,7 @@ $("open-settings").addEventListener("click", () => openView("settings"));
 $("open-perf").addEventListener("click", () => openView("perf"));
 $("open-live").addEventListener("click", () => openView("live"));
 $("open-news").addEventListener("click", () => openView("news"));
+$("open-fit").addEventListener("click", () => openView("fit"));
 
 // What's New: an update's notes (when one is on offer), then this version's
 // and the ones before, read once each time the page is opened. The notes are
@@ -651,6 +691,135 @@ async function showLive(l, gen) {
     } catch (e) { all = false; }
   }));
   if (all && gen === liveGen) liveSeq = l.seq;
+}
+// Fit Table Edges: a picture of the running VPX 10.9 table, a slider for each
+// end of the screen, and Apply, which saves the view that puts those lines on
+// the screen's edges. Marks are percentages down the picture; a little past
+// its ends is allowed (dark: the picture can't show what's there).
+const FIT_SPAN = 28.125; // percent of a 9:16 picture's length each end shows (half a square)
+let fitTable = "", fitState = "", fitId = 0, fitTrial = false, fitUrl = "", fitArmed = 0, fitBusy = false;
+const fitAsk = (path, args, post) => fetch(path + q + (q ? "&" : "?") + args, { method: post ? "POST" : "GET", cache: "no-store", headers: { "X-Rusty-Popper": "1" }, signal: within(20000) });
+function showFit(s) {
+  $("open-fit").hidden = !s.fit;
+  const table = s.fit && s.game ? s.game.title : "";
+  if (table === fitTable && s.state === fitState) return;
+  const other = table !== fitTable;
+  fitTable = table;
+  fitState = s.state;
+  // Another run of the table: the old picture no longer shows it.
+  if (other || s.state === "launching") clearFit();
+  fitButtons();
+  if (view() === "fit") loadFit();
+}
+function clearFit() {
+  fitId = 0;
+  fitTrial = false;
+  $("fit-edit").hidden = true;
+  $("fit-undo").hidden = true;
+}
+function fitButtons() {
+  const up = fitState === "playing";
+  $("fit-title").textContent = fitTable || "No VPX 10.9 table selected";
+  $("fit-help").textContent = fitId ? "Move each line to where the screen should end. The dark part is cut off. Apply saves it, and the table shows it after a restart." + (fitTrial ? " The lines start where your saved view ends. If you don't Apply, that view comes back when the table closes." : "")
+    : !fitTable ? "Pick a VPX 10.9 table on the wheel." : up ? "Take a picture once the table has loaded, then mark where the screen should end." : fitState === "menu" ? "Start this table first. If it already runs past the screen's edges, start it 10% smaller to see what's beyond them. That's for one run only." : "Wait for the table to load.";
+  $("fit-shot").disabled = !up || fitBusy;
+  $("fit-shot").textContent = fitId ? "Take New Picture" : "Take Picture";
+  $("fit-apply").disabled = fitBusy;
+  $("fit-undo").disabled = fitBusy;
+  $("fit-restart").hidden = !up || !fitTable;
+  // What's past the screen's edges can't be marked: a smaller run shows it.
+  $("fit-small").hidden = !fitTable || fitTrial || !(up || fitState === "menu");
+  if (!fitArmed) $("fit-small").textContent = smallLabel();
+}
+function fitDraw() {
+  const top = Number($("fit-top").value), bottom = Number($("fit-bottom").value), pct = (v) => v / FIT_SPAN * 100 + "%";
+  // Each end starts at its slider's own end, so line and thumb agree.
+  $("end-top").querySelector("img").style.top = pct(-$("fit-top").min);
+  $("end-top").querySelector(".cut").style.height = pct(top - $("fit-top").min);
+  $("end-bottom").querySelector("img").style.bottom = pct($("fit-bottom").max - 100);
+  $("end-bottom").querySelector(".cut").style.height = pct($("fit-bottom").max - bottom);
+  const out = (id, text) => { document.querySelector('[data-for="' + id + '"] output').textContent = text; };
+  out("fit-top", top.toFixed(1) + "%");
+  out("fit-bottom", (100 - bottom).toFixed(1) + "%");
+  out("fit-stretch", Number($("fit-stretch").value).toFixed(1) + "%");
+}
+async function fitShow(info) {
+  if (info.title !== fitTable) return;
+  $("fit-undo").hidden = !info.undo;
+  fitTrial = info.trial;
+  if (info.id && info.id !== fitId) {
+    const r = await fitAsk("/api/fit.jpg", "id=" + info.id);
+    if (!r.ok) throw new Error(await r.text());
+    const url = URL.createObjectURL(await r.blob());
+    for (const img of document.querySelectorAll(".end img")) img.src = url;
+    if (fitUrl) URL.revokeObjectURL(fitUrl);
+    fitUrl = url;
+    fitId = info.id;
+    $("fit-top").value = info.top;
+    $("fit-bottom").value = info.bottom;
+    $("fit-stretch").value = info.stretch;
+    $("fit-edit").hidden = false;
+    fitDraw();
+  }
+  fitButtons();
+}
+async function loadFit() {
+  fitButtons();
+  if (!fitTable) return;
+  try {
+    const r = await fitAsk("/api/fit", "");
+    if (r.ok) await fitShow(await r.json());
+  } catch (e) { say("Couldn't reach the cabinet.", true); }
+}
+// One request at a time, its button greyed out meanwhile.
+async function fitDo(path, args, wait, done) {
+  if (fitBusy) return;
+  fitBusy = true;
+  fitButtons();
+  say(wait);
+  try {
+    const r = await fitAsk(path, args, true);
+    if (r.ok) await done(await r.json());
+    else say(await r.text(), true);
+  } catch (e) { say(e instanceof TypeError || e.name === "TimeoutError" ? "Couldn't reach the cabinet." : e.message, true); }
+  fitBusy = false;
+  fitButtons();
+}
+const fitChanged = (c) => { say(c.message); $("fit-undo").hidden = !c.undo; };
+$("fit-shot").addEventListener("click", () => fitDo("/api/fit/shot", "", "Taking a picture…", async (i) => { await fitShow(i); say(""); }));
+$("fit-apply").addEventListener("click", () => fitDo("/api/fit/apply", "id=" + fitId + "&top=" + ($("fit-top").value / 100).toFixed(4) + "&bottom=" + ($("fit-bottom").value / 100).toFixed(4) + "&stretch=" + $("fit-stretch").value, "Saving…", fitChanged));
+$("fit-undo").addEventListener("click", () => fitDo("/api/fit/undo", "", "Undoing…", fitChanged));
+// Restarting ends the game being played, so it takes a second tap.
+let fitArmedBtn = null;
+const smallLabel = () => fitState === "menu" ? "Start 10% Smaller" : "Shrink 10% & Restart";
+const fitLabel = (b) => b.id === "fit-small" ? smallLabel() : "Restart Table";
+function fitDisarm() {
+  clearTimeout(fitArmed);
+  fitArmed = 0;
+  if (fitArmedBtn) { fitArmedBtn.classList.remove("armed"); fitArmedBtn.textContent = fitLabel(fitArmedBtn); }
+  fitArmedBtn = null;
+}
+for (const b of [$("fit-restart"), $("fit-small")]) b.addEventListener("click", async () => {
+  if (fitArmedBtn !== b) {
+    fitDisarm();
+    fitArmedBtn = b;
+    b.classList.add("armed");
+    b.textContent = "Tap Again to " + fitLabel(b);
+    fitArmed = setTimeout(fitDisarm, 4000);
+    return;
+  }
+  fitDisarm();
+  const small = b.id === "fit-small", first = fitState === "menu";
+  try {
+    const r = await fitAsk("/api/fit/restart", small ? "smaller=1" : "", true);
+    say(r.ok ? (first ? "The table is starting." : "The table is closing, then it starts again.") + " Take a picture once it has loaded." : await r.text(), !r.ok);
+  } catch (e) { say("Couldn't reach the cabinet.", true); }
+});
+for (const row of document.querySelectorAll(".nudge")) {
+  const input = $(row.dataset.for), [less, more] = row.querySelectorAll("button");
+  input.addEventListener("input", fitDraw);
+  less.addEventListener("click", () => { input.stepDown(); fitDraw(); });
+  more.addEventListener("click", () => { input.stepUp(); fitDraw(); });
 }
 // Meters are updated in place (so the bars glide); rebuilt only when the
 // list changes.

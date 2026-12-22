@@ -8,4 +8,5 @@ repository.workspace = true
 
 [dependencies]
 anyhow = "1.0.104"
+cfb = "0.17.0"
 serde_json = "1.0.157"

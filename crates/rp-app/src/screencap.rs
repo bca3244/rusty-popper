@@ -155,6 +155,14 @@ impl Capture {
         self.taken_at = Some(Instant::now());
     }
 
+    /// The playfield's place in the list, and whether its picture stands
+    /// upright (taller than wide) as the player sees it.
+    pub fn playfield(&self) -> Option<(usize, bool)> {
+        let n = self.screens.iter().position(|s| s.name == "Playfield")?;
+        let s = &self.screens[n];
+        Some((n, if s.turn % 180 == 0 { s.h > s.w } else { s.w > s.h }))
+    }
+
     /// Screen `n`'s latest picture.
     pub fn jpeg(&self, n: usize) -> Option<Vec<u8>> {
         self.jpegs.get(n)?.clone()

@@ -211,6 +211,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cfb"
+version = "0.17.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e248fafff4fe4ec504973c4f6789f29f1b5d5131f2999949abba8e661275d197"
+dependencies = [
+ "fnv",
+ "uuid",
+ "web-time",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1610,15 +1621,16 @@ dependencies = [
 
 [[package]]
 name = "rp-config"
-version = "0.4.31"
+version = "0.4.32"
 dependencies = [
  "anyhow",
+ "cfb",
  "serde_json",
 ]
 
 [[package]]
 name = "rp-db"
-version = "0.4.31"
+version = "0.4.32"
 dependencies = [
  "anyhow",
  "jiff",
@@ -1628,7 +1640,7 @@ dependencies = [
 
 [[package]]
 name = "rp-launch"
-version = "0.4.31"
+version = "0.4.32"
 dependencies = [
  "anyhow",
  "log",
@@ -1739,7 +1751,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rusty-popper"
-version = "0.4.31"
+version = "0.4.32"
 dependencies = [
  "anyhow",
  "femtovg",
@@ -2270,6 +2282,16 @@ name = "utf8-zero"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b8c0a043c9540bae7c578c88f91dda8bd82e59ae27c21baca69c8b191aaf5a6e"
+
+[[package]]
+name = "uuid"
+version = "1.29.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
+dependencies = [
+ "js-sys",
+ "wasm-bindgen",
+]
 
 [[package]]
 name = "vcpkg"
