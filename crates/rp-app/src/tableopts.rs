@@ -21,37 +21,32 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
-/// Each table's options as last read (or why they can't be), kept while the
+/// Each table's options as last read, kept while the
 /// script's file stays the same: the page asks each time it's opened, Next
 /// looks for a table that has some, and a table file is big. Not locked while
 /// a script is read, so a long list doesn't hold up the table being shown.
 #[derive(Default)]
-pub struct Cache(Mutex<HashMap<PathBuf, (Source, Parsed)>>);
-
-/// A table's options, or why its script can't be read.
-type Parsed = Result<Arc<Options>, String>;
+pub struct Cache(Mutex<HashMap<PathBuf, (Source, Arc<Options>)>>);
 
 /// The file a table's script came from, with that file's time and size.
 type Source = (PathBuf, Option<SystemTime>, u64);
 
 impl Cache {
-    pub fn read(&self, table: &Path) -> Parsed {
+    pub fn read(&self, table: &Path) -> Result<Arc<Options>, String> {
         let known = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let script = script_file(table).unwrap_or_else(|| table.to_path_buf());
         let meta = std::fs::metadata(&script).map_err(|e| format!("Couldn't read the table: {e}"))?;
         let source = (script, meta.modified().ok(), meta.len());
         if let Some((_, o)) = known().get(table).filter(|(s, _)| *s == source) {
-            return o.clone();
+            return Ok(o.clone());
         }
-        let options = table_options(table).map(Arc::new).map_err(|e| {
+        let options = Arc::new(table_options(table).map_err(|e| {
             log::warn!("Table Options: {}: {e:#}", table.display());
             e.to_string()
-        });
-        if let Ok(o) = &options {
-            log::info!("Table Options: {}: {} options, {} not readable", source.0.display(), o.list.len(), o.unread);
-        }
+        })?);
+        log::info!("Table Options: {}: {} options, {} not readable", source.0.display(), options.list.len(), options.unread);
         known().insert(table.to_path_buf(), (source, options.clone()));
-        options
+        Ok(options)
     }
 
     /// Whether Table Options has anything to show for a table: Next and
@@ -125,9 +120,10 @@ pub struct Stop {
 /// position `at` round to it again, without the table that is there.
 /// `stops` is in the wheel's order.
 pub fn step_order(stops: &[Stop], at: usize, next: bool) -> Vec<&Path> {
-    // (Nor another entry of that same table.)
+    // (Nor another entry of that same table. Of one listed twice, only the
+    // first counts: that's where the wheel goes for it.)
     let here = stops.iter().find(|s| s.at == at).map(|s| &s.table);
-    let (after, before): (Vec<&Stop>, Vec<&Stop>) = stops.iter().filter(|s| s.at != at && Some(&s.table) != here).partition(|s| s.at > at);
+    let (after, before): (Vec<&Stop>, Vec<&Stop>) = stops.iter().enumerate().filter(|(n, s)| s.at != at && Some(&s.table) != here && !stops[..*n].iter().any(|o| o.table == s.table)).map(|(_, s)| s).partition(|s| s.at > at);
     let order: Vec<&Path> = after.into_iter().chain(before).map(|s| s.table.as_path()).collect();
     if next { order } else { order.into_iter().rev().collect() }
 }
@@ -338,6 +334,10 @@ mod tests {
         // From something that isn't one of them, and with nowhere to go.
         assert_eq!((order(5, true), order(5, false)), ("8134".into(), "4318".into()));
         assert!(step_order(&stops[..1], 1, true).is_empty());
+        // A table listed twice doesn't send Next round in circles.
+        let twice = [(3, "a"), (5, "b"), (9, "c"), (10, "a"), (12, "d")].map(|(at, t)| Stop { at, title: String::new(), table: t.into() });
+        assert_eq!(step_order(&twice, 9, true), ["d", "a", "b"].map(Path::new));
+        assert_eq!(step_order(&twice, 3, true), ["b", "c", "d"].map(Path::new));
     }
 
     #[test]

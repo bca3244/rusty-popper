@@ -506,7 +506,8 @@ impl App {
         let find = |app: &Self| app.view.iter().position(|&i| app.lib.items[i].vpx_table().is_some_and(|t| crate::tableopts::number(&t) == table));
         let mut pos = find(self);
         // Attract mode was showing another playlist, and the phone with it.
-        if pos.is_none() && self.playlist != shown {
+        let there = |i: &usize| self.lib.items[*i].vpx_table().is_some_and(|t| crate::tableopts::number(&t) == table);
+        if pos.is_none() && self.playlist != shown && self.lib.view(shown).iter().any(there) {
             self.open_playlist(shown);
             pos = find(self);
         }

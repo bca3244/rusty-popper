@@ -980,7 +980,10 @@ const optsSame = (o, a, b) => Math.abs(a - b) < o.step / 100;
 const optsChanges = () => (optsList || []).filter((o) => !optsSame(o, o.now, o.value));
 function showOpts(s) {
   const table = s.fit && s.game ? s.game.title : "", key = s.table || "";
-  if (key === optsKey && table === optsTable && s.state === optsState) { optsAway = null; return; }
+  if (key === optsKey && table === optsTable && s.state === optsState) {
+    if (optsAway !== null) { optsAway = null; if (!optsBusy) optsNote(""); } // the wheel is back
+    return;
+  }
   const other = key !== optsKey;
   // The cabinet's wheel moved by itself (attract mode, someone at the
   // cabinet): changes being made here aren't dropped for that.

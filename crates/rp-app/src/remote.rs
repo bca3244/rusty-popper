@@ -285,6 +285,8 @@ struct Shared {
     fit: Mutex<Option<crate::fit::Shot>>,
     /// The options last read from each table's script.
     options: crate::tableopts::Cache,
+    /// Held while the picker's list is made: one request at a time does that.
+    listing: Mutex<()>,
     edited: Mutex<Option<Edited>>,
     /// Wakes the menu thread, so a command (a flipper) is carried out at
     /// once rather than at its next tick.
@@ -341,6 +343,7 @@ impl Remote {
             capture: Mutex::new(crate::screencap::Capture::default()),
             fit: Mutex::new(None),
             options: crate::tableopts::Cache::default(),
+            listing: Mutex::new(()),
             edited: Mutex::new(None),
             wake,
         });
@@ -1141,6 +1144,12 @@ fn options_tables(shared: &Shared) -> Response {
         some: bool,
     }
     let stops = shared.snapshot.lock().map(|s| s.tables.clone()).unwrap_or_default();
+    // The page asks again in a moment, and then most of it is known.
+    let _one = match shared.listing.try_lock() {
+        Ok(one) => one,
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return text(503, "Still reading the tables"),
+    };
     let mut list = Vec::with_capacity(stops.len());
     for s in stops.iter() {
         // The first time, this reads every table's script: not during a game.
