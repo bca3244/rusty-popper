@@ -16,33 +16,41 @@ use rp_config::options::{others_saved, script_file, table_options, Kind, Options
 use rp_config::view::edit_ini;
 use rp_config::vpx::Ini;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-/// The options read last, kept while the script's file stays the same (the
-/// page asks each time it's opened, and a table file is big).
+/// Each table's options as last read, kept while the script's file stays the
+/// same (the page asks each time it's opened, Next looks for a table that has
+/// some, and a table file is big).
 #[derive(Default)]
-pub struct Cache(Option<(Source, Arc<Options>)>);
+pub struct Cache(HashMap<PathBuf, (Source, Arc<Options>)>);
 
-/// A table, and the file its script came from, with that file's time and size.
-type Source = (PathBuf, PathBuf, Option<SystemTime>, u64);
+/// The file a table's script came from, with that file's time and size.
+type Source = (PathBuf, Option<SystemTime>, u64);
 
 impl Cache {
     pub fn read(&mut self, table: &Path) -> Result<Arc<Options>, String> {
         let script = script_file(table).unwrap_or_else(|| table.to_path_buf());
         let meta = std::fs::metadata(&script).map_err(|e| format!("Couldn't read the table: {e}"))?;
-        let source = (table.to_path_buf(), script, meta.modified().ok(), meta.len());
-        if let Some((_, o)) = self.0.as_ref().filter(|(s, _)| *s == source) {
+        let source = (script, meta.modified().ok(), meta.len());
+        if let Some((_, o)) = self.0.get(table).filter(|(s, _)| *s == source) {
             return Ok(o.clone());
         }
         let options = Arc::new(table_options(table).map_err(|e| {
             log::warn!("Table Options: {}: {e:#}", table.display());
             e.to_string()
         })?);
-        log::info!("Table Options: {}: {} options, {} not readable", source.1.display(), options.list.len(), options.unread);
-        self.0 = Some((source, options.clone()));
+        log::info!("Table Options: {}: {} options, {} not readable", source.0.display(), options.list.len(), options.unread);
+        self.0.insert(table.to_path_buf(), (source, options.clone()));
         Ok(options)
+    }
+
+    /// Whether Table Options has anything to show for a table: Next and
+    /// Previous pass over one that hasn't, or can't be read (that's logged).
+    pub fn has_options(&mut self, table: &Path) -> bool {
+        self.read(table).is_ok_and(|o| !o.list.is_empty())
     }
 }
 
@@ -96,6 +104,23 @@ struct Step {
 struct Pending {
     table: PathBuf,
     options: Vec<(String, String, String)>,
+}
+
+/// A VPX 10.9 table on the wheel, and its place there.
+#[derive(Debug, Clone)]
+pub struct Stop {
+    pub at: usize,
+    pub title: String,
+    pub table: PathBuf,
+}
+
+/// The tables to look at for Next (or Previous), nearest first: from wheel
+/// position `at` round to it again, without the table that is there.
+/// `stops` is in the wheel's order.
+pub fn step_order(stops: &[Stop], at: usize, next: bool) -> Vec<&Path> {
+    let (after, before): (Vec<&Stop>, Vec<&Stop>) = stops.iter().filter(|s| s.at != at).partition(|s| s.at > at);
+    let order: Vec<&Path> = after.into_iter().chain(before).map(|s| s.table.as_path()).collect();
+    if next { order } else { order.into_iter().rev().collect() }
 }
 
 /// The number that names `table` in the page's requests.
@@ -294,6 +319,16 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("T.vbs"), SCRIPT).unwrap();
         (root.join("T.vpx"), root.join("T.ini"), root.join("backups"))
+    }
+
+    #[test]
+    fn next_and_previous_go_round_the_wheel() {
+        let stops = [1, 3, 4, 8].map(|at| Stop { at, title: String::new(), table: PathBuf::from(at.to_string()) });
+        let order = |at, next| step_order(&stops, at, next).iter().map(|t| t.display().to_string()).collect::<String>();
+        assert_eq!((order(3, true), order(3, false)), ("481".into(), "184".into()));
+        // From something that isn't one of them, and with nowhere to go.
+        assert_eq!((order(5, true), order(5, false)), ("8134".into(), "4318".into()));
+        assert!(step_order(&stops[..1], 1, true).is_empty());
     }
 
     #[test]

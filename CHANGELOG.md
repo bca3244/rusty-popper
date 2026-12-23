@@ -4,7 +4,14 @@ All notable changes to Rusty Popper. Versions follow the GitHub [releases](https
 
 ## [0.4.37] - 2026-12-22
 
+### Added
+- **Phone remote → Table Options:** with no table running, **Previous** and **Next** go through the tables on the wheel that have options, and tapping the table's name lists them all, so you can jump straight to one. The cabinet's wheel follows along. Changes you haven't saved need a second tap to leave behind.
+- **Phone remote → Playfield Size & Position:** with no table running, the page offers **Start Table** and **Start 10% Smaller** for the table on the wheel, and the sliders appear once it's up.
+- **Phone remote:** after a change to the table being played, *Restart the table to see your changes* stays on the page until the table is restarted.
+- **Phone remote:** buttons that work on the first tap now show it: they dip and flash copper, then get a check mark once the cabinet has done it, or a red mark if it couldn't.
+
 ### Changed
+- **Phone remote:** *Settings* is now called **Rusty Popper Settings**, since tables have settings here too, and the main page's buttons are evenly spaced in three groups.
 - **Phone remote:** *Fit Table Edges* is now called **Playfield Size & Position**, which says what it changes: how much of the table shows, and how wide it is.
 
 ## [0.4.36] - 2026-12-22

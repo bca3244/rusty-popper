@@ -31,6 +31,16 @@
   button.power { border-color: #5a2a2a; }
   button.armed { background: var(--danger); border-color: var(--danger); color: #fff; }
   button:disabled { opacity: .5; }
+  /* A tap dips the button and flashes it copper; once the cabinet has
+     answered, a small badge says whether it worked (see mark). */
+  button { position: relative; }
+  button:active:not(:disabled) { transform: scale(.97); }
+  @keyframes tap { from { background: var(--copper); } }
+  button.tap { animation: tap .45s ease-out; }
+  button.done::after, button.bad::after { content: "✓"; position: absolute; top: -7px; right: -5px; width: 22px; height: 22px; border-radius: 50%; background: var(--copper); color: #1b1f27; font-size: 14px; font-weight: 700; line-height: 22px; text-align: center; }
+  button.bad { border-color: var(--danger); }
+  button.bad::after { content: "!"; background: var(--danger); color: #fff; }
+  button.done:disabled, button.bad:disabled { opacity: 1; }
   #msg { min-height: 1.4em; color: var(--dim); text-align: center; font-size: 14px; }
   #msg.err { color: #ff8a80; }
   h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .1em; color: var(--dim); margin: 14px 0 6px; font-weight: 600; }
@@ -55,14 +65,16 @@
   #update-status { color: var(--dim); font-size: 14px; }
   button.small { width: auto; min-height: 40px; padding: 0 16px; margin: 0; white-space: nowrap; }
   button.back { margin: 0 0 12px; }
-  #open-settings { margin-bottom: 14px; }
+  /* The main page's buttons: evenly spaced, with one wider gap between groups. */
+  #actions .set button { margin: 0; }
+  #actions .set { display: grid; gap: 10px; }
+  #actions .set + .set { margin-top: 26px; }
+  #actions .set[hidden], #actions button[hidden] { display: none; }
   /* A pinball program's row on the CPU card: name, share, Kill. */
   .meter.prog { grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; }
   button.kill { width: auto; min-height: 30px; margin: 0; padding: 0 12px; border-radius: 8px; font-size: 14px; border-color: #5a2a2a; background: transparent; color: #ff8a80; }
   button.kill.armed { background: var(--danger); border-color: var(--danger); color: #fff; }
   #kill-all { min-height: 44px; margin: 2px 0 12px; }
-  #open-perf { margin: -8px 0 6px; }
-  #open-live { margin: 0 0 14px; }
   /* Live Screens: one card per cabinet screen with its picture. */
   .shot { display: block; width: 100%; margin: 12px 0 8px; border-radius: 6px; background: #000; min-height: 40px; }
   .group h2 a.dl { float: right; color: var(--copper); font-weight: 600; letter-spacing: .04em; text-transform: none; text-decoration: none; font-size: 14px; }
@@ -81,7 +93,10 @@
   .nudge { display: flex; align-items: center; gap: 8px; min-height: 48px; }
   .nudge button { width: 44px; min-height: 40px; margin: 0; padding: 0; flex: none; }
   .nudge output { min-width: 3.6em; text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
-  #fit-edit[hidden], #fit-restart[hidden], #fit-small[hidden], #fit-undo[hidden], #open-fit[hidden] { display: none; }
+  #fit-edit[hidden], #fit-restart[hidden], #fit-start[hidden], #fit-small[hidden], #fit-undo[hidden] { display: none; }
+  /* Something was saved for the running table that only a restart shows. */
+  .due { margin: 12px 0 6px; padding: 10px 12px; border-radius: 10px; background: rgba(208,138,78,.14); border: 1px solid rgba(208,138,78,.45); color: var(--copper); font-size: 14px; text-align: center; }
+  .due[hidden] { display: none; }
   /* Table Options: a row per F12 option, and a bar that stays in reach. */
   #opts .row label { white-space: normal; overflow-wrap: anywhere; }
   #opts .row { padding: 6px 0; }
@@ -95,7 +110,10 @@
   #opts-bar { position: sticky; bottom: 0; background: var(--bg); padding: 6px 0 10px; border-top: 1px solid var(--line); }
   #opts-note { text-align: center; font-size: 14px; color: var(--dim); }
   #opts-note.err { color: #ff8a80; }
-  #opts [hidden], #open-opts[hidden] { display: none; }
+  #opts [hidden] { display: none; }
+  #opts-top { display: flex; gap: 8px; margin-bottom: 12px; }
+  #opts-top .back { margin: 0 auto 0 0; }
+  #opts #opts-pick:not([hidden]) { display: block; width: 100%; max-width: none; margin: 0 0 8px; font-size: 18px; font-weight: 650; }
   main.wide { max-width: 760px; }
   .meter { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: baseline; margin: 8px 0 10px; }
   .meter span { overflow-wrap: anywhere; }
@@ -147,6 +165,7 @@
     <div id="sub"></div>
     <dl id="facts"></dl>
     <div id="problem" hidden></div>
+    <p class="due" hidden>Restart the table to see your changes.</p>
     <div id="table-buttons" hidden>
       <h2>Table Buttons</h2>
       <div class="keys">
@@ -261,19 +280,27 @@
         <div class="nudge" data-for="fit-stretch"><button aria-label="Narrower">−</button><input type="range" id="fit-stretch" aria-label="Horizontal stretch" min="80" max="120" step="0.5"><button aria-label="Wider">+</button><output></output></div>
         <button id="fit-apply">Apply</button>
       </div>
+      <p class="due" hidden>Restart the table to see your changes.</p>
+      <button id="fit-start" hidden>Start Table</button>
       <button id="fit-restart" class="power" hidden>Restart Table</button>
       <button id="fit-small" class="power" hidden></button>
       <button id="fit-undo" hidden>Undo Last Apply</button>
     </div>
   </section>
   <section id="opts" hidden>
-    <button class="small back">‹ Back</button>
+    <div id="opts-top">
+      <button class="small back">‹ Back</button>
+      <button class="small" id="opts-prev" hidden>‹ Previous</button>
+      <button class="small" id="opts-next" hidden>Next ›</button>
+    </div>
     <p id="opts-title"></p>
+    <select id="opts-pick" aria-label="Table" hidden></select>
     <p id="opts-help"></p>
     <div class="card group" id="opts-list" hidden></div>
     <p id="opts-more" hidden>This table has more options than are listed here (DIP switches or ROM volume, say). Those are in its F12 menu.</p>
     <button id="opts-defaults" hidden>Set All to Defaults</button>
     <button id="opts-undo" hidden>Undo Last Save</button>
+    <p class="due" hidden>Restart the table to see your changes.</p>
     <button id="opts-restart" class="power" hidden>Restart Table</button>
     <div id="opts-bar">
       <div id="opts-note" role="status"></div>
@@ -286,14 +313,20 @@
     <p id="news-note"><a id="news-all" target="_blank" rel="noopener" hidden>Every version on GitHub</a></p>
   </section>
   <section class="card" id="actions">
-    <button id="open-settings" hidden>Settings</button>
-    <button id="open-perf">Performance &amp; Processes</button>
-    <button id="open-live">Live Screens</button>
-    <button id="open-fit" hidden>Playfield Size &amp; Position</button>
-    <button id="open-opts" hidden>Table Options</button>
-    <button data-cmd="exit">Exit Rusty Popper</button>
-    <button data-cmd="restart" class="power">Restart Cabinet</button>
-    <button data-cmd="shutdown" class="power">Shut Down Cabinet</button>
+    <div class="set">
+      <button id="open-settings" hidden>Rusty Popper Settings</button>
+      <button id="open-perf">Performance &amp; Processes</button>
+      <button id="open-live">Live Screens</button>
+    </div>
+    <div class="set" id="table-pages" hidden>
+      <button id="open-fit">Playfield Size &amp; Position</button>
+      <button id="open-opts">Table Options</button>
+    </div>
+    <div class="set">
+      <button data-cmd="exit">Exit Rusty Popper</button>
+      <button data-cmd="restart" class="power">Restart Cabinet</button>
+      <button data-cmd="shutdown" class="power">Shut Down Cabinet</button>
+    </div>
   </section>
   <div id="msg"></div>
 </main>
@@ -306,6 +339,25 @@ const $ = (id) => document.getElementById(id);
 const within = (ms) => AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined;
 const labels = { menu: "On the wheel", launching: "Launching", playing: "Playing", exiting: "Exiting", other: "A table is running" };
 let imageShown = -1, offline = false;
+// Every button shows that it was tapped (a flipper shows that it's held, and
+// one that wants a second tap turns red). Listening for touches is what
+// makes Safari show the dip.
+document.addEventListener("touchstart", () => {}, { passive: true });
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b || b.dataset.hold || b.classList.contains("armed")) return;
+  b.classList.remove("tap");
+  void b.offsetWidth; // so a quick second tap flashes again
+  b.classList.add("tap");
+});
+document.addEventListener("animationend", (e) => { if (e.animationName === "tap") e.target.classList.remove("tap"); });
+// What the cabinet made of it: a check mark, or a red "!", for a moment.
+function mark(b, ok, after) {
+  clearTimeout(b.markTimer);
+  b.classList.remove("done", "bad");
+  b.classList.add(ok ? "done" : "bad");
+  b.markTimer = setTimeout(() => { b.classList.remove("done", "bad"); if (after) after(); }, 1300);
+}
 // The cabinet's version when this page loaded: after an update it changes,
 // and the page reloads itself so new settings and buttons show up.
 let loadedVersion = null;
@@ -369,6 +421,8 @@ function show(s) {
   $("table-buttons").hidden = s.state !== "playing";
   // On the wheel: the cabinet's Start and flipper buttons.
   $("menu-buttons").hidden = s.state !== "menu";
+  $("table-pages").hidden = !s.fit;
+  for (const el of document.querySelectorAll(".due")) el.hidden = !s.restart_due;
   showFit(s);
   showOpts(s);
   $("problem").hidden = !s.problem;
@@ -439,8 +493,11 @@ function updateText(st) {
 // #/procs (the old Pinball Processes page) now opens the merged page.
 const views = ["settings", "perf", "live", "fit", "opts", "news"];
 function view() { const v = location.hash.replace(/^#\/?/, "").replace(/^procs$/, "perf"); return views.includes(v) ? v : ""; }
+let shownView = "";
 function route() {
   const v = view(), settings = v === "settings" && haveSettings, perf = v === "perf", live = v === "live", fit = v === "fit", opts = v === "opts", news = v === "news";
+  if (v !== shownView) say(""); // it was about the page just left
+  shownView = v;
   $("settings").hidden = !settings;
   $("perf").hidden = !perf;
   $("live").hidden = !live;
@@ -453,7 +510,7 @@ function route() {
   placeButtons();
   pollLive(); // starts, or stops, the pictures
   pollFit();
-  if (opts) loadOpts(); else optsList = null; // read afresh next time
+  if (opts) { optsPick = []; loadPick(); loadOpts(); } else optsList = null; // read afresh next time
   if (news) loadNews();
   window.scrollTo(0, 0);
 }
@@ -730,17 +787,18 @@ async function showLive(l, gen) {
 // the screen's edges. Marks are percentages down the picture; a little past
 // its ends is allowed (dark: the picture can't show what's there).
 const FIT_SPAN = 28.125; // percent of a 9:16 picture's length each end shows (half a square)
-let fitTable = "", fitState = "", fitId = 0, fitRun = 0, fitProblem = "", fitTimer = 0, fitGen = 0, fitHeld = null, fitTrial = false, fitStretch = 100, fitShown = 100, fitUrl = "", fitArmed = 0, fitBusy = false;
+let fitTable = "", fitKey = "", fitState = "", fitId = 0, fitRun = 0, fitProblem = "", fitTimer = 0, fitGen = 0, fitHeld = null, fitTrial = false, fitStretch = 100, fitShown = 100, fitUrl = "", fitArmed = 0, fitBusy = false;
 const fitAsk = (path, args, post) => fetch(path + q + (q ? "&" : "?") + args, { method: post ? "POST" : "GET", cache: "no-store", headers: { "X-Rusty-Popper": "1" }, signal: within(20000) });
 function showFit(s) {
-  $("open-fit").hidden = !s.fit;
-  const table = s.fit && s.game ? s.game.title : "";
-  if (table === fitTable && s.state === fitState) return;
-  const other = table !== fitTable;
+  const table = s.fit && s.game ? s.game.title : "", key = s.table || "";
+  if (key === fitKey && table === fitTable && s.state === fitState) return;
+  const other = key !== fitKey;
   fitTable = table;
+  fitKey = key;
   fitState = s.state;
-  // Another run of the table: the old picture no longer shows it.
-  if (other || s.state === "launching") clearFit();
+  fitDisarm();
+  // Only a running table is shown, and only as it is in this run.
+  if (other || s.state !== "playing") clearFit();
   fitProblem = "";
   fitButtons();
   pollFit();
@@ -755,12 +813,14 @@ function fitButtons() {
   const up = fitState === "playing";
   $("fit-title").textContent = fitTable || "No VPX 10.9 table selected";
   $("fit-help").textContent = fitProblem ? fitProblem : fitId ? "Move each line to where the screen should end. The dark part is cut off. Apply saves it, and the table shows it after a restart." + (fitTrial ? " The lines start where your saved view ends. If you don't Apply, that view comes back when the table closes." : "")
-    : !fitTable ? "Pick a VPX 10.9 table on the wheel." : up ? "Getting a picture of the table…" : fitState === "menu" ? "Start this table first. If it already runs past the screen's edges, start it 10% smaller to see what's beyond them. That's for one run only." : "Wait for the table to load.";
+    : !fitTable ? "Pick a VPX 10.9 table on the wheel." : up ? "Getting a picture of the table…" : fitState === "menu" ? "Start this table to see it here and set its size and position. If it already runs past the screen's edges, start it 10% smaller to see what's beyond them. That's for one run only." : "Wait for the table to load.";
   $("fit-apply").disabled = fitBusy;
   $("fit-undo").disabled = fitBusy;
   $("fit-restart").hidden = !up || !fitTable;
+  $("fit-start").hidden = fitState !== "menu" || !fitTable;
   // What's past the screen's edges can't be marked: a smaller run shows it.
   $("fit-small").hidden = !fitTable || fitTrial || !(up || fitState === "menu");
+  $("fit-small").classList.toggle("power", up); // ends the game being played
   if (!fitArmed) $("fit-small").textContent = smallLabel();
 }
 function fitDraw() {
@@ -816,10 +876,10 @@ async function pollFit() {
   if (view() !== "fit" || document.hidden) return;
   const started = Date.now(), up = fitState === "playing";
   fitButtons();
-  if (!fitTable) return; // the next status with a table starts it again
+  if (!fitTable || !up) return; // the next status with a running table starts it again
   if (fitHeld === null && !fitBusy) {
     try {
-      const r = await fitAsk(up ? "/api/fit/shot" : "/api/fit", "", up);
+      const r = await fitAsk("/api/fit/shot", "", true);
       if (gen !== fitGen) return;
       if (r.ok) { fitProblem = ""; await fitShow(await r.json(), gen); }
       else {
@@ -827,14 +887,13 @@ async function pollFit() {
         if (gen !== fitGen) return;
         // 410: lines on this run's picture would give the wrong view.
         if (r.status === 410) clearFit();
-        fitProblem = up && (r.status === 410 || !fitId) ? why : "";
+        fitProblem = r.status === 410 || !fitId ? why : "";
       }
     } catch (e) { if (gen === fitGen && !fitId) fitProblem = "Cabinet not reachable"; }
     if (gen !== fitGen) return;
     fitButtons();
   }
-  // On the wheel nothing changes by itself: only a running table is polled.
-  if (up) fitTimer = setTimeout(pollFit, Math.max(500, 5000 - (Date.now() - started)));
+  fitTimer = setTimeout(pollFit, Math.max(500, 5000 - (Date.now() - started)));
 }
 // While a finger is on a slider the picture holds still.
 const fitRelease = () => { fitHeld = null; };
@@ -844,22 +903,38 @@ for (const ev of ["pointerup", "pointercancel"]) window.addEventListener(ev, (e)
 window.addEventListener("blur", fitRelease);
 for (const ev of ["touchend", "touchcancel"]) window.addEventListener(ev, (e) => { if (!e.touches.length) fitRelease(); });
 // One request at a time, its button greyed out meanwhile.
-async function fitDo(path, args, wait, done) {
+async function fitDo(b, path, args, wait, done) {
   if (fitBusy) return;
+  let ok = false;
   fitBusy = true;
   fitButtons();
   say(wait);
   try {
     const r = await fitAsk(path, args, true);
-    if (r.ok) await done(await r.json());
+    if (r.ok) { done(await r.json()); ok = true; }
     else say(await r.text(), true);
-  } catch (e) { say(e instanceof TypeError || e.name === "TimeoutError" ? "Couldn't reach the cabinet." : e.message, true); }
+  } catch (e) { say("Couldn't reach the cabinet.", true); }
+  mark(b, ok);
   fitBusy = false;
   fitButtons();
 }
-const fitChanged = (c) => { say(c.message); $("fit-undo").hidden = !c.undo; };
-$("fit-apply").addEventListener("click", () => fitDo("/api/fit/apply", "run=" + fitRun + "&top=" + ($("fit-top").value / 100).toFixed(4) + "&bottom=" + ($("fit-bottom").value / 100).toFixed(4) + "&stretch=" + fitStretch, "Saving…", fitChanged));
-$("fit-undo").addEventListener("click", () => fitDo("/api/fit/undo", "", "Undoing…", fitChanged));
+const fitChanged = (c) => { say(c.message); $("fit-undo").hidden = !c.undo; poll1(); };
+$("fit-apply").addEventListener("click", () => fitDo($("fit-apply"), "/api/fit/apply", "run=" + fitRun + "&top=" + ($("fit-top").value / 100).toFixed(4) + "&bottom=" + ($("fit-bottom").value / 100).toFixed(4) + "&stretch=" + fitStretch, "Saving…", fitChanged));
+$("fit-undo").addEventListener("click", () => fitDo($("fit-undo"), "/api/fit/undo", "", "Undoing…", fitChanged));
+// Starting one from the wheel is a single tap.
+async function fitStart(b, smaller) {
+  b.disabled = true;
+  let ok = false;
+  try {
+    const r = await fitAsk("/api/fit/start", "table=" + fitKey + (smaller ? "&smaller=1" : ""), true);
+    ok = r.ok;
+    say(ok ? "The table is starting. Its picture shows up here by itself." : await r.text(), !ok);
+  } catch (e) { say("Couldn't reach the cabinet.", true); }
+  b.disabled = false;
+  mark(b, ok);
+  poll1();
+}
+$("fit-start").addEventListener("click", () => fitStart($("fit-start"), false));
 // Restarting ends the game being played, so it takes a second tap.
 let fitArmedBtn = null;
 const smallLabel = () => fitState === "menu" ? "Start 10% Smaller" : "Shrink 10% & Restart";
@@ -871,6 +946,7 @@ function fitDisarm() {
   fitArmedBtn = null;
 }
 for (const b of [$("fit-restart"), $("fit-small")]) b.addEventListener("click", async () => {
+  if (fitState === "menu") { fitStart(b, true); return; }
   if (fitArmedBtn !== b) {
     fitDisarm();
     fitArmedBtn = b;
@@ -880,11 +956,12 @@ for (const b of [$("fit-restart"), $("fit-small")]) b.addEventListener("click", 
     return;
   }
   fitDisarm();
-  const small = b.id === "fit-small", first = fitState === "menu";
+  const small = b.id === "fit-small";
   try {
     const r = await fitAsk("/api/fit/restart", small ? "smaller=1" : "", true);
-    say(r.ok ? (first ? "The table is starting." : "The table is closing, then it starts again.") + " Its picture shows up here by itself." : await r.text(), !r.ok);
-  } catch (e) { say("Couldn't reach the cabinet.", true); }
+    say(r.ok ? "The table is closing, then it starts again. Its picture shows up here by itself." : await r.text(), !r.ok);
+    mark(b, r.ok);
+  } catch (e) { say("Couldn't reach the cabinet.", true); mark(b, false); }
 });
 for (const row of document.querySelectorAll(".nudge")) {
   const input = $(row.dataset.for), [less, more] = row.querySelectorAll("button");
@@ -897,18 +974,19 @@ for (const row of document.querySelectorAll(".nudge")) {
 }
 // Table Options: what the table's script offers in VPX's F12 menu, with the
 // values saved for it. Changes are kept here until Save.
-let optsTable = "", optsState = "", optsList = null, optsId = "", optsGen = 0, optsBusy = false, optsArmed = 0;
+let optsTable = "", optsKey = "", optsState = "", optsList = null, optsId = "", optsGen = 0, optsBusy = false, optsArmed = 0;
 const optsNote = (text, err) => { $("opts-note").textContent = text; $("opts-note").className = err ? "err" : ""; };
 const optsSame = (o, a, b) => Math.abs(a - b) < o.step / 100;
 const optsChanges = () => (optsList || []).filter((o) => !optsSame(o, o.now, o.value));
 function showOpts(s) {
-  $("open-opts").hidden = !s.fit;
-  const table = s.fit && s.game ? s.game.title : "";
-  if (table === optsTable && s.state === optsState) return;
-  const other = table !== optsTable;
+  const table = s.fit && s.game ? s.game.title : "", key = s.table || "";
+  if (key === optsKey && table === optsTable && s.state === optsState) return;
+  const other = key !== optsKey;
   optsTable = table;
+  optsKey = key;
   optsState = s.state;
-  if (other) { optsList = null; optsNote(""); }
+  if (other) { optsList = null; optsStay(); optsNote(""); }
+  loadPick();
   // The table may have saved its own meanwhile: read again, but not over
   // changes still being made here.
   if (view() === "opts" && !optsChanges().length) loadOpts(); else optsButtons();
@@ -922,7 +1000,7 @@ async function loadOpts(saved) {
     const r = await fitAsk("/api/options", "", false);
     const got = r.ok ? await r.json() : null, why = r.ok ? "" : await r.text();
     if (gen !== optsGen) return;
-    if (got && got.title !== optsTable) return; // the next status reads again
+    if (got && got.table !== optsKey) return; // the next status reads again
     // Changed here while it was read: that isn't thrown away.
     if (got && !saved && optsChanges().length) { optsButtons(); return; }
     if (got) {
@@ -939,17 +1017,25 @@ async function loadOpts(saved) {
 }
 function optsButtons() {
   const n = optsChanges().length, some = !!(optsList && optsList.length), up = optsState === "playing";
+  const picking = optsPick.length > 0 && optsState === "menu";
+  $("opts-title").hidden = picking && !!optsKey;
+  $("opts-pick").hidden = !picking;
+  $("opts-prev").hidden = $("opts-next").hidden = !picking;
+  for (const id of ["opts-prev", "opts-next", "opts-pick"]) $(id).disabled = optsBusy || optsMoving;
   $("opts-title").textContent = optsTable || "No VPX 10.9 table selected";
   $("opts-help").textContent = !optsTable ? "Pick a VPX 10.9 table on the wheel." : !optsList ? "Reading the table's options…"
     : !some ? "This table's script has no options of its own." : "The options in this table's F12 menu. " + (up ? "Saved changes show after a restart." : "Saved changes show when the table starts.");
   $("opts-list").hidden = !some;
   if (!optsList) $("opts-more").hidden = true;
-  $("opts-save").hidden = !n;
-  $("opts-save").textContent = "Save " + (n === 1 ? "1 Change" : n + " Changes");
+  // Just saved: it stays a moment, with its check mark.
+  const saved = !n && $("opts-save").classList.contains("done");
+  $("opts-save").hidden = !n && !saved;
+  $("opts-save").textContent = saved ? "Saved" : "Save " + (n === 1 ? "1 Change" : n + " Changes");
   $("opts-defaults").hidden = !some || optsList.every((o) => optsSame(o, o.now, o.default));
   $("opts-undo").hidden = !optsList || !$("opts-undo").dataset.undo;
   $("opts-restart").hidden = !up || !optsTable;
   for (const id of ["opts-save", "opts-undo", "opts-defaults"]) $(id).disabled = optsBusy;
+  if (saved) $("opts-save").disabled = true;
   // Held still while a save is on its way.
   for (const el of $("opts-list").querySelectorAll("input, select, button")) el.disabled = optsBusy;
 }
@@ -1007,7 +1093,60 @@ function optsDraw() {
   });
   $("opts-list").replaceChildren(...rows);
 }
-async function optsDo(path, args, wait) {
+// On the wheel, the table's name is a list of the tables there, with Previous
+// and Next beside Back: each turns the cabinet's wheel too, so the page and
+// the cabinet stay on the same table. Those without options are passed over.
+let optsPick = [], pickGen = 0, optsMoving = false, optsLeave = "", optsLeaveTimer = 0;
+async function loadPick() {
+  const gen = ++pickGen;
+  if (view() !== "opts" || optsState !== "menu") return;
+  if (!optsPick.length || (optsKey && !optsPick.some((t) => t.table === optsKey))) {
+    try {
+      const r = await fitAsk("/api/options/tables", "", false);
+      const got = r.ok ? await r.json() : [];
+      if (gen !== pickGen) return;
+      optsPick = got;
+      const none = new Option("Pick a table", "");
+      none.hidden = none.disabled = true;
+      $("opts-pick").replaceChildren(none, ...got.map((t) => { const o = new Option(t.title + (t.some ? "" : " (no options)"), t.table); o.disabled = !t.some; return o; }));
+    } catch (e) { return; } // Previous and Next just don't show
+  }
+  $("opts-pick").value = optsKey;
+  optsButtons();
+}
+// Leaving a table with unsaved changes takes a second go.
+function optsStay() { clearTimeout(optsLeaveTimer); optsLeave = ""; }
+async function optsGo(path, args, name, b) {
+  if (optsMoving || optsBusy) return;
+  const n = optsChanges().length, from = optsKey;
+  if (n && optsLeave !== args) {
+    optsStay();
+    optsLeave = args;
+    optsLeaveTimer = setTimeout(() => { optsStay(); optsNote(""); }, 6000);
+    optsNote((n === 1 ? "1 change isn't" : n + " changes aren't") + " saved. " + name + " again to leave without saving.", true);
+    $("opts-pick").value = optsKey;
+    return;
+  }
+  optsStay();
+  optsMoving = true;
+  optsButtons();
+  let ok = false;
+  try {
+    const r = await fitAsk(path, args, true);
+    ok = r.ok;
+    if (!ok) optsNote(await r.text(), true);
+  } catch (e) { optsNote("Couldn't reach the cabinet.", true); }
+  if (b) mark(b, ok);
+  // The wheel takes a moment to get there.
+  for (let i = 0; ok && i < 12 && optsKey === from; i++) { await poll1(); if (optsKey === from) await new Promise((f) => setTimeout(f, 200)); }
+  optsMoving = false;
+  $("opts-pick").value = optsKey;
+  optsButtons();
+}
+$("opts-prev").addEventListener("click", () => optsGo("/api/options/step", "dir=prev", "Tap Previous", $("opts-prev")));
+$("opts-next").addEventListener("click", () => optsGo("/api/options/step", "dir=next", "Tap Next", $("opts-next")));
+$("opts-pick").addEventListener("change", () => optsGo("/api/options/show", "table=" + $("opts-pick").value, "Pick it"));
+async function optsDo(b, path, args, wait) {
   if (optsBusy) return;
   optsBusy = true;
   optsButtons();
@@ -1019,10 +1158,11 @@ async function optsDo(path, args, wait) {
     optsNote(r.ok ? (await r.json()).message : await r.text(), !r.ok);
   } catch (e) { optsNote("Couldn't reach the cabinet.", true); }
   optsBusy = false;
-  if (done) await loadOpts(true); else optsButtons();
+  mark(b, done, optsButtons);
+  if (done) { poll1(); await loadOpts(true); } else optsButtons();
 }
-$("opts-save").addEventListener("click", () => optsDo("/api/options/save", optsChanges().map((o) => "&o." + o.key + "=" + Number(o.now.toFixed(6))).join(""), "Saving…"));
-$("opts-undo").addEventListener("click", () => optsDo("/api/options/undo", "", "Undoing…"));
+$("opts-save").addEventListener("click", () => optsDo($("opts-save"), "/api/options/save", optsChanges().map((o) => "&o." + o.key + "=" + Number(o.now.toFixed(6))).join(""), "Saving…"));
+$("opts-undo").addEventListener("click", () => optsDo($("opts-undo"), "/api/options/undo", "", "Undoing…"));
 $("opts-defaults").addEventListener("click", () => {
   for (const o of optsList) { o.now = o.default; o.show(); }
   optsButtons();
@@ -1045,7 +1185,8 @@ $("opts-restart").addEventListener("click", async () => {
   try {
     const r = await fitAsk("/api/fit/restart", "", true);
     optsNote(r.ok ? "The table is closing, then it starts again." : await r.text(), !r.ok);
-  } catch (e) { optsNote("Couldn't reach the cabinet.", true); }
+    mark($("opts-restart"), r.ok);
+  } catch (e) { optsNote("Couldn't reach the cabinet.", true); mark($("opts-restart"), false); }
 });
 // Meters are updated in place (so the bars glide); rebuilt only when the
 // list changes.
@@ -1117,9 +1258,10 @@ async function setting(key, value) {
   touched[key] = Date.now();
   try {
     const r = await fetch("/api/set" + q + (q ? "&" : "?") + "key=" + key + "&value=" + value, { method: "POST", headers: { "X-Rusty-Popper": "1" } });
-    if (!r.ok) say(await r.text(), true);
-    else say("");
+    if (r.ok) say(""); else say(await r.text(), true);
+    return r.ok;
   } catch (e) { say("Couldn't reach the cabinet.", true); }
+  return false;
 }
 for (const el of document.querySelectorAll("[data-key]")) {
   const k = el.dataset.key;
@@ -1134,14 +1276,14 @@ for (const el of document.querySelectorAll("[data-key]")) {
 }
 // A style or a reset changes the other layout controls: show the new values at once.
 const LAYOUT_KEYS = ["size", "position", "side_wheels", "spacing", "arc"];
-function layoutReset(key, value) { for (const k of LAYOUT_KEYS) delete touched[k]; setting(key, value).then(poll1); }
-$("layout-reset").addEventListener("click", () => { $("layout-reset").disabled = true; layoutReset("layout_reset", "1"); });
+function layoutReset(key, value) { for (const k of LAYOUT_KEYS) delete touched[k]; return setting(key, value).then((ok) => { poll1(); return ok; }); }
+$("layout-reset").addEventListener("click", () => { $("layout-reset").disabled = true; layoutReset("layout_reset", "1").then((ok) => mark($("layout-reset"), ok)); });
 $("style").addEventListener("change", () => layoutReset("style", $("style").value));
 $("update").addEventListener("click", () => {
   const install = $("update").dataset.action === "install";
   if (!install) { checkedAt = Date.now(); $("update-status").textContent = "Checking for Updates…"; setTimeout(poll1, 1600); }
   if (install) say("Downloading the update. Rusty Popper restarts into it when no game is running.");
-  setting("update", install ? "install" : "check");
+  setting("update", install ? "install" : "check").then((ok) => mark($("update"), ok));
 });
 
 // One extra status read (e.g. to show a check's result without waiting for the next poll).
@@ -1224,7 +1366,8 @@ for (const b of document.querySelectorAll("button[data-press]")) {
       const r = await fetch("/api/press" + q + (q ? "&" : "?") + "button=" + b.dataset.press, { method: "POST", headers: { "X-Rusty-Popper": "1" } });
       if (r.ok) say(exit ? "Exit pressed: the table is closing." : b.textContent + " pressed.");
       else say(await r.text(), true);
-    } catch (e) { say("Couldn't reach the cabinet.", true); }
+      mark(b, r.ok);
+    } catch (e) { say("Couldn't reach the cabinet.", true); mark(b, false); }
     setTimeout(() => { b.disabled = false; }, b.dataset.press === "launch" ? 1200 : 300);
   });
 }
@@ -1235,7 +1378,8 @@ for (const b of document.querySelectorAll("button[data-menu]")) {
       const r = await fetch("/api/menu" + q + (q ? "&" : "?") + "button=" + b.dataset.menu, { method: "POST", headers: { "X-Rusty-Popper": "1" } });
       if (r.ok) say("");
       else say(await r.text(), true);
-    } catch (e) { say("Couldn't reach the cabinet.", true); }
+      mark(b, r.ok);
+    } catch (e) { say("Couldn't reach the cabinet.", true); mark(b, false); }
   });
 }
 // Flippers in a game: down while a finger is on the button, said again

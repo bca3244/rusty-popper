@@ -466,8 +466,7 @@ impl App {
 
     /// The phone remote's Restart Table (Playfield Size & Position): closes the running
     /// table as Exit does, and starts it again once the menu is back. With
-    /// `smaller` it starts 10% smaller, for that run only; the table on the
-    /// wheel can be started that way too.
+    /// `smaller` it starts 10% smaller, for that run only.
     pub(crate) fn restart_table_from_remote(&mut self, smaller: bool) -> Result<(), String> {
         if self.pending_power.is_some() || self.exit_after_game {
             return Err("The cabinet is closing".into());
@@ -475,12 +474,7 @@ impl App {
         if self.aside.is_some() {
             return Err("A table is running".into());
         }
-        let index = match (&self.playing, &self.gfx) {
-            (Some(p), _) => Some(p.index),
-            (None, Some(g)) if smaller => self.view.get(g.wheel.selected()).copied(),
-            _ => None,
-        };
-        let id = index.and_then(|i| self.lib.items[i].game_id()).ok_or("No game is running")?;
+        let id = self.playing.as_ref().and_then(|p| self.lib.items[p.index].game_id()).ok_or("No game is running")?;
         if smaller && self.fit_table(id).is_none() {
             return Err("Only VPX 10.9 tables can be fitted".into());
         }
@@ -494,10 +488,44 @@ impl App {
 
     /// The `.vpx` of VPX 10.9 table `id`, if its edges can be fitted.
     fn fit_table(&self, id: i64) -> Option<std::path::PathBuf> {
-        self.lib.items.iter().find(|it| it.game_id() == Some(id)).and_then(|it| match &it.kind {
-            Kind::Game { game, emu } if emu.id == library::VPX_EMU_ID && crate::fit::supported(game.file_name.as_ref()) => Some(game.file_name.clone().into()),
-            _ => None,
-        })
+        self.lib.items.iter().find(|it| it.game_id() == Some(id)).and_then(|it| it.vpx_table())
+    }
+
+    /// Turns the wheel to the VPX 10.9 table the phone names by its number,
+    /// leaving attract mode; returns which item it is.
+    pub(crate) fn show_table(&mut self, table: &str) -> Result<usize, String> {
+        if self.menu.is_some() {
+            return Err("A menu is open on the cabinet. Close it first".into());
+        }
+        self.last_input = Instant::now();
+        if self.attract_on {
+            self.end_attract();
+        }
+        self.close_card();
+        let pos = self.view.iter().position(|&i| self.lib.items[i].vpx_table().is_some_and(|t| crate::tableopts::number(&t) == table));
+        let (Some(pos), Some(g)) = (pos, self.gfx.as_mut()) else { return Err("That table isn't on the cabinet's wheel now".into()) };
+        let steps = library::shortest_steps(g.wheel.selected(), pos, self.view.len());
+        if steps != 0 {
+            g.wheel.step(steps);
+            self.sounds.play(sfx::Sfx::Move(steps.signum()));
+        }
+        Ok(self.view[pos])
+    }
+
+    /// The phone remote's Start Table: the one its page shows, 10% smaller
+    /// for this run if so asked.
+    pub(crate) fn start_table_from_remote(&mut self, table: &str, smaller: bool) -> Result<(), String> {
+        if self.pending_power.is_some() || self.exit_after_game {
+            return Err("The cabinet is closing".into());
+        }
+        let index = self.show_table(table)?;
+        if smaller {
+            self.restart_table = self.lib.items[index].game_id().map(|id| (id, Instant::now(), true));
+        } else {
+            self.sounds.play(sfx::Sfx::Launch);
+            self.launch(index);
+        }
+        Ok(())
     }
 
     /// Starts the table the phone asked to restart, once it has closed and
