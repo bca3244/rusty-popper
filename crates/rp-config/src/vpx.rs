@@ -72,6 +72,18 @@ pub fn ini_candidates(root: Option<&Path>) -> Vec<PathBuf> {
     out
 }
 
+/// VPX 10.8's settings: next to the exe, or `%APPDATA%\VPinballX\VPinballX.ini`.
+/// An old one can be left at either place; VPX writes the one it uses each
+/// time it closes, so that's the newest.
+pub fn ini_v10_8(root: &Path) -> Option<PathBuf> {
+    let app = std::env::var_os("APPDATA").map(|app| Path::new(&app).join("VPinballX"));
+    newest([Some(root.to_path_buf()), app].into_iter().flatten().map(|d| d.join("VPinballX.ini")))
+}
+
+fn newest(files: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {
+    files.filter_map(|p| Some((std::fs::metadata(&p).ok().filter(|m| m.is_file())?.modified().ok()?, p))).max_by_key(|(t, _)| *t).map(|(_, p)| p)
+}
+
 /// What a button or key is bound to in VPX's `[Input]` section.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Bind {

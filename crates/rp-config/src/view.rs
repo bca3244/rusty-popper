@@ -1,4 +1,4 @@
-//! VPX 10.9's cabinet view of a table ("Window" mode): where a point of the
+//! VPX's cabinet view (10.8 and 10.9) of a table ("Window" mode): where a point of the
 //! table lands on the playfield screen, and which scale and vertical offset
 //! put two chosen lines on the screen's top and bottom edges.
 //!
@@ -8,6 +8,7 @@
 //! up-and-down direction along the table's middle is needed, so it is worked
 //! out in one plane: `y` runs down the table, `z` up from the playfield.
 
+use crate::options::Format;
 use crate::vpx::Ini;
 use anyhow::{bail, Context, Result};
 use std::path::Path;
@@ -16,9 +17,14 @@ use std::path::Path;
 const CM: f64 = 50.0 / (2.54 * 1.0625);
 /// The section of a table's `.ini` that holds its saved view.
 pub const VIEW_SECTION: &str = "TableOverride";
-/// What VPX itself accepts for the scales and the vertical offset.
-const SCALE_RANGE: (f64, f64) = (0.5, 1.5);
-const VOFS_RANGE: (f64, f64) = (-20.0, 50.0);
+/// What the scales and the vertical offset may be: VPX 10.9 takes nothing
+/// else. 10.8 takes anything, so there it's what still makes sense.
+pub fn limits(format: Format) -> ((f64, f64), (f64, f64)) {
+    match format {
+        Format::V10_8 => ((0.2, 4.0), (-100.0, 100.0)),
+        Format::V10_9 => ((0.5, 1.5), (-20.0, 50.0)),
+    }
+}
 /// How high the parts at the very top of the screen are taken to be, as a
 /// share of the window's height there: a picture can't tell, and what shows
 /// there is mostly the back wall and ramps, not the playfield. A second
@@ -44,6 +50,8 @@ pub struct CabView {
     /// The player's eyes from the screen's near edge, in centimetres.
     pub player_y: f64,
     pub player_z: f64,
+    /// Whose projection it is.
+    pub format: Format,
 }
 
 /// One plane of the projection, ready to use.
@@ -64,8 +72,10 @@ impl CabView {
     fn plane(&self) -> Plane {
         let (h, wt, wb) = (self.bottom, self.window_top, self.window_bottom);
         // How much bigger the table is than the screen, end to end.
-        let slope = (wt - wb).atan2(h - self.top);
-        let r2v = ((h - self.top) / CM / slope.cos()) / self.screen;
+        // 10.8 takes every table to start at 0 here.
+        let long = if self.format == Format::V10_8 { h } else { h - self.top };
+        let slope = (wt - wb).atan2(long);
+        let r2v = (long / CM / slope.cos()) / self.screen;
         let inc = (wt - wb).atan2(h);
         // The eyes, turned from the room's axes to the playfield's.
         let a = inc - self.inclination.to_radians();
@@ -137,18 +147,19 @@ impl CabView {
         }
         let v = with_scale(0.5 * (lo + hi));
         let within = |x: f64, r: (f64, f64)| x.is_finite() && x >= r.0 && x <= r.1;
-        if !within(v.scale_y, SCALE_RANGE) || !within(v.scale_x, SCALE_RANGE) {
-            bail!("That needs a scale of {:.2} x {:.2}, and VPX only takes 0.5 to 1.5", v.scale_x, v.scale_y);
+        let (scale, offset) = limits(self.format);
+        if !within(v.scale_y, scale) || !within(v.scale_x, scale) {
+            bail!("That needs a scale of {:.2} x {:.2}, and it can only be {} to {}", v.scale_x, v.scale_y, scale.0, scale.1);
         }
-        if !within(v.vofs, VOFS_RANGE) {
-            bail!("That needs a vertical offset of {:.1} cm, and VPX only takes -20 to 50", v.vofs);
+        if !within(v.vofs, offset) {
+            bail!("That needs a vertical offset of {:.1} cm, and it can only be {} to {}", v.vofs, offset.0, offset.1);
         }
         Ok(v)
     }
 
     /// The view `table` (a `.vpx`) starts with, from its own settings file
     /// over VPX's (`main`). Says in plain words why when it can't be fitted.
-    pub fn read(table: &Path, table_ini: &Ini, main: &Ini) -> Result<CabView> {
+    pub fn read(table: &Path, format: Format, table_ini: &Ini, main: &Ini) -> Result<CabView> {
         let get = |section: &str, key: &str| table_ini.get(section, key).or_else(|| main.get(section, key));
         let num = |section: &str, key: &str, default: f64| -> Result<f64> {
             match get(section, key) {
@@ -159,7 +170,7 @@ impl CabView {
         if num("Player", "BGSet", 0.0)? != 1.0 {
             bail!("VPX isn't set to its Cabinet view (F12, View Mode)");
         }
-        if num("Player", "CabinetAutofitMode", 0.0)? != 0.0 {
+        if format == Format::V10_9 && num("Player", "CabinetAutofitMode", 0.0)? != 0.0 {
             bail!("VPX's Cabinet Autofit is on, which replaces each table's own view. Turn it off first");
         }
         let own = |key: &str| table_ini.get(VIEW_SECTION, key).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite());
@@ -181,12 +192,17 @@ impl CabView {
             vofs,
             window_top,
             window_bottom,
-            screen: num("Player", "ScreenWidth", 95.89)?,
+            // (10.8 has no size of its own to go by.)
+            screen: num("Player", "ScreenWidth", if format == Format::V10_8 { 0.0 } else { 95.89 })?,
             inclination: num("Player", "ScreenInclination", 0.0)?,
-            player_y: num("Player", "ScreenPlayerY", -10.0)?,
+            player_y: num("Player", "ScreenPlayerY", if format == Format::V10_8 { 0.0 } else { -10.0 })?,
             player_z: num("Player", "ScreenPlayerZ", 70.0)?,
+            format,
         };
-        if v.bottom - v.top < 100.0 || v.screen <= 1.0 || v.scale_x <= 0.0 || v.scale_y <= 0.0 {
+        if v.screen <= 1.0 {
+            bail!("VPX doesn't know your screen's size. Set it in VPX first");
+        }
+        if v.bottom - v.top < 100.0 || v.scale_x <= 0.0 || v.scale_y <= 0.0 {
             bail!("This table's size or view doesn't make sense");
         }
         Ok(v)
@@ -352,7 +368,7 @@ mod tests {
 
     /// Guardians of the Galaxy on the cabinet the maths was checked on.
     fn guardians() -> CabView {
-        CabView { top: 0.0, bottom: 2246.0, scale_x: 1.069539, scale_y: 1.069539, vofs: 0.004402, window_top: 370.287964, window_bottom: 0.666, screen: 105.400002, inclination: 12.5, player_y: 7.6, player_z: 76.199997 }
+        CabView { top: 0.0, bottom: 2246.0, scale_x: 1.069539, scale_y: 1.069539, vofs: 0.004402, window_top: 370.287964, window_bottom: 0.666, screen: 105.400002, inclination: 12.5, player_y: 7.6, player_z: 76.199997, format: Format::V10_9 }
     }
 
     #[test]
@@ -444,14 +460,36 @@ mod tests {
 
         let main = Ini::parse("[Player]\nBGSet=1\nCabinetAutofitMode=0\nScreenWidth=105.4\nScreenInclination=12.5\nScreenPlayerY=7.6\nScreenPlayerZ=76.2\n[TableOverride]\nViewCabMode=2\nViewCabScaleX=\n");
         let own = "[Player]\nScreenPlayerZ=80\n[TableOverride]\nViewCabScaleX=1.1\nViewCabScaleY=1.2\nViewCabVOfs=-3\nViewCabWindowTop=370\nViewCabWindowBot=0.6\n";
-        let v = CabView::read(&path, &Ini::parse(own), &main).unwrap();
+        let v = CabView::read(&path, Format::V10_9, &Ini::parse(own), &main).unwrap();
         assert_eq!((v.scale_x, v.scale_y, v.vofs, v.player_y, v.player_z, v.bottom), (1.1, 1.2, -3.0, 7.6, 80.0, 2162.5));
-        let why = |own: &str, main: &Ini| CabView::read(&path, &Ini::parse(own), main).unwrap_err().to_string();
+        let why = |own: &str, main: &Ini| CabView::read(&path, Format::V10_9, &Ini::parse(own), main).unwrap_err().to_string();
         assert!(why("", &main).contains("no saved cabinet view"));
         assert!(why(own, &Ini::default()).contains("Cabinet view"));
         assert!(why(&own.replace("[Player]", "[Player]\nCabinetAutofitMode=1"), &main).contains("Autofit"));
         assert!(why(&own.replace("ViewCabVOfs", "ViewCabMode=1\nViewCabVOfs"), &main).contains("Window mode"));
+        // VPX 10.8: no Autofit, and no screen size unless it was set.
+        let old = |main: &str| CabView::read(&path, Format::V10_8, &Ini::parse(own), &Ini::parse(main));
+        let v = old("[Player]\nBGSet=1\nCabinetAutofitMode=1\nScreenWidth=61.8\n").unwrap();
+        assert_eq!((v.screen, v.player_y, v.player_z, v.format), (61.8, 0.0, 80.0, Format::V10_8));
+        assert!(old("[Player]\nBGSet=1\n").unwrap_err().to_string().contains("screen's size"));
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn vpx_108_sees_a_table_the_same_way() {
+        // Alike for a table that starts at 0, as nearly all do...
+        let new = CabView { screen: 61.8, player_y: -5.0, player_z: 80.0, ..guardians() };
+        let old = CabView { format: Format::V10_8, ..new };
+        assert_eq!(old.screen_pos(300.0, 50.0), new.screen_pos(300.0, 50.0));
+        // ...and not for one that doesn't.
+        let (new, old) = (CabView { top: 200.0, ..new }, CabView { top: 200.0, ..old });
+        assert!((old.screen_pos(300.0, 50.0) - new.screen_pos(300.0, 50.0)).abs() > 1e-3);
+        for v in [new, old] {
+            let same = v.fitted(0.0, 1.0, 1.0).unwrap();
+            assert!((same.scale_y - v.scale_y).abs() < 1e-6 && (same.vofs - v.vofs).abs() < 1e-5, "{same:?}");
+        }
+        // 10.8 takes a scale 10.9 wouldn't.
+        assert!(new.fitted(0.2, 0.8, 1.0).is_err() && old.fitted(0.2, 0.8, 1.0).is_ok());
     }
 
     #[test]

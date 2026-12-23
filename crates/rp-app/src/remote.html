@@ -782,7 +782,7 @@ async function showLive(l, gen) {
   }));
   if (all && gen === liveGen) liveSeq = l.seq;
 }
-// Playfield Size & Position: the running VPX 10.9 table (a new picture every 5 seconds
+// Playfield Size & Position: the running VPX table (a new picture every 5 seconds
 // while this view is open and the phone is looking at it), a slider for each
 // end of the screen, and Apply, which saves the view that puts those lines on
 // the screen's edges. Marks are percentages down the picture; a little past
@@ -812,9 +812,9 @@ function clearFit() {
 }
 function fitButtons() {
   const up = fitState === "playing";
-  $("fit-title").textContent = fitTable || "No VPX 10.9 table selected";
+  $("fit-title").textContent = fitTable || "No VPX table selected";
   $("fit-help").textContent = fitProblem ? fitProblem : fitId ? "Move each line to where the screen should end. The dark part is cut off. Apply saves it, and the table shows it after a restart." + (fitTrial ? " The lines start where your saved view ends. If you don't Apply, that view comes back when the table closes." : "")
-    : !fitTable ? "Pick a VPX 10.9 table on the wheel." : up ? "Getting a picture of the table…" : fitState === "menu" ? "Start this table to see it here and set its size and position. If it already runs past the screen's edges, start it 10% smaller to see what's beyond them. That's for one run only." : "Wait for the table to load.";
+    : !fitTable ? "Pick a VPX 10.8 or 10.9 table on the wheel." : up ? "Getting a picture of the table…" : fitState === "menu" ? "Start this table to see it here and set its size and position. If it already runs past the screen's edges, start it 10% smaller to see what's beyond them. That's for one run only." : "Wait for the table to load.";
   $("fit-apply").disabled = fitBusy;
   $("fit-undo").disabled = fitBusy;
   $("fit-restart").hidden = !up || !fitTable;

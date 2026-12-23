@@ -120,8 +120,7 @@ fn popper_table(emu: &Emulator, game: &Game, version: &mut dyn FnMut(&Path) -> O
         return None;
     }
     let path = emu.games_dir.as_ref().map_or_else(|| PathBuf::from(&game.file_name), |d| d.join(&game.file_name));
-    let scripts = exes[0].parent().filter(|_| format == Format::V10_8).map(|d| d.join("scripts"));
-    Some(TableFile { path, format, scripts })
+    Some(TableFile { path, format, vpx: exes[0].parent().map(Path::to_path_buf).unwrap_or_default() })
 }
 
 /// The VPX programs an emulator's launch script names: the game's own
@@ -227,7 +226,7 @@ pub struct Item {
     pub media_dir: PathBuf,
     pub wheel_png: Option<PathBuf>,
     pub kind: Kind,
-    /// Its file, when it's one whose F12 options the phone remote can change.
+    /// Its file, when it's a VPX table the phone remote's pages can change.
     pub table: Option<TableFile>,
     /// Where its media files are.
     pub media_files: MediaFiles,
@@ -258,15 +257,6 @@ impl std::fmt::Debug for MediaFiles {
 }
 
 impl Item {
-    /// A VPX 10.9 table's file, if this is one whose size and position the
-    /// phone remote can change (not one Popper runs).
-    pub fn vpx_table(&self) -> Option<PathBuf> {
-        match &self.kind {
-            Kind::Game { game, emu } if emu.id == VPX_EMU_ID && crate::fit::supported(game.file_name.as_ref()) => Some(PathBuf::from(&game.file_name)),
-            _ => None,
-        }
-    }
-
     pub fn media(&self, slot: Slot) -> Option<PathBuf> {
         if self.media_name.is_empty() {
             return None;
@@ -499,7 +489,7 @@ impl Library {
                     rating: t.rating,
                 };
                 items.push(Item {
-                    table: crate::fit::supported(&t.path).then(|| TableFile { path: t.path.clone(), format: Format::V10_9, scripts: None }),
+                    table: crate::fit::supported(&t.path).then(|| TableFile { path: t.path.clone(), format: Format::V10_9, vpx: v.root.clone() }),
                     title: t.title,
                     wheel_png: media.find(&["Wheel"], VPX_WHEEL_EXTS),
                     media_name: name,
@@ -805,7 +795,7 @@ mod tests {
             rating: 0,
         };
         let table = |script: &str, file: &str, version: &str| popper_table(&emu(script), &game(file), &mut |exe| if exe.ends_with("vpinballx_gl.exe") { Some("10.8.0.1".into()) } else { Some(version.to_string()).filter(|v| !v.is_empty()) });
-        assert_eq!(table(script, "A.vpx", "10.8.0.2058"), Some(TableFile { path: Path::new("tables").join("A.vpx"), format: Format::V10_8, scripts: Some(Path::new("vpx").join("scripts")) }));
+        assert_eq!(table(script, "A.vpx", "10.8.0.2058"), Some(TableFile { path: Path::new("tables").join("A.vpx"), format: Format::V10_8, vpx: "vpx".into() }));
         assert_eq!(table(script, "A.vpx", "10.9.0.7447").map(|t| t.format), Some(Format::V10_9));
         // Older, unknown, not a .vpx, or a script with two versions to pick from.
         assert!(table(script, "A.vpx", "10.7.4.0").is_none() && table(script, "A.vpx", "10.8.1.5436").is_none() && table(script, "A.vpx", "").is_none() && table(script, "A.vpt", "10.8.0.1").is_none());

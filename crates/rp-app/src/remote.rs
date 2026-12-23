@@ -21,7 +21,7 @@
 //! the running pinball programs it can end, from `/api/perf` once a second
 //! while it's open (see `sysload`). Its Live Screens view shows a small
 //! picture of each cabinet screen about once a second, captured only while
-//! it's open (see `screencap`). Playfield Size & Position shows a running VPX 10.9 table
+//! it's open (see `screencap`). Playfield Size & Position shows a running VPX table
 //! the same way, every 5 seconds, and saves the view that puts the marked edges on the
 //! screen's (see `fit`). Table Options lists and saves the options in such a
 //! table's F12 menu (see `tableopts`).
@@ -132,10 +132,10 @@ pub enum Command {
     /// Close the running table and start it again (Playfield Size & Position), 10%
     /// smaller for that run if so asked.
     RestartTable { smaller: bool },
-    /// Start the VPX 10.9 table on the wheel (named by its number, in case
+    /// Start the VPX table on the wheel (named by its number, in case
     /// the wheel has moved on), 10% smaller for that run if so asked.
     StartTable { table: String, smaller: bool },
-    /// Turn the wheel to this VPX 10.9 table (Table Options' Next).
+    /// Turn the wheel to this VPX table (Table Options' Next).
     ShowTable(String),
     /// Hold a flipper down in the running table, keep it down, or let it go.
     Hold(crate::tablekeys::TableButton, HoldOp),
@@ -246,9 +246,9 @@ pub struct Snapshot {
     pub image: u64,
     /// Why the last VPX 10.9 table didn't start or stopped, for a while after.
     pub problem: Option<String>,
-    /// The game is a VPX 10.9 table whose edges can be fitted.
+    /// The game is a VPX 10.8 or 10.9 table whose edges can be fitted.
     pub fit: bool,
-    /// It's a VPX 10.8 or 10.9 table, whose F12 options can be changed.
+    /// It's one whose F12 options can be changed.
     pub opts: bool,
     /// That table's number, which tells apart two with the same name.
     pub table: Option<String>,
@@ -956,7 +956,7 @@ fn fit_shot(shared: &Shared) -> Response {
         let s = shared.snapshot.lock().ok()?;
         (s.state == "playing").then(|| Some((s.fit_target()?, s.since?))).flatten()
     };
-    let Some((target, since)) = running(shared) else { return text(409, "No VPX 10.9 table is on the playfield") };
+    let Some((target, since)) = running(shared) else { return text(409, "No VPX 10.8 or 10.9 table is on the playfield") };
     let started = millis(since);
     let view = {
         let shot = relock(&shared.fit, |_| None);
@@ -1053,7 +1053,7 @@ fn fit_run(query: &str) -> Option<u64> {
 }
 
 fn fit_undo(shared: &Shared) -> Response {
-    let Some(target) = fit_target(shared) else { return text(409, "Pick a VPX 10.9 table on the wheel first") };
+    let Some(target) = fit_target(shared) else { return text(409, "Pick a VPX 10.8 or 10.9 table on the wheel first") };
     json_or(changing_settings(shared, &target, || crate::fit::undo(&backups(), &target)))
 }
 
@@ -1622,7 +1622,6 @@ impl crate::App {
         let problem_key = self.problem.as_ref().map_or(0, |(text, _)| text.bytes().fold(5381u64, |h, b| h.wrapping_mul(33) ^ b as u64) | 1);
         let Some(r) = self.remote.as_mut() else { return };
         let lib = &self.lib;
-        let vpx = self.source.vpx.as_ref();
         let view = &self.view;
         // The same game in another playlist has other neighbours.
         let place = problem_key.wrapping_mul(31) ^ self.playlist as u64;
@@ -1650,14 +1649,10 @@ impl crate::App {
                 OTHER => "other",
                 _ => "menu",
             };
-            // A VPX table's options, and one of 10.9's own tables' edges,
-            // can be changed from the page.
+            // A VPX table's options and edges can be changed from the page.
             let target = item.and_then(|it| {
-                Some(crate::fit::Target {
-                    title: it.title.clone(),
-                    table: it.table.clone()?,
-                    main_ini: it.vpx_table().and(vpx).and_then(|v| v.ini_path.clone().or_else(|| rp_config::vpx::ini_candidates(Some(&v.root)).into_iter().find(|p| p.is_file()))),
-                })
+                let table = it.table.clone()?;
+                Some(crate::fit::Target { title: it.title.clone(), main_ini: table.main_ini(), table })
             });
             let on_wheel = if state == "menu" { view.as_slice() } else { &[] };
             let tables = on_wheel.iter().enumerate().filter_map(|(at, &i)| Some(crate::tableopts::Stop { at, title: lib.items[i].title.clone(), table: lib.items[i].table.clone()? })).collect();
