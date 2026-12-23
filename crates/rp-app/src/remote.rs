@@ -1675,6 +1675,7 @@ impl crate::App {
                     }),
                     None,
                 ),
+                Some((it, crate::Kind::Back(_))) => (None, Some(it.title.clone())),
                 Some((it, _)) => (None, Some(format!("Playlist: {}", it.title))),
                 None => (None, note.map(str::to_string)),
             };
@@ -1699,7 +1700,7 @@ impl crate::App {
                 at: view.iter().position(|&i| Some(i) == index).unwrap_or(0),
                 tables: Arc::new(tables),
                 target,
-                wheel_png: game.as_ref().and(item).and_then(|it| it.wheel_png.clone()),
+                wheel_png: item.and_then(|it| it.wheel_png.clone()),
                 game,
                 note,
                 problem,

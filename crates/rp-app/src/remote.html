@@ -23,6 +23,7 @@
   .state { font-size: 13px; text-transform: uppercase; letter-spacing: .1em; color: var(--dim); }
   .state.live { color: #7fd17f; }
   #wheel { display: block; max-width: 70%; max-height: 160px; margin: 12px auto 6px; }
+  #wheel[hidden] { display: none; }
   #title { font-size: 22px; font-weight: 650; margin: 6px 0 2px; }
   #sub { color: var(--dim); }
   #stars { color: var(--copper); font-size: 20px; letter-spacing: .12em; margin-top: 6px; }
@@ -467,11 +468,10 @@ function show(s) {
   if (s.image !== imageShown) {
     imageShown = s.image;
     const img = $("wheel");
-    if (g) {
-      img.onload = () => { img.hidden = false; };
-      img.onerror = () => { img.hidden = true; };
-      img.src = "/api/wheel.png" + q + (q ? "&" : "?") + "v=" + s.image;
-    } else img.hidden = true;
+    // Playlists and Go Back have wheels too. Without one, there's no picture.
+    img.onload = () => { img.hidden = false; };
+    img.onerror = () => { img.hidden = true; };
+    img.src = "/api/wheel.png" + q + (q ? "&" : "?") + "v=" + s.image;
   }
   document.querySelector('[data-cmd="exit"]').disabled = s.state === "launching" || s.state === "playing" || s.state === "exiting";
   // While a game is up: its Table Buttons. After a VPX 10.9 table failed: why.
