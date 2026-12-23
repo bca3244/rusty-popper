@@ -835,8 +835,10 @@ function fitDraw() {
   $("end-top").querySelector(".cut").style.height = pct(top - $("fit-top").min);
   $("end-bottom").querySelector("img").style.bottom = pct($("fit-bottom").max - 100);
   $("end-bottom").querySelector(".cut").style.height = pct($("fit-bottom").max - bottom);
-  $("end-top").querySelector(".line").style.top = pct(top - $("fit-top").min);
-  $("end-bottom").querySelector(".line").style.top = pct(bottom - $("fit-bottom").min);
+  // Their grips stay inside the picture, whole, at the sliders' ends too.
+  const grip = (end, v) => { $(end).querySelector(".line").style.top = "clamp(24px, " + pct(v) + ", calc(100% - 24px))"; };
+  grip("end-top", top - $("fit-top").min);
+  grip("end-bottom", FIT_SPAN - $("fit-bottom").max + bottom);
   // The picture was taken with the stretch the run started with: it's drawn
   // with the one now set.
   for (const img of document.querySelectorAll(".end img")) img.style.transform = "scaleX(" + fitStretch / fitShown + ")";
@@ -915,6 +917,7 @@ for (const line of document.querySelectorAll(".end .line")) {
   const input = $(line.dataset.for);
   let from = null;
   const drop = () => { from = null; line.classList.remove("held"); };
+  window.addEventListener("blur", drop);
   line.addEventListener("pointerdown", (e) => {
     if (fitHeld !== null || e.button) return;
     e.preventDefault();
@@ -926,8 +929,10 @@ for (const line of document.querySelectorAll(".end .line")) {
   line.addEventListener("pointermove", (e) => {
     if (!from || e.pointerId !== fitHeld) return;
     // The table was restarted under the finger: its lines start afresh.
-    if (from.run !== fitRun) { drop(); return; }
-    input.value = from.value + (e.clientY - from.y) / line.parentElement.clientHeight * FIT_SPAN;
+    // (Or the page was left, or the button let go outside the window.)
+    const high = line.parentElement.clientHeight;
+    if (from.run !== fitRun || !high || !e.buttons) { drop(); return; }
+    input.value = from.value + (e.clientY - from.y) / high * FIT_SPAN;
     fitDraw();
   });
   line.addEventListener("lostpointercapture", drop);
