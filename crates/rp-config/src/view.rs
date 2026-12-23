@@ -161,9 +161,11 @@ impl CabView {
     /// over VPX's (`main`). Says in plain words why when it can't be fitted.
     pub fn read(table: &Path, format: Format, table_ini: &Ini, main: &Ini) -> Result<CabView> {
         let get = |section: &str, key: &str| table_ini.get(section, key).or_else(|| main.get(section, key));
+        // 10.8 takes a decimal comma too.
+        let parsed = |v: &str| if format == Format::V10_8 { v.replacen(',', ".", 1).parse::<f64>().ok() } else { v.parse::<f64>().ok() };
         let num = |section: &str, key: &str, default: f64| -> Result<f64> {
             match get(section, key) {
-                Some(v) => v.parse::<f64>().ok().filter(|v| v.is_finite()).with_context(|| format!("{key} = {v} isn't a number")),
+                Some(v) => parsed(v).filter(|v| v.is_finite()).with_context(|| format!("{key} = {v} isn't a number")),
                 None => Ok(default),
             }
         };
@@ -173,7 +175,7 @@ impl CabView {
         if format == Format::V10_9 && num("Player", "CabinetAutofitMode", 0.0)? != 0.0 {
             bail!("VPX's Cabinet Autofit is on, which replaces each table's own view. Turn it off first");
         }
-        let own = |key: &str| table_ini.get(VIEW_SECTION, key).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite());
+        let own = |key: &str| table_ini.get(VIEW_SECTION, key).and_then(parsed).filter(|v| v.is_finite());
         let (Some(scale_x), Some(scale_y), Some(vofs), Some(window_top), Some(window_bottom)) = (own("ViewCabScaleX"), own("ViewCabScaleY"), own("ViewCabVOfs"), own("ViewCabWindowTop"), own("ViewCabWindowBot")) else {
             bail!("This table has no saved cabinet view yet. In the table, press F12 and save its view once");
         };
@@ -469,7 +471,7 @@ mod tests {
         assert!(why(&own.replace("ViewCabVOfs", "ViewCabMode=1\nViewCabVOfs"), &main).contains("Window mode"));
         // VPX 10.8: no Autofit, and no screen size unless it was set.
         let old = |main: &str| CabView::read(&path, Format::V10_8, &Ini::parse(own), &Ini::parse(main));
-        let v = old("[Player]\nBGSet=1\nCabinetAutofitMode=1\nScreenWidth=61.8\n").unwrap();
+        let v = old("[Player]\nBGSet=1\nCabinetAutofitMode=1\nScreenWidth=61,8\n").unwrap();
         assert_eq!((v.screen, v.player_y, v.player_z, v.format), (61.8, 0.0, 80.0, Format::V10_8));
         assert!(old("[Player]\nBGSet=1\n").unwrap_err().to_string().contains("screen's size"));
         let _ = std::fs::remove_file(&path);
