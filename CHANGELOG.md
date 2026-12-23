@@ -2,6 +2,12 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.44] - 2026-12-23
+
+### Changed
+- **Phone remote:** every page now shows its name at the top, beside *Back*. The name takes the place of the app's name and version (still on the main page), so each page also starts a little higher up.
+- **Phone remote → Table Options:** *Previous* and *Next* are now *‹* and *›* on either side of the table's name.
+
 ## [0.4.43] - 2026-12-23
 
 ### Fixed
