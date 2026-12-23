@@ -256,7 +256,7 @@ pub fn save_page(backups: &Path, page: &Page, table: &TableFile, options: &[Tabl
     let ini = ini_at(&path)?;
     let mut steps: Vec<Step> = Vec::new();
     for (key, n) in wanted {
-        let o = options.iter().find(|o| o.key == *key).ok_or("The table's options changed: open this page again")?;
+        let o = options.iter().find(|o| o.key == *key).ok_or_else(|| format!("The table's {}s changed: open this page again", page.one))?;
         let now = o.text(*n).ok_or_else(|| format!("{} can't be set to that", o.label))?;
         let before = ini.get(page.section, key).map(str::to_string);
         let was = o.text(o.value(before.as_deref())).unwrap_or_default();
