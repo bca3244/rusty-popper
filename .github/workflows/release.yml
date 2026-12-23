@@ -107,7 +107,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+          # Short, so that it's the same in Windows' 8.3 names, which aws-lc's
+          # build uses for some files (they'd escape the trimming below).
+          $cargoHome = 'C:\cargo'
+          $env:CARGO_HOME = $cargoHome
           $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE '.rustup' }
           # Panic messages carry source paths; keep the build machine's out of
           # the exe. (Paths here have no spaces, which RUSTFLAGS can't hold.)
