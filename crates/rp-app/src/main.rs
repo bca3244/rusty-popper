@@ -1409,6 +1409,7 @@ impl ApplicationHandler for App {
         self.remote = None;
         self.dof.shutdown();
         self.shutdown();
+        studio::flush();
     }
 }
 

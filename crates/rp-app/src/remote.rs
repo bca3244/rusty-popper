@@ -284,7 +284,7 @@ struct Shared {
     /// written, so two phones can't do it at once.
     fit: Mutex<Option<crate::fit::Shot>>,
     /// The options last read from each table's script.
-    options: Mutex<crate::tableopts::Cache>,
+    options: crate::tableopts::Cache,
     edited: Mutex<Option<Edited>>,
     /// Wakes the menu thread, so a command (a flipper) is carried out at
     /// once rather than at its next tick.
@@ -340,7 +340,7 @@ impl Remote {
             load: Mutex::new(crate::sysload::Load::default()),
             capture: Mutex::new(crate::screencap::Capture::default()),
             fit: Mutex::new(None),
-            options: Mutex::new(crate::tableopts::Cache::default()),
+            options: crate::tableopts::Cache::default(),
             edited: Mutex::new(None),
             wake,
         });
@@ -1066,7 +1066,7 @@ fn changing_settings<T>(shared: &Shared, target: &crate::fit::Target, change: im
 struct Edited {
     table: PathBuf,
     since: SystemTime,
-    before: Option<Vec<u8>>,
+    before: Vec<Vec<u8>>,
     /// The file isn't what the table started with (Undo can bring it back).
     differs: bool,
 }
@@ -1080,10 +1080,25 @@ impl Edited {
     }
 }
 
+/// What a settings file says, without what means nothing to VPX: blank
+/// lines, and sections with nothing in them (Undo leaves the one it emptied).
+fn settings_in(ini: &[u8]) -> Vec<Vec<u8>> {
+    let (mut out, mut section): (Vec<Vec<u8>>, Option<&[u8]>) = (Vec::new(), None);
+    for line in ini.split(|&b| b == b'\n').map(<[u8]>::trim_ascii).filter(|l| !l.is_empty()) {
+        if line.starts_with(b"[") {
+            section = Some(line);
+        } else {
+            out.extend(section.take().map(<[u8]>::to_vec));
+            out.push(line.to_vec());
+        }
+    }
+    out
+}
+
 /// Runs `change`, which writes `target`'s settings file, and remembers
 /// whether the running table now needs a restart to show it.
 fn noting_change<T>(shared: &Shared, target: &crate::fit::Target, change: impl FnOnce() -> T) -> T {
-    let read = || std::fs::read(crate::fit::table_ini(&target.table)).ok();
+    let read = || settings_in(&std::fs::read(crate::fit::table_ini(&target.table)).unwrap_or_default());
     let before = read();
     let done = change();
     let since = shared.snapshot.lock().ok().filter(|s| s.fit_target.as_ref() == Some(target)).and_then(|s| s.since);
@@ -1112,7 +1127,7 @@ fn options_target(shared: &Shared) -> Option<(crate::fit::Target, bool)> {
 
 fn options_info(shared: &Shared) -> Response {
     let Some((target, _)) = options_target(shared) else { return text(409, "Pick a VPX 10.9 table on the wheel first") };
-    let options = relock(&shared.options, |_| Default::default()).read(&target.table);
+    let options = shared.options.read(&target.table);
     json_or(options.and_then(|o| crate::tableopts::info(&backups(), &target, &o)))
 }
 
@@ -1126,8 +1141,14 @@ fn options_tables(shared: &Shared) -> Response {
         some: bool,
     }
     let stops = shared.snapshot.lock().map(|s| s.tables.clone()).unwrap_or_default();
-    let mut cache = relock(&shared.options, |_| Default::default());
-    let list: Vec<Entry> = stops.iter().map(|s| Entry { table: crate::tableopts::number(&s.table), title: &s.title, some: cache.has_options(&s.table) }).collect();
+    let mut list = Vec::with_capacity(stops.len());
+    for s in stops.iter() {
+        // The first time, this reads every table's script: not during a game.
+        if shared.snapshot.lock().is_ok_and(|s| s.state != "menu") {
+            return text(409, "A table is running");
+        }
+        list.push(Entry { table: crate::tableopts::number(&s.table), title: &s.title, some: shared.options.has_options(&s.table) });
+    }
     json_or(Ok(list))
 }
 
@@ -1137,10 +1158,7 @@ fn options_step(shared: &Shared, query: &str, tx: &Sender<Queued>) -> Response {
     let Some((at, tables)) = shared.snapshot.lock().ok().filter(|s| s.state == "menu").map(|s| (s.at, s.tables.clone())) else {
         return text(409, "A table is running");
     };
-    let found = {
-        let mut cache = relock(&shared.options, |_| Default::default());
-        crate::tableopts::step_order(&tables, at, query_value(query, "dir") != Some("prev")).into_iter().find(|t| cache.has_options(t))
-    };
+    let found = crate::tableopts::step_order(&tables, at, query_value(query, "dir") != Some("prev")).into_iter().find(|t| shared.options.has_options(t));
     match found {
         Some(table) => run_command(Command::ShowTable(crate::tableopts::number(table)), tx, shared.wake.as_ref()),
         None => text(409, "No other table on this wheel has options"),
@@ -1160,7 +1178,7 @@ fn options_save(shared: &Shared, query: &str) -> Response {
     let wanted: Option<Vec<(&str, f64)>> = query.split('&').filter_map(|kv| kv.strip_prefix("o.")).map(|kv| kv.split_once('=').and_then(|(k, v)| Some((k, v.parse().ok()?)))).collect();
     let Some(wanted) = wanted.filter(|w| !w.is_empty()) else { return text(400, "Bad options") };
     options_change(shared, query, |target, running| {
-        let options = relock(&shared.options, |_| Default::default()).read(&target.table)?;
+        let options = shared.options.read(&target.table)?;
         crate::tableopts::save(&backups(), &target.table, &options, &wanted, running)
     })
 }
@@ -1631,6 +1649,16 @@ impl crate::App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_undone_option_leaves_the_same_settings() {
+        let own = b"[TableOverride]\r\nViewCabScaleX = 1.0";
+        let saved = rp_config::view::edit_ini(own, "TableOption", &[("LUT", Some("2"))]).unwrap();
+        assert_ne!(settings_in(own), settings_in(&saved));
+        let undone = rp_config::view::edit_ini(&saved, "TableOption", &[("LUT", None)]).unwrap();
+        assert_eq!(settings_in(own), settings_in(&undone));
+        assert_eq!(settings_in(b""), settings_in(b"[TableOption]\r\n"));
+    }
 
     #[test]
     fn only_lan_addresses() {

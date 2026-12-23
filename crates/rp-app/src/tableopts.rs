@@ -18,38 +18,45 @@ use rp_config::vpx::Ini;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
-/// Each table's options as last read, kept while the script's file stays the
-/// same (the page asks each time it's opened, Next looks for a table that has
-/// some, and a table file is big).
+/// Each table's options as last read (or why they can't be), kept while the
+/// script's file stays the same: the page asks each time it's opened, Next
+/// looks for a table that has some, and a table file is big. Not locked while
+/// a script is read, so a long list doesn't hold up the table being shown.
 #[derive(Default)]
-pub struct Cache(HashMap<PathBuf, (Source, Arc<Options>)>);
+pub struct Cache(Mutex<HashMap<PathBuf, (Source, Parsed)>>);
+
+/// A table's options, or why its script can't be read.
+type Parsed = Result<Arc<Options>, String>;
 
 /// The file a table's script came from, with that file's time and size.
 type Source = (PathBuf, Option<SystemTime>, u64);
 
 impl Cache {
-    pub fn read(&mut self, table: &Path) -> Result<Arc<Options>, String> {
+    pub fn read(&self, table: &Path) -> Parsed {
+        let known = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let script = script_file(table).unwrap_or_else(|| table.to_path_buf());
         let meta = std::fs::metadata(&script).map_err(|e| format!("Couldn't read the table: {e}"))?;
         let source = (script, meta.modified().ok(), meta.len());
-        if let Some((_, o)) = self.0.get(table).filter(|(s, _)| *s == source) {
-            return Ok(o.clone());
+        if let Some((_, o)) = known().get(table).filter(|(s, _)| *s == source) {
+            return o.clone();
         }
-        let options = Arc::new(table_options(table).map_err(|e| {
+        let options = table_options(table).map(Arc::new).map_err(|e| {
             log::warn!("Table Options: {}: {e:#}", table.display());
             e.to_string()
-        })?);
-        log::info!("Table Options: {}: {} options, {} not readable", source.0.display(), options.list.len(), options.unread);
-        self.0.insert(table.to_path_buf(), (source, options.clone()));
-        Ok(options)
+        });
+        if let Ok(o) = &options {
+            log::info!("Table Options: {}: {} options, {} not readable", source.0.display(), o.list.len(), o.unread);
+        }
+        known().insert(table.to_path_buf(), (source, options.clone()));
+        options
     }
 
     /// Whether Table Options has anything to show for a table: Next and
     /// Previous pass over one that hasn't, or can't be read (that's logged).
-    pub fn has_options(&mut self, table: &Path) -> bool {
+    pub fn has_options(&self, table: &Path) -> bool {
         self.read(table).is_ok_and(|o| !o.list.is_empty())
     }
 }
@@ -118,7 +125,9 @@ pub struct Stop {
 /// position `at` round to it again, without the table that is there.
 /// `stops` is in the wheel's order.
 pub fn step_order(stops: &[Stop], at: usize, next: bool) -> Vec<&Path> {
-    let (after, before): (Vec<&Stop>, Vec<&Stop>) = stops.iter().filter(|s| s.at != at).partition(|s| s.at > at);
+    // (Nor another entry of that same table.)
+    let here = stops.iter().find(|s| s.at == at).map(|s| &s.table);
+    let (after, before): (Vec<&Stop>, Vec<&Stop>) = stops.iter().filter(|s| s.at != at && Some(&s.table) != here).partition(|s| s.at > at);
     let order: Vec<&Path> = after.into_iter().chain(before).map(|s| s.table.as_path()).collect();
     if next { order } else { order.into_iter().rev().collect() }
 }

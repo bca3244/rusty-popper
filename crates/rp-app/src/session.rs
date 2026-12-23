@@ -498,11 +498,18 @@ impl App {
             return Err("A menu is open on the cabinet. Close it first".into());
         }
         self.last_input = Instant::now();
+        let shown = self.playlist;
         if self.attract_on {
             self.end_attract();
         }
         self.close_card();
-        let pos = self.view.iter().position(|&i| self.lib.items[i].vpx_table().is_some_and(|t| crate::tableopts::number(&t) == table));
+        let find = |app: &Self| app.view.iter().position(|&i| app.lib.items[i].vpx_table().is_some_and(|t| crate::tableopts::number(&t) == table));
+        let mut pos = find(self);
+        // Attract mode was showing another playlist, and the phone with it.
+        if pos.is_none() && self.playlist != shown {
+            self.open_playlist(shown);
+            pos = find(self);
+        }
         let (Some(pos), Some(g)) = (pos, self.gfx.as_mut()) else { return Err("That table isn't on the cabinet's wheel now".into()) };
         let steps = library::shortest_steps(g.wheel.selected(), pos, self.view.len());
         if steps != 0 {
@@ -518,12 +525,34 @@ impl App {
         if self.pending_power.is_some() || self.exit_after_game {
             return Err("The cabinet is closing".into());
         }
+        if self.playing.is_some() || self.aside.is_some() {
+            return Err("A table is running".into());
+        }
+        if smaller && self.reload.is_some() {
+            return Err("The cabinet is reading its game list. Try again in a moment".into());
+        }
         let index = self.show_table(table)?;
         if smaller {
-            self.restart_table = self.lib.items[index].game_id().map(|id| (id, Instant::now(), true));
+            crate::tableopts::settle(&crate::exe_dir().join("backups"));
+            self.start_smaller(index)?;
         } else {
-            self.sounds.play(sfx::Sfx::Launch);
             self.launch(index);
+        }
+        if self.playing.is_none() {
+            return Err("The table didn't start".into());
+        }
+        self.sounds.play(sfx::Sfx::Launch);
+        Ok(())
+    }
+
+    /// Starts table `index` 10% smaller, for this run only.
+    fn start_smaller(&mut self, index: usize) -> Result<(), String> {
+        let backups = crate::exe_dir().join("backups");
+        let table = self.lib.items[index].vpx_table().ok_or("Only VPX 10.9 tables can be fitted")?;
+        crate::fit::start_trial(&backups, &table).inspect_err(|why| log::warn!("Playfield Size & Position: {}: {why}", table.display()))?;
+        self.start_game(index);
+        if self.playing.is_none() {
+            crate::fit::end_trial(&backups);
         }
         Ok(())
     }
@@ -538,18 +567,11 @@ impl App {
         } else if self.playing.is_none() && self.reload.is_none() && self.aside.is_none() {
             self.restart_table = None;
             let Some(index) = self.lib.items.iter().position(|it| it.game_id() == Some(id)) else { return };
-            let backups = crate::exe_dir().join("backups");
-            if let Some(table) = self.fit_table(id).filter(|_| smaller) {
-                if let Err(why) = crate::fit::start_trial(&backups, &table) {
-                    log::warn!("Playfield Size & Position: {}: {why}", table.display());
-                    self.problem = Some((why.clone(), Instant::now()));
-                    self.notice = Some((why, Instant::now()));
-                    return;
-                }
-            }
-            self.start_game(index);
-            if self.playing.is_none() {
-                crate::fit::end_trial(&backups);
+            if !smaller {
+                self.start_game(index);
+            } else if let Err(why) = self.start_smaller(index) {
+                self.problem = Some((why.clone(), Instant::now()));
+                self.notice = Some((why, Instant::now()));
             }
         }
     }

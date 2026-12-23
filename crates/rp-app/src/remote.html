@@ -142,7 +142,7 @@
   /* Table Buttons: press Start, Launch Ball, Coin, Pause or Exit in the running
      table. Menu Buttons: the cabinet's Start and flippers on the wheel. */
   #table-buttons, #menu-buttons { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
-  #table-buttons[hidden], #menu-buttons[hidden], #problem[hidden] { display: none; }
+  #table-buttons[hidden], #menu-buttons[hidden], .problem[hidden] { display: none; }
   #table-buttons h2, #menu-buttons h2 { color: var(--copper); }
   .keys { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
   .keys .wide { grid-column: 1 / -1; }
@@ -151,7 +151,7 @@
   button[data-hold] { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   button[data-hold].held { background: var(--copper); color: #1b1f27; }
   .keys button { margin: 4px 0; }
-  #problem { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: rgba(217,83,79,.14); border: 1px solid rgba(217,83,79,.45); color: #ffb4ae; font-size: 14px; overflow-wrap: anywhere; }
+  .problem { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: rgba(217,83,79,.14); border: 1px solid rgba(217,83,79,.45); color: #ffb4ae; font-size: 14px; overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -164,7 +164,7 @@
     <div id="title"></div>
     <div id="sub"></div>
     <dl id="facts"></dl>
-    <div id="problem" hidden></div>
+    <div class="problem" hidden></div>
     <p class="due" hidden>Restart the table to see your changes.</p>
     <div id="table-buttons" hidden>
       <h2>Table Buttons</h2>
@@ -281,6 +281,7 @@
         <button id="fit-apply">Apply</button>
       </div>
       <p class="due" hidden>Restart the table to see your changes.</p>
+      <div class="problem" hidden></div>
       <button id="fit-start" hidden>Start Table</button>
       <button id="fit-restart" class="power" hidden>Restart Table</button>
       <button id="fit-small" class="power" hidden></button>
@@ -425,8 +426,7 @@ function show(s) {
   for (const el of document.querySelectorAll(".due")) el.hidden = !s.restart_due;
   showFit(s);
   showOpts(s);
-  $("problem").hidden = !s.problem;
-  $("problem").textContent = s.problem || "";
+  for (const el of document.querySelectorAll(".problem")) { el.hidden = !s.problem; el.textContent = s.problem || ""; }
   if (s.settings && s.settings.style) { const first = !haveSettings; showSettings(s.settings); if (first) route(); }
 }
 
@@ -974,14 +974,22 @@ for (const row of document.querySelectorAll(".nudge")) {
 }
 // Table Options: what the table's script offers in VPX's F12 menu, with the
 // values saved for it. Changes are kept here until Save.
-let optsTable = "", optsKey = "", optsState = "", optsList = null, optsId = "", optsGen = 0, optsBusy = false, optsArmed = 0;
+let optsTable = "", optsKey = "", optsAway = null, optsState = "", optsList = null, optsId = "", optsGen = 0, optsBusy = false, optsArmed = 0;
 const optsNote = (text, err) => { $("opts-note").textContent = text; $("opts-note").className = err ? "err" : ""; };
 const optsSame = (o, a, b) => Math.abs(a - b) < o.step / 100;
 const optsChanges = () => (optsList || []).filter((o) => !optsSame(o, o.now, o.value));
 function showOpts(s) {
   const table = s.fit && s.game ? s.game.title : "", key = s.table || "";
-  if (key === optsKey && table === optsTable && s.state === optsState) return;
+  if (key === optsKey && table === optsTable && s.state === optsState) { optsAway = null; return; }
   const other = key !== optsKey;
+  // The cabinet's wheel moved by itself (attract mode, someone at the
+  // cabinet): changes being made here aren't dropped for that.
+  if (other && view() === "opts" && !optsMoving && optsChanges().length) {
+    if (optsAway !== key) optsNote("The cabinet has moved to another table. Your changes to " + optsTable + " aren't saved yet.", true);
+    optsAway = key;
+    return;
+  }
+  optsAway = null;
   optsTable = table;
   optsKey = key;
   optsState = s.state;
@@ -1096,20 +1104,27 @@ function optsDraw() {
 // On the wheel, the table's name is a list of the tables there, with Previous
 // and Next beside Back: each turns the cabinet's wheel too, so the page and
 // the cabinet stay on the same table. Those without options are passed over.
-let optsPick = [], pickGen = 0, optsMoving = false, optsLeave = "", optsLeaveTimer = 0;
+let optsPick = [], pickGen = 0, pickTimer = 0, optsMoving = false, optsLeave = "", optsLeaveTimer = 0;
 async function loadPick() {
   const gen = ++pickGen;
+  clearTimeout(pickTimer);
   if (view() !== "opts" || optsState !== "menu") return;
   if (!optsPick.length || (optsKey && !optsPick.some((t) => t.table === optsKey))) {
     try {
       const r = await fitAsk("/api/options/tables", "", false);
-      const got = r.ok ? await r.json() : [];
+      if (!r.ok) throw new Error();
+      const got = await r.json();
       if (gen !== pickGen) return;
       optsPick = got;
       const none = new Option("Pick a table", "");
       none.hidden = none.disabled = true;
       $("opts-pick").replaceChildren(none, ...got.map((t) => { const o = new Option(t.title + (t.some ? "" : " (no options)"), t.table); o.disabled = !t.some; return o; }));
-    } catch (e) { return; } // Previous and Next just don't show
+    } catch (e) {
+      // Previous and Next don't show until it's there. A long first list
+      // goes on from where it was.
+      if (gen === pickGen) pickTimer = setTimeout(loadPick, 3000);
+      return;
+    }
   }
   $("opts-pick").value = optsKey;
   optsButtons();
@@ -1150,9 +1165,15 @@ async function optsDo(b, path, args, wait) {
   if (optsBusy) return;
   optsBusy = true;
   optsButtons();
+  optsStay();
   optsNote(wait);
   let done = false;
   try {
+    // The wheel was turned meanwhile: back to the table this is for.
+    if (optsAway !== null) {
+      const back = await fitAsk("/api/options/show", "table=" + optsId, true);
+      for (let i = 0; back.ok && i < 12 && optsAway !== null; i++) { await poll1(); if (optsAway !== null) await new Promise((f) => setTimeout(f, 200)); }
+    }
     const r = await fitAsk(path, "table=" + optsId + args, true);
     done = r.ok;
     optsNote(r.ok ? (await r.json()).message : await r.text(), !r.ok);
@@ -1288,7 +1309,7 @@ $("update").addEventListener("click", () => {
 
 // One extra status read (e.g. to show a check's result without waiting for the next poll).
 async function poll1() {
-  try { const r = await fetch("/api/status" + q, { cache: "no-store" }); if (r.ok) show(await r.json()); } catch (e) {}
+  try { const r = await fetch("/api/status" + q, { cache: "no-store", signal: within(5000) }); if (r.ok) show(await r.json()); } catch (e) {}
 }
 let denied = false, pollTimer = 0, pollGen = 0;
 async function poll() {
@@ -1317,7 +1338,7 @@ async function poll() {
 
 function say(text, err) { $("msg").textContent = text; $("msg").className = err ? "err" : ""; }
 
-// Every button needs a second tap within 4 seconds.
+// These need a second tap within 4 seconds.
 let armed = null, armTimer = 0;
 const names = { exit: "Exit Rusty Popper", restart: "Restart Cabinet", shutdown: "Shut Down Cabinet" };
 function disarm() {

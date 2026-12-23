@@ -12,6 +12,9 @@ All notable changes to Rusty Popper. Versions follow the GitHub [releases](https
 
 ### Changed
 - **Phone remote:** *Settings* is now called **Rusty Popper Settings**, since tables have settings here too, and the main page's buttons are evenly spaced in three groups.
+
+### Fixed
+- VPin Studio is told that a table ended even when Rusty Popper closes right after it.
 - **Phone remote:** *Fit Table Edges* is now called **Playfield Size & Position**, which says what it changes: how much of the table shows, and how wide it is.
 
 ## [0.4.36] - 2026-12-22
