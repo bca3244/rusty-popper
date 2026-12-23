@@ -98,6 +98,7 @@ Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Description: "Start Rusty Popp
 [UninstallDelete]
 ; What the app makes next to itself. rusty-popper.toml and backups\ stay.
 Type: filesandordirs; Name: "{app}\cache"
+Type: filesandordirs; Name: "{app}\remote-certificate"
 Type: filesandordirs; Name: "{app}\rollback"
 Type: filesandordirs; Name: "{app}\update"
 Type: files; Name: "{app}\update-pending.json"

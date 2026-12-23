@@ -290,6 +290,8 @@ struct Shared {
     /// Held while the picker's list is made: one request at a time does that.
     listing: Mutex<()>,
     edited: Mutex<Option<Edited>>,
+    /// The secure address's certificate.
+    tls: crate::tls::Tls,
     /// Wakes the menu thread, so a command (a flipper) is carried out at
     /// once rather than at its next tick.
     wake: Option<Waker>,
@@ -347,6 +349,7 @@ impl Remote {
             options: crate::tableopts::Cache::default(),
             listing: Mutex::new(()),
             edited: Mutex::new(None),
+            tls: crate::tls::Tls::new(crate::exe_dir().join("remote-certificate")),
             wake,
         });
         let (tx, rx) = std::sync::mpsc::channel();
@@ -570,8 +573,12 @@ struct Req {
     origin: Option<String>,
     /// `Sec-Fetch-Site: cross-site`: another website's page asked.
     cross_site: bool,
+    /// It opens a page in the browser itself, not from inside another page.
+    navigates: bool,
     /// Who asked (filled in after parsing).
     peer: Option<IpAddr>,
+    /// It came over https (filled in after parsing).
+    secure: bool,
 }
 
 /// Why a request couldn't be read.
@@ -629,6 +636,8 @@ fn read_request(stream: &mut impl Read) -> Result<Req, BadRequest> {
             req.origin = Some(value.to_string());
         } else if name.eq_ignore_ascii_case("Sec-Fetch-Site") {
             req.cross_site = value.eq_ignore_ascii_case("cross-site");
+        } else if name.eq_ignore_ascii_case("Sec-Fetch-Dest") {
+            req.navigates = value.eq_ignore_ascii_case("document");
         } else if name.eq_ignore_ascii_case("Transfer-Encoding") || (name.eq_ignore_ascii_case("Content-Length") && value != "0") {
             return Err(BadRequest::Status(413, "No request body accepted"));
         }
@@ -660,23 +669,74 @@ impl Read for Deadline<'_> {
     }
 }
 
-/// Answers one connection: one request, then close.
-fn connection(mut stream: TcpStream, peer: IpAddr, shared: &Shared, tx: &Sender<Queued>) {
+/// A secure connection's encrypted side: reads until the deadline, writes
+/// straight to the socket.
+impl Write for Deadline<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let mut s = self.stream;
+        s.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        let mut s = self.stream;
+        s.flush()
+    }
+}
+
+/// Answers one connection: one request, then close. A secure one starts
+/// differently, on the same port.
+fn connection(stream: TcpStream, peer: IpAddr, shared: &Shared, tx: &Sender<Queued>) {
     // Accepted sockets may inherit the listener's non-blocking mode.
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-    let response = match read_request(&mut Deadline::new(&stream, HEAD_DEADLINE)) {
+    let mut first = [0u8];
+    let secure = match stream.peek(&mut first) {
+        Ok(1) => crate::tls::is_tls(first[0]),
+        _ => return,
+    };
+    let mut plain = Deadline::new(&stream, HEAD_DEADLINE);
+    if secure {
+        let session = stream.local_addr().context("the cabinet's address").and_then(|a| shared.tls.config(&own_names(a.ip(), shared.address.as_deref()))).and_then(|c| Ok(rustls::ServerConnection::new(c)?));
+        match session {
+            Ok(mut session) => {
+                answer(&mut rustls::Stream::new(&mut session, &mut plain), true, peer, shared, tx);
+                session.send_close_notify();
+                let _ = session.write_tls(&mut plain);
+            }
+            Err(e) => log::warn!("Phone remote: no secure connection: {e:#}"),
+        }
+    } else {
+        answer(&mut plain, false, peer, shared, tx);
+    }
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+}
+
+fn answer(stream: &mut (impl Read + Write), secure: bool, peer: IpAddr, shared: &Shared, tx: &Sender<Queued>) {
+    let response = match read_request(stream) {
         Ok(mut req) => {
-            req.peer = Some(peer);
+            (req.peer, req.secure) = (Some(peer), secure);
             handle(&req, shared, tx)
         }
         Err(BadRequest::Gone) => return,
         Err(BadRequest::Status(code, why)) => text(code, why),
     };
-    let _ = response.write_to(&mut stream);
+    let _ = response.write_to(stream);
     let _ = stream.flush();
-    let _ = stream.shutdown(std::net::Shutdown::Write);
+}
+
+/// What a phone may call the cabinet, for its certificate: the address it
+/// reached, the computer's name and the configured `address`.
+fn own_names(reached: IpAddr, address: Option<&str>) -> Vec<String> {
+    let mut names = vec![reached.to_canonical().to_string()];
+    let computer = std::env::var("COMPUTERNAME").unwrap_or_default().to_ascii_lowercase();
+    let plain = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.');
+    if plain(&computer) {
+        names.push(format!("{computer}.local"));
+        names.push(computer);
+    }
+    names.extend(address.map(|a| a.trim().to_ascii_lowercase()).filter(|a| plain(a) && !names.contains(a)));
+    names
 }
 
 fn handle(req: &Req, shared: &Shared, tx: &Sender<Queued>) -> Response {
@@ -686,8 +746,11 @@ fn handle(req: &Req, shared: &Shared, tx: &Sender<Queued>) -> Response {
         return text(403, "Forbidden");
     }
     // Another website open on a phone or PC here gets nothing (not even an
-    // image of the wheel). The page's own requests are same-origin.
-    if req.cross_site || req.origin.as_deref().is_some_and(|o| !same_origin(o, &req.host)) {
+    // image of the wheel). The page's own requests are same-origin. To a
+    // browser, the link from the plain page to the secure one comes from
+    // another site: that opens the page, and nothing else.
+    let opens_secure = req.secure && req.navigates && get && path == "/";
+    if (req.cross_site && !opens_secure) || req.origin.as_deref().is_some_and(|o| !same_origin(o, &req.host, req.secure)) {
         return text(403, "Forbidden");
     }
     if get && (path == "/icon.png" || path == "/favicon.ico" || path == "/apple-touch-icon.png") {
@@ -747,9 +810,10 @@ fn handle(req: &Req, shared: &Shared, tx: &Sender<Queued>) -> Response {
     }
 }
 
-/// Whether an Origin header ("http://host:port") names the host asked for.
-fn same_origin(origin: &str, host: &str) -> bool {
-    origin.strip_prefix("http://").is_some_and(|o| o.eq_ignore_ascii_case(host))
+/// Whether an Origin header ("http://host:port", or https) names the host
+/// asked for.
+fn same_origin(origin: &str, host: &str, secure: bool) -> bool {
+    origin.strip_prefix(if secure { "https://" } else { "http://" }).is_some_and(|o| o.eq_ignore_ascii_case(host))
 }
 
 /// None if the PIN (if one is set) is right; otherwise the refusal. Wrong
@@ -1903,6 +1967,63 @@ mod tests {
         assert!(r.starts_with("HTTP/1.1 409") && r.ends_with("busy"), "{r}");
     }
 
+    /// Takes any certificate, as a phone does once its owner said so.
+    #[derive(Debug)]
+    struct Trusting(rustls::crypto::CryptoProvider);
+
+    impl rustls::client::danger::ServerCertVerifier for Trusting {
+        fn verify_server_cert(&self, _: &rustls::pki_types::CertificateDer<'_>, _: &[rustls::pki_types::CertificateDer<'_>], _: &rustls::pki_types::ServerName<'_>, _: &[u8], _: rustls::pki_types::UnixTime) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+            Ok(rustls::client::danger::ServerCertVerified::assertion())
+        }
+        fn verify_tls12_signature(&self, m: &[u8], c: &rustls::pki_types::CertificateDer<'_>, d: &rustls::DigitallySignedStruct) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            rustls::crypto::verify_tls12_signature(m, c, d, &self.0.signature_verification_algorithms)
+        }
+        fn verify_tls13_signature(&self, m: &[u8], c: &rustls::pki_types::CertificateDer<'_>, d: &rustls::DigitallySignedStruct) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            rustls::crypto::verify_tls13_signature(m, c, d, &self.0.signature_verification_algorithms)
+        }
+        fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+            self.0.signature_verification_algorithms.supported_schemes()
+        }
+    }
+
+    #[test]
+    fn the_same_port_serves_the_secure_page() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let _remote = Remote::start(port, Some("9".into()), Some("127.0.0.1".into()), Duration::ZERO, None).unwrap();
+        let provider = rustls::crypto::aws_lc_rs::default_provider();
+        let config = rustls::ClientConfig::builder_with_provider(Arc::new(provider.clone())).with_safe_default_protocol_versions().unwrap();
+        let config = Arc::new(config.dangerous().with_custom_certificate_verifier(Arc::new(Trusting(provider))).with_no_client_auth());
+        let get = |req: &str| {
+            let tcp = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let session = rustls::ClientConnection::new(config.clone(), "127.0.0.1".try_into().unwrap()).unwrap();
+            let mut s = rustls::StreamOwned::new(session, tcp);
+            s.write_all(req.as_bytes()).unwrap();
+            let mut out = String::new();
+            s.read_to_string(&mut out).unwrap();
+            out
+        };
+        let page = get("GET /?pin=9 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        assert!(page.starts_with("HTTP/1.1 200") && page.trim_end().ends_with("</html>"), "all of it arrives");
+        // The same rules hold: the PIN, the header, and no other origin.
+        assert!(get("GET /api/status HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").starts_with("HTTP/1.1 403"));
+        assert!(get("GET /api/options?pin=9 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").starts_with("HTTP/1.1 403"));
+        let from = |origin: &str| get(&format!("GET /api/status?pin=9 HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: {origin}\r\n\r\n"));
+        assert!(from("https://127.0.0.1").starts_with("HTTP/1.1 200"));
+        assert!(from("http://127.0.0.1").starts_with("HTTP/1.1 403"));
+        // The plain page's link here counts as another site's; it opens the page only.
+        let link = |path: &str, dest: &str| get(&format!("GET {path}?pin=9 HTTP/1.1\r\nHost: 127.0.0.1\r\nSec-Fetch-Site: cross-site\r\nSec-Fetch-Dest: {dest}\r\n\r\n"));
+        assert!(link("/", "document").starts_with("HTTP/1.1 200"));
+        assert!(link("/", "iframe").starts_with("HTTP/1.1 403") && link("/api/status", "document").starts_with("HTTP/1.1 403"));
+        assert!(from("https://evil.example").starts_with("HTTP/1.1 403"));
+    }
+
+    #[test]
+    fn the_certificate_names_only_what_a_host_name_can_be() {
+        let names = own_names("::ffff:192.168.1.5".parse().unwrap(), Some(" Cab.fritz.box "));
+        assert!(names[0] == "192.168.1.5" && names.contains(&"cab.fritz.box".to_string()));
+        assert!(!own_names("10.0.0.2".parse().unwrap(), Some("a b/c")).contains(&"a b/c".to_string()));
+    }
+
     #[test]
     fn hostile_clients_cant_hang_or_crash_it() {
         use std::io::{Read, Write};
@@ -1958,7 +2079,8 @@ mod tests {
         // An hour later it starts over.
         assert_eq!(g.wrong_pin(t0 + PIN_FORGET, PIN_TRIES), None);
         assert_eq!(g.lockouts, 0);
-        assert!(same_origin("http://192.168.1.5:8642", "192.168.1.5:8642") && !same_origin("http://evil:8642", "192.168.1.5:8642") && !same_origin("null", "x"));
+        assert!(same_origin("http://192.168.1.5:8642", "192.168.1.5:8642", false) && !same_origin("http://evil:8642", "192.168.1.5:8642", false) && !same_origin("null", "x", false));
+        assert!(same_origin("https://192.168.1.5:8642", "192.168.1.5:8642", true) && !same_origin("http://192.168.1.5:8642", "192.168.1.5:8642", true));
     }
 
     #[test]
