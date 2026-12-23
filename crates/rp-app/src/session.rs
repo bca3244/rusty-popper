@@ -464,10 +464,9 @@ impl App {
         Ok(())
     }
 
-    /// The phone remote's Restart Table (Fit Table Edges): closes the running
+    /// The phone remote's Restart Table (Playfield Size & Position): closes the running
     /// table as Exit does, and starts it again once the menu is back. With
-    /// `smaller` it starts 10% smaller, for that run only; the table on the
-    /// wheel can be started that way too.
+    /// `smaller` it starts 10% smaller, for that run only.
     pub(crate) fn restart_table_from_remote(&mut self, smaller: bool) -> Result<(), String> {
         if self.pending_power.is_some() || self.exit_after_game {
             return Err("The cabinet is closing".into());
@@ -475,12 +474,7 @@ impl App {
         if self.aside.is_some() {
             return Err("A table is running".into());
         }
-        let index = match (&self.playing, &self.gfx) {
-            (Some(p), _) => Some(p.index),
-            (None, Some(g)) if smaller => self.view.get(g.wheel.selected()).copied(),
-            _ => None,
-        };
-        let id = index.and_then(|i| self.lib.items[i].game_id()).ok_or("No game is running")?;
+        let id = self.playing.as_ref().and_then(|p| self.lib.items[p.index].game_id()).ok_or("No game is running")?;
         if smaller && self.fit_table(id).is_none() {
             return Err("Only VPX 10.9 tables can be fitted".into());
         }
@@ -494,10 +488,74 @@ impl App {
 
     /// The `.vpx` of VPX 10.9 table `id`, if its edges can be fitted.
     fn fit_table(&self, id: i64) -> Option<std::path::PathBuf> {
-        self.lib.items.iter().find(|it| it.game_id() == Some(id)).and_then(|it| match &it.kind {
-            Kind::Game { game, emu } if emu.id == library::VPX_EMU_ID && crate::fit::supported(game.file_name.as_ref()) => Some(game.file_name.clone().into()),
-            _ => None,
-        })
+        self.lib.items.iter().find(|it| it.game_id() == Some(id)).and_then(|it| it.vpx_table())
+    }
+
+    /// Turns the wheel to the VPX 10.9 table the phone names by its number,
+    /// leaving attract mode; returns which item it is.
+    pub(crate) fn show_table(&mut self, table: &str) -> Result<usize, String> {
+        if self.menu.is_some() {
+            return Err("A menu is open on the cabinet. Close it first".into());
+        }
+        self.last_input = Instant::now();
+        let shown = self.playlist;
+        if self.attract_on {
+            self.end_attract();
+        }
+        self.close_card();
+        let find = |app: &Self| app.view.iter().position(|&i| app.lib.items[i].vpx_table().is_some_and(|t| crate::tableopts::number(&t) == table));
+        let mut pos = find(self);
+        // Attract mode was showing another playlist, and the phone with it.
+        let there = |i: &usize| self.lib.items[*i].vpx_table().is_some_and(|t| crate::tableopts::number(&t) == table);
+        if pos.is_none() && self.playlist != shown && self.lib.view(shown).iter().any(there) {
+            self.open_playlist(shown);
+            pos = find(self);
+        }
+        let (Some(pos), Some(g)) = (pos, self.gfx.as_mut()) else { return Err("That table isn't on the cabinet's wheel now".into()) };
+        let steps = library::shortest_steps(g.wheel.selected(), pos, self.view.len());
+        if steps != 0 {
+            g.wheel.step(steps);
+            self.sounds.play(sfx::Sfx::Move(steps.signum()));
+        }
+        Ok(self.view[pos])
+    }
+
+    /// The phone remote's Start Table: the one its page shows, 10% smaller
+    /// for this run if so asked.
+    pub(crate) fn start_table_from_remote(&mut self, table: &str, smaller: bool) -> Result<(), String> {
+        if self.pending_power.is_some() || self.exit_after_game {
+            return Err("The cabinet is closing".into());
+        }
+        if self.playing.is_some() || self.aside.is_some() {
+            return Err("A table is running".into());
+        }
+        if smaller && self.reload.is_some() {
+            return Err("The cabinet is reading its game list. Try again in a moment".into());
+        }
+        let index = self.show_table(table)?;
+        if smaller {
+            crate::tableopts::settle(&crate::exe_dir().join("backups"));
+            self.start_smaller(index)?;
+        } else {
+            self.launch(index);
+        }
+        if self.playing.is_none() {
+            return Err("The table didn't start".into());
+        }
+        self.sounds.play(sfx::Sfx::Launch);
+        Ok(())
+    }
+
+    /// Starts table `index` 10% smaller, for this run only.
+    fn start_smaller(&mut self, index: usize) -> Result<(), String> {
+        let backups = crate::exe_dir().join("backups");
+        let table = self.lib.items[index].vpx_table().ok_or("Only VPX 10.9 tables can be fitted")?;
+        crate::fit::start_trial(&backups, &table).inspect_err(|why| log::warn!("Playfield Size & Position: {}: {why}", table.display()))?;
+        self.start_game(index);
+        if self.playing.is_none() {
+            crate::fit::end_trial(&backups);
+        }
+        Ok(())
     }
 
     /// Starts the table the phone asked to restart, once it has closed and
@@ -510,18 +568,11 @@ impl App {
         } else if self.playing.is_none() && self.reload.is_none() && self.aside.is_none() {
             self.restart_table = None;
             let Some(index) = self.lib.items.iter().position(|it| it.game_id() == Some(id)) else { return };
-            let backups = crate::exe_dir().join("backups");
-            if let Some(table) = self.fit_table(id).filter(|_| smaller) {
-                if let Err(why) = crate::fit::start_trial(&backups, &table) {
-                    log::warn!("Fit Table Edges: {}: {why}", table.display());
-                    self.problem = Some((why.clone(), Instant::now()));
-                    self.notice = Some((why, Instant::now()));
-                    return;
-                }
-            }
-            self.start_game(index);
-            if self.playing.is_none() {
-                crate::fit::end_trial(&backups);
+            if !smaller {
+                self.start_game(index);
+            } else if let Err(why) = self.start_smaller(index) {
+                self.problem = Some((why.clone(), Instant::now()));
+                self.notice = Some((why, Instant::now()));
             }
         }
     }

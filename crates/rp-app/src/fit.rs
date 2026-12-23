@@ -1,4 +1,4 @@
-//! Fit Table Edges, on the phone remote: sets how much of a VPX 10.9 table
+//! Playfield Size & Position, on the phone remote: sets how much of a VPX 10.9 table
 //! the playfield screen shows.
 //!
 //! The page shows the running table, refreshed every few seconds while it's
@@ -136,7 +136,7 @@ pub fn running_view(target: &Target, started: SystemTime) -> Result<CabView, Str
     let own = if path.is_file() { Ini::read(&path).map_err(|e| format!("{e:#}"))? } else { Ini::default() };
     let main = Ini::read(&target.main_ini).map_err(|e| format!("{e:#}"))?;
     CabView::read(&target.table, &own, &main).map_err(|e| {
-        log::warn!("Fit Table Edges: {}: {e:#}", target.table.display());
+        log::warn!("Playfield Size & Position: {}: {e:#}", target.table.display());
         e.to_string()
     })
 }
@@ -219,7 +219,7 @@ impl Shot {
         if let Some(t) = trial {
             keep_own(backups, t, &values);
         }
-        log::info!("Fit Table Edges: {}: scale {} x {}, vertical offset {} (was {:.6} x {:.6}, {:.6})", path.display(), values[0], values[1], values[2], self.own.scale_x, self.own.scale_y, self.own.vofs);
+        log::info!("Playfield Size & Position: {}: scale {} x {}, vertical offset {} (was {:.6} x {:.6}, {:.6})", path.display(), values[0], values[1], values[2], self.own.scale_x, self.own.scale_y, self.own.vofs);
         Ok(Change {
             message: format!(
                 "Saved: width {:.3} (was {:.3}), length {:.3} (was {:.3}), offset {:.2} (was {:.2}). Restart the table to see it.",
@@ -248,7 +248,7 @@ pub fn undo(backups: &Path, target: &Target) -> Result<Change, String> {
     }
     // Kept, but no longer the one to go back to.
     std::fs::rename(&kept, kept.with_extension("ini.undone")).map_err(|e| format!("Undone, but the backup couldn't be renamed: {e}"))?;
-    log::info!("Fit Table Edges: {}: back to scale {} x {}, vertical offset {}", path.display(), values[0], values[1], values[2]);
+    log::info!("Playfield Size & Position: {}: back to scale {} x {}, vertical offset {}", path.display(), values[0], values[1], values[2]);
     Ok(Change { message: "The view from before the last Apply is back. Restart the table to see it.".into(), undo: last_backup(backups, &target.table).is_some() })
 }
 
@@ -270,7 +270,7 @@ fn keep_own(backups: &Path, mut t: Trial, values: &[String; 3]) {
     t.own = values.clone();
     if let Err(e) = write_trial(backups, &t) {
         // A stale note would undo what was just saved.
-        log::warn!("Fit Table Edges: couldn't update the trial's note: {e}");
+        log::warn!("Playfield Size & Position: couldn't update the trial's note: {e}");
         forget_trial(backups);
     }
 }
@@ -282,7 +282,7 @@ fn write_trial(backups: &Path, t: &Trial) -> std::io::Result<()> {
 
 fn forget_trial(backups: &Path) {
     if let Err(e) = std::fs::remove_file(trial_file(backups)) {
-        log::warn!("Fit Table Edges: {}: {e}", trial_file(backups).display());
+        log::warn!("Playfield Size & Position: {}: {e}", trial_file(backups).display());
     }
 }
 
@@ -320,7 +320,7 @@ pub fn start_trial(backups: &Path, table: &Path) -> Result<(), String> {
         forget_trial(backups);
         return Err(format!("Couldn't write the table's settings: {e}"));
     }
-    log::info!("Fit Table Edges: {}: 10% smaller for this run", path.display());
+    log::info!("Playfield Size & Position: {}: 10% smaller for this run", path.display());
     Ok(())
 }
 
@@ -333,7 +333,7 @@ pub fn end_trial(backups: &Path) {
     let Some(t) = trial(backups) else {
         // Unreadable: it can't help any more, and mustn't block the next one.
         if trial_file(backups).is_file() {
-            log::warn!("Fit Table Edges: {} can't be read; dropping it", trial_file(backups).display());
+            log::warn!("Playfield Size & Position: {} can't be read; dropping it", trial_file(backups).display());
             forget_trial(backups);
         }
         return;
@@ -344,12 +344,12 @@ pub fn end_trial(backups: &Path) {
     if ours {
         let back = std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| with_values(&b, &t.own)).and_then(|b| replace(&path, &b).map_err(|e| e.to_string()));
         if let Err(e) = back {
-            log::warn!("Fit Table Edges: {}: couldn't put the table's own view back yet: {e}", path.display());
+            log::warn!("Playfield Size & Position: {}: couldn't put the table's own view back yet: {e}", path.display());
             return;
         }
-        log::info!("Fit Table Edges: {}: the table's own view is back", path.display());
+        log::info!("Playfield Size & Position: {}: the table's own view is back", path.display());
     } else if path.is_file() && now.is_none() && std::fs::read(&path).is_err() {
-        log::warn!("Fit Table Edges: {}: can't be read now; its own view goes back later", path.display());
+        log::warn!("Playfield Size & Position: {}: can't be read now; its own view goes back later", path.display());
         return;
     }
     forget_trial(backups);

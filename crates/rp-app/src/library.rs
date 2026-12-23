@@ -197,6 +197,14 @@ impl std::fmt::Debug for MediaFiles {
 }
 
 impl Item {
+    /// A VPX 10.9 table's file, if this is one the phone remote can change.
+    pub fn vpx_table(&self) -> Option<PathBuf> {
+        match &self.kind {
+            Kind::Game { game, emu } if emu.id == VPX_EMU_ID && crate::fit::supported(game.file_name.as_ref()) => Some(PathBuf::from(&game.file_name)),
+            _ => None,
+        }
+    }
+
     pub fn media(&self, slot: Slot) -> Option<PathBuf> {
         if self.media_name.is_empty() {
             return None;

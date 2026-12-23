@@ -96,7 +96,8 @@ impl App {
             None => it.is_playlist() && Some(&it.title) == cur_title.as_ref(),
         };
         let pos = self.view.iter().position(|&i| same(&self.lib.items[i])).unwrap_or_else(|| self.lib.entry_pos(self.playlist));
-        if !same_items {
+        // (Its list of tables follows the wheel's order.)
+        if !same_view {
             if let Some(r) = self.remote.as_mut() {
                 r.invalidate();
             }

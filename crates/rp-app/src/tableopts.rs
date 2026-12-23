@@ -16,33 +16,43 @@ use rp_config::options::{others_saved, script_file, table_options, Kind, Options
 use rp_config::view::edit_ini;
 use rp_config::vpx::Ini;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
-/// The options read last, kept while the script's file stays the same (the
-/// page asks each time it's opened, and a table file is big).
+/// Each table's options as last read, kept while the
+/// script's file stays the same: the page asks each time it's opened, Next
+/// looks for a table that has some, and a table file is big. Not locked while
+/// a script is read, so a long list doesn't hold up the table being shown.
 #[derive(Default)]
-pub struct Cache(Option<(Source, Arc<Options>)>);
+pub struct Cache(Mutex<HashMap<PathBuf, (Source, Arc<Options>)>>);
 
-/// A table, and the file its script came from, with that file's time and size.
-type Source = (PathBuf, PathBuf, Option<SystemTime>, u64);
+/// The file a table's script came from, with that file's time and size.
+type Source = (PathBuf, Option<SystemTime>, u64);
 
 impl Cache {
-    pub fn read(&mut self, table: &Path) -> Result<Arc<Options>, String> {
+    pub fn read(&self, table: &Path) -> Result<Arc<Options>, String> {
+        let known = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let script = script_file(table).unwrap_or_else(|| table.to_path_buf());
         let meta = std::fs::metadata(&script).map_err(|e| format!("Couldn't read the table: {e}"))?;
-        let source = (table.to_path_buf(), script, meta.modified().ok(), meta.len());
-        if let Some((_, o)) = self.0.as_ref().filter(|(s, _)| *s == source) {
+        let source = (script, meta.modified().ok(), meta.len());
+        if let Some((_, o)) = known().get(table).filter(|(s, _)| *s == source) {
             return Ok(o.clone());
         }
         let options = Arc::new(table_options(table).map_err(|e| {
             log::warn!("Table Options: {}: {e:#}", table.display());
             e.to_string()
         })?);
-        log::info!("Table Options: {}: {} options, {} not readable", source.1.display(), options.list.len(), options.unread);
-        self.0 = Some((source, options.clone()));
+        log::info!("Table Options: {}: {} options, {} not readable", source.0.display(), options.list.len(), options.unread);
+        known().insert(table.to_path_buf(), (source, options.clone()));
         Ok(options)
+    }
+
+    /// Whether Table Options has anything to show for a table: Next and
+    /// Previous pass over one that hasn't, or can't be read (that's logged).
+    pub fn has_options(&self, table: &Path) -> bool {
+        self.read(table).is_ok_and(|o| !o.list.is_empty())
     }
 }
 
@@ -96,6 +106,26 @@ struct Step {
 struct Pending {
     table: PathBuf,
     options: Vec<(String, String, String)>,
+}
+
+/// A VPX 10.9 table on the wheel, and its place there.
+#[derive(Debug, Clone)]
+pub struct Stop {
+    pub at: usize,
+    pub title: String,
+    pub table: PathBuf,
+}
+
+/// The tables to look at for Next (or Previous), nearest first: from wheel
+/// position `at` round to it again, without the table that is there.
+/// `stops` is in the wheel's order.
+pub fn step_order(stops: &[Stop], at: usize, next: bool) -> Vec<&Path> {
+    // (Nor another entry of that same table. Of one listed twice, only the
+    // first counts: that's where the wheel goes for it.)
+    let here = stops.iter().find(|s| s.at == at).map(|s| &s.table);
+    let (after, before): (Vec<&Stop>, Vec<&Stop>) = stops.iter().enumerate().filter(|(n, s)| s.at != at && Some(&s.table) != here && !stops[..*n].iter().any(|o| o.table == s.table)).map(|(_, s)| s).partition(|s| s.at > at);
+    let order: Vec<&Path> = after.into_iter().chain(before).map(|s| s.table.as_path()).collect();
+    if next { order } else { order.into_iter().rev().collect() }
 }
 
 /// The number that names `table` in the page's requests.
@@ -294,6 +324,20 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("T.vbs"), SCRIPT).unwrap();
         (root.join("T.vpx"), root.join("T.ini"), root.join("backups"))
+    }
+
+    #[test]
+    fn next_and_previous_go_round_the_wheel() {
+        let stops = [1, 3, 4, 8].map(|at| Stop { at, title: String::new(), table: PathBuf::from(at.to_string()) });
+        let order = |at, next| step_order(&stops, at, next).iter().map(|t| t.display().to_string()).collect::<String>();
+        assert_eq!((order(3, true), order(3, false)), ("481".into(), "184".into()));
+        // From something that isn't one of them, and with nowhere to go.
+        assert_eq!((order(5, true), order(5, false)), ("8134".into(), "4318".into()));
+        assert!(step_order(&stops[..1], 1, true).is_empty());
+        // A table listed twice doesn't send Next round in circles.
+        let twice = [(3, "a"), (5, "b"), (9, "c"), (10, "a"), (12, "d")].map(|(at, t)| Stop { at, title: String::new(), table: t.into() });
+        assert_eq!(step_order(&twice, 9, true), ["d", "a", "b"].map(Path::new));
+        assert_eq!(step_order(&twice, 3, true), ["b", "c", "d"].map(Path::new));
     }
 
     #[test]
