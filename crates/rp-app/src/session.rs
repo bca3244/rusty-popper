@@ -476,7 +476,7 @@ impl App {
         }
         let id = self.playing.as_ref().and_then(|p| self.lib.items[p.index].game_id()).ok_or("No game is running")?;
         if smaller && self.fit_table(id).is_none() {
-            return Err("Only VPX 10.9 tables can be fitted".into());
+            return Err("Only VPX 10.8 and 10.9 tables can be fitted".into());
         }
         // Already closing: just start it again after.
         if self.playing.as_ref().is_some_and(|p| p.stop_pressed.is_none()) {
@@ -486,9 +486,9 @@ impl App {
         Ok(())
     }
 
-    /// The `.vpx` of VPX 10.9 table `id`, if its edges can be fitted.
-    fn fit_table(&self, id: i64) -> Option<std::path::PathBuf> {
-        self.lib.items.iter().find(|it| it.game_id() == Some(id)).and_then(|it| it.vpx_table())
+    /// Table `id`'s file, if its edges can be fitted.
+    fn fit_table(&self, id: i64) -> Option<crate::tableopts::TableFile> {
+        self.lib.items.iter().find(|it| it.game_id() == Some(id)).and_then(|it| it.table.clone())
     }
 
     /// Turns the wheel to the table the phone names by its number,
@@ -549,8 +549,8 @@ impl App {
     /// Starts table `index` 10% smaller, for this run only.
     fn start_smaller(&mut self, index: usize) -> Result<(), String> {
         let backups = crate::exe_dir().join("backups");
-        let table = self.lib.items[index].vpx_table().ok_or("Only VPX 10.9 tables can be fitted")?;
-        crate::fit::start_trial(&backups, &table).inspect_err(|why| log::warn!("Playfield Size & Position: {}: {why}", table.display()))?;
+        let table = self.lib.items[index].table.clone().ok_or("Only VPX 10.8 and 10.9 tables can be fitted")?;
+        crate::fit::start_trial(&backups, &table).inspect_err(|why| log::warn!("Playfield Size & Position: {}: {why}", table.path.display()))?;
         self.start_game(index);
         if self.playing.is_none() {
             crate::fit::end_trial(&backups);

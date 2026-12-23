@@ -1,4 +1,4 @@
-//! Playfield Size & Position, on the phone remote: sets how much of a VPX 10.9 table
+//! Playfield Size & Position, on the phone remote: sets how much of a VPX table
 //! the playfield screen shows.
 //!
 //! The page shows the running table, refreshed every few seconds while it's
@@ -17,7 +17,7 @@
 //! only, and nothing the menu needs.
 
 use crate::tableopts::TableFile;
-use rp_config::view::{set_ini_values, CabView, VIEW_SECTION};
+use rp_config::view::{limits, set_ini_values, CabView, VIEW_SECTION};
 use rp_config::vpx::{table_stem, Ini};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -45,6 +45,9 @@ pub(crate) fn writing() -> MutexGuard<'static, ()> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Trial {
     table: PathBuf,
+    /// Its settings file (not in a note made before v0.4.39).
+    #[serde(default)]
+    ini: Option<PathBuf>,
     /// The table's own values for `KEYS`, as its file had them, and the trial's.
     own: [String; 3],
     small: [String; 3],
@@ -55,7 +58,8 @@ struct Trial {
 pub struct Target {
     pub title: String,
     pub table: TableFile,
-    /// VPX's own settings file: only for a table this page can fit.
+    /// VPX's own settings file, if there's one: without it, this page
+    /// can't fit the table.
     pub main_ini: Option<PathBuf>,
 }
 
@@ -135,7 +139,7 @@ pub fn running_view(target: &Target, started: SystemTime) -> Result<CabView, Str
     }
     let own = if path.is_file() { Ini::read(&path).map_err(|e| format!("{e:#}"))? } else { Ini::default() };
     let main = Ini::read(target.main_ini.as_ref().ok_or("This table can't be fitted")?).map_err(|e| format!("{e:#}"))?;
-    CabView::read(&target.table.path, &own, &main).map_err(|e| {
+    CabView::read(&target.table.path, target.table.format, &own, &main).map_err(|e| {
         log::warn!("Playfield Size & Position: {}: {e:#}", target.table.path.display());
         e.to_string()
     })
@@ -299,23 +303,23 @@ fn saved_values(path: &Path) -> Option<[String; 3]> {
 
 /// Makes `table` 10% smaller for its next run. `end_trial` puts its own
 /// view back.
-pub fn start_trial(backups: &Path, table: &Path) -> Result<(), String> {
+pub fn start_trial(backups: &Path, table: &TableFile) -> Result<(), String> {
     end_trial(backups);
     let _writing = writing();
     if trial_file(backups).exists() {
         return Err("Another table's own view couldn't be put back yet".into());
     }
-    let path = table_ini(table);
+    let path = table.ini();
     let own = saved_values(&path).ok_or("This table has no saved cabinet view yet. In the table, press F12 and save its view once")?;
     let [x, y, v] = numbers(&own).ok_or("This table's saved view can't be read")?;
-    if x.min(y) * SHRINK < 0.5 {
+    if x.min(y) * SHRINK < limits(table.format).0 .0 {
         return Err("This table is already as small as VPX allows".into());
     }
     let small = [x * SHRINK, y * SHRINK, v].map(|n| format!("{n:.6}"));
     let before = std::fs::read(&path).map_err(|e| format!("Couldn't read the table's settings: {e}"))?;
     let after = with_values(&before, &small)?;
     // The way back is on disk before anything changes.
-    write_trial(backups, &Trial { table: table.to_path_buf(), own, small }).map_err(|e| format!("Couldn't note the table's own view, so nothing was changed: {e}"))?;
+    write_trial(backups, &Trial { table: table.path.clone(), ini: Some(path.clone()), own, small }).map_err(|e| format!("Couldn't note the table's own view, so nothing was changed: {e}"))?;
     if let Err(e) = replace(&path, &after) {
         forget_trial(backups);
         return Err(format!("Couldn't write the table's settings: {e}"));
@@ -338,7 +342,7 @@ pub fn end_trial(backups: &Path) {
         }
         return;
     };
-    let path = table_ini(&t.table);
+    let path = t.ini.clone().unwrap_or_else(|| table_ini(&t.table));
     let now = saved_values(&path).and_then(|v| numbers(&v));
     let ours = now.zip(numbers(&t.small)).is_some_and(|(a, b)| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4));
     if ours {
@@ -417,13 +421,13 @@ mod tests {
     use super::*;
 
     fn file(path: PathBuf) -> TableFile {
-        TableFile { path, format: rp_config::options::Format::V10_9, scripts: None }
+        TableFile { path, format: rp_config::options::Format::V10_9, vpx: PathBuf::new() }
     }
 
     const INI: &str = "[Player]\r\nVolume = 5\r\n[TableOverride]\r\nViewCabScaleX = 1.069539\r\nViewCabScaleY = 1.069539\r\nViewCabVOfs = 0.004402\r\n";
 
     fn view() -> CabView {
-        CabView { top: 0.0, bottom: 2246.0, scale_x: 1.069539, scale_y: 1.069539, vofs: 0.004402, window_top: 370.287964, window_bottom: 0.666, screen: 105.4, inclination: 12.5, player_y: 7.6, player_z: 76.2 }
+        CabView { top: 0.0, bottom: 2246.0, scale_x: 1.069539, scale_y: 1.069539, vofs: 0.004402, window_top: 370.287964, window_bottom: 0.666, screen: 105.4, inclination: 12.5, player_y: 7.6, player_z: 76.2, format: rp_config::options::Format::V10_9 }
     }
 
     #[test]
@@ -478,14 +482,14 @@ mod tests {
         end_trial(&backups); // none on: nothing happens
 
         // Closed without Apply: the file is as it was, to the byte.
-        start_trial(&backups, &table).unwrap();
+        start_trial(&backups, &file(table.clone())).unwrap();
         assert!(std::fs::read_to_string(&ini).unwrap().contains("ViewCabScaleY = 0.962585\r\n"));
         let small = CabView { scale_x: 0.962585, scale_y: 0.962585, ..view() };
         let shot = Shot::new(1, target.clone(), small, Vec::new(), &backups);
         let info = shot.info(&backups);
         assert!(info.trial && info.top > 3.0 && info.bottom < 97.0 && !info.undo, "{info:?}");
         // Started again while one is on: still from the table's own view.
-        start_trial(&backups, &table).unwrap();
+        start_trial(&backups, &file(table.clone())).unwrap();
         assert_eq!(numbers(&trial(&backups).unwrap().own).unwrap()[0], 1.069539);
         end_trial(&backups);
         assert_eq!(std::fs::read_to_string(&ini).unwrap(), INI);
@@ -493,7 +497,7 @@ mod tests {
 
         // Applied: that stays when the table closes, and Undo goes back to
         // the table's own view, not the trial's.
-        start_trial(&backups, &table).unwrap();
+        start_trial(&backups, &file(table.clone())).unwrap();
         shot.apply(&backups, info.top / 100.0 + 0.02, info.bottom / 100.0, 100.0).unwrap();
         let applied = std::fs::read_to_string(&ini).unwrap();
         end_trial(&backups);
@@ -502,7 +506,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&ini).unwrap(), INI);
 
         // VPX wrote the trial's view back as it closed: what was applied wins.
-        start_trial(&backups, &table).unwrap();
+        start_trial(&backups, &file(table.clone())).unwrap();
         let shrunk = std::fs::read_to_string(&ini).unwrap();
         shot.apply(&backups, info.top / 100.0 + 0.02, info.bottom / 100.0, 100.0).unwrap();
         std::fs::write(&ini, &shrunk).unwrap();
@@ -512,12 +516,12 @@ mod tests {
 
         // A note cut short doesn't block the next trial.
         std::fs::write(trial_file(&backups), "{").unwrap();
-        start_trial(&backups, &table).unwrap();
+        start_trial(&backups, &file(table.clone())).unwrap();
         end_trial(&backups);
         assert_eq!(std::fs::read_to_string(&ini).unwrap(), INI);
 
         // Another view saved in VPX during the trial is left alone.
-        start_trial(&backups, &table).unwrap();
+        start_trial(&backups, &file(table.clone())).unwrap();
         let f12 = INI.replace("1.069539", "1.2");
         std::fs::write(&ini, &f12).unwrap();
         end_trial(&backups);

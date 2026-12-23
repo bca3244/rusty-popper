@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.39] - 2026-12-23
+
+### Added
+- **Phone remote → Playfield Size & Position** now works for the **VPX 10.8.0** tables Popper runs too (and for 10.9 tables run through Popper), with everything it does for the VPX 10.9 playlist: the live picture, *Apply*, *Undo*, *Start 10% Smaller* and *Restart Table*.
+
 ## [0.4.38] - 2026-12-23
 
 ### Added

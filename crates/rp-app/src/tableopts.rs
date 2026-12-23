@@ -14,7 +14,7 @@
 use crate::fit::{copies, next_copy, replace, table_id, table_ini, writing, Target};
 use rp_config::options::{others_saved, script_file, table_options, Format, Kind, Options, OPTION_SECTION};
 use rp_config::view::edit_ini;
-use rp_config::vpx::{table_stem, Ini};
+use rp_config::vpx::{ini_candidates, ini_v10_8, table_stem, Ini};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -26,8 +26,8 @@ use std::time::SystemTime;
 pub struct TableFile {
     pub path: PathBuf,
     pub format: Format,
-    /// VPX 10.8's own scripts folder, where a script for the table may be.
-    pub scripts: Option<PathBuf>,
+    /// The folder of the VPX that runs it.
+    pub vpx: PathBuf,
 }
 
 impl TableFile {
@@ -37,6 +37,14 @@ impl TableFile {
             // Only ever the one named after the table.
             Format::V10_8 => self.path.with_file_name(format!("{}.ini", table_stem(&self.path))),
             Format::V10_9 => table_ini(&self.path),
+        }
+    }
+
+    /// VPX's own settings file.
+    pub fn main_ini(&self) -> Option<PathBuf> {
+        match self.format {
+            Format::V10_8 => ini_v10_8(&self.vpx),
+            Format::V10_9 => ini_candidates(Some(&self.vpx)).into_iter().find(|p| p.is_file()),
         }
     }
 }
@@ -54,14 +62,16 @@ type Source = (PathBuf, Option<SystemTime>, u64);
 impl Cache {
     pub fn read(&self, table: &TableFile) -> Result<Arc<Options>, String> {
         let known = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let TableFile { path, format, scripts } = table;
-        let script = script_file(path, *format, scripts.as_deref()).unwrap_or_else(|| path.clone());
+        let TableFile { path, format, vpx } = table;
+        // (Only 10.8 looks there.)
+        let scripts = vpx.join("scripts");
+        let script = script_file(path, *format, Some(&scripts)).unwrap_or_else(|| path.clone());
         let meta = std::fs::metadata(&script).map_err(|e| format!("Couldn't read the table: {e}"))?;
         let source = (script, meta.modified().ok(), meta.len());
         if let Some((_, o)) = known().get(table).filter(|(s, _)| *s == source) {
             return Ok(o.clone());
         }
-        let options = Arc::new(table_options(path, *format, scripts.as_deref()).map_err(|e| {
+        let options = Arc::new(table_options(path, *format, Some(&scripts)).map_err(|e| {
             log::warn!("Table Options: {}: {e:#}", path.display());
             e.to_string()
         })?);
@@ -348,11 +358,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("T.vbs"), SCRIPT).unwrap();
-        (TableFile { path: root.join("T.vpx"), format, scripts: None }, root.join("T.ini"), root.join("backups"))
+        (TableFile { path: root.join("T.vpx"), format, vpx: PathBuf::new() }, root.join("T.ini"), root.join("backups"))
     }
 
     fn file(path: &str) -> TableFile {
-        TableFile { path: path.into(), format: Format::V10_9, scripts: None }
+        TableFile { path: path.into(), format: Format::V10_9, vpx: PathBuf::new() }
     }
 
     fn set(options: &[(&str, f64)]) -> Vec<(String, f64)> {
@@ -372,7 +382,7 @@ mod tests {
         assert_eq!(step_order(&twice, 9, true), ["d", "a", "b"].map(file).each_ref());
         // Nor one both versions run.
         let mut both = twice.clone();
-        both[3].table = TableFile { path: "A".into(), format: Format::V10_8, scripts: None };
+        both[3].table = TableFile { path: "A".into(), format: Format::V10_8, vpx: PathBuf::new() };
         assert_eq!(step_order(&both, 9, true), ["d", "a", "b"].map(file).each_ref());
         assert_eq!(step_order(&twice, 3, true), ["b", "c", "d"].map(file).each_ref());
     }
