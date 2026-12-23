@@ -1,5 +1,5 @@
-//! Table Options, on the phone remote: the options a VPX 10.9 table offers in
-//! its F12 menu (see `rp_config::options`), changed from the phone.
+//! Table Options, on the phone remote: the options a VPX 10.8 or 10.9 table
+//! offers in its F12 menu (see `rp_config::options`), changed from the phone.
 //!
 //! Save writes them to the table's own `.ini`, where VPX keeps them; it reads
 //! them when the table starts. A running table can't be told, so it shows
@@ -12,46 +12,67 @@
 //! again after it closes if that happened.
 
 use crate::fit::{copies, next_copy, replace, table_id, table_ini, writing, Target};
-use rp_config::options::{others_saved, script_file, table_options, Kind, Options, OPTION_SECTION};
+use rp_config::options::{others_saved, script_file, table_options, Format, Kind, Options, OPTION_SECTION};
 use rp_config::view::edit_ini;
-use rp_config::vpx::Ini;
+use rp_config::vpx::{table_stem, Ini};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
+/// A `.vpx`, and the VPX version that runs it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TableFile {
+    pub path: PathBuf,
+    pub format: Format,
+    /// VPX 10.8's own scripts folder, where a script for the table may be.
+    pub scripts: Option<PathBuf>,
+}
+
+impl TableFile {
+    /// The settings file that VPX version keeps for the table.
+    pub fn ini(&self) -> PathBuf {
+        match self.format {
+            // Only ever the one named after the table.
+            Format::V10_8 => self.path.with_file_name(format!("{}.ini", table_stem(&self.path))),
+            Format::V10_9 => table_ini(&self.path),
+        }
+    }
+}
+
 /// Each table's options as last read, kept while the
 /// script's file stays the same: the page asks each time it's opened, Next
 /// looks for a table that has some, and a table file is big. Not locked while
 /// a script is read, so a long list doesn't hold up the table being shown.
 #[derive(Default)]
-pub struct Cache(Mutex<HashMap<PathBuf, (Source, Arc<Options>)>>);
+pub struct Cache(Mutex<HashMap<TableFile, (Source, Arc<Options>)>>);
 
 /// The file a table's script came from, with that file's time and size.
 type Source = (PathBuf, Option<SystemTime>, u64);
 
 impl Cache {
-    pub fn read(&self, table: &Path) -> Result<Arc<Options>, String> {
+    pub fn read(&self, table: &TableFile) -> Result<Arc<Options>, String> {
         let known = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let script = script_file(table).unwrap_or_else(|| table.to_path_buf());
+        let TableFile { path, format, scripts } = table;
+        let script = script_file(path, *format, scripts.as_deref()).unwrap_or_else(|| path.clone());
         let meta = std::fs::metadata(&script).map_err(|e| format!("Couldn't read the table: {e}"))?;
         let source = (script, meta.modified().ok(), meta.len());
         if let Some((_, o)) = known().get(table).filter(|(s, _)| *s == source) {
             return Ok(o.clone());
         }
-        let options = Arc::new(table_options(table).map_err(|e| {
-            log::warn!("Table Options: {}: {e:#}", table.display());
+        let options = Arc::new(table_options(path, *format, scripts.as_deref()).map_err(|e| {
+            log::warn!("Table Options: {}: {e:#}", path.display());
             e.to_string()
         })?);
         log::info!("Table Options: {}: {} options, {} not readable", source.0.display(), options.list.len(), options.unread);
-        known().insert(table.to_path_buf(), (source, options.clone()));
+        known().insert(table.clone(), (source, options.clone()));
         Ok(options)
     }
 
     /// Whether Table Options has anything to show for a table: Next and
     /// Previous pass over one that hasn't, or can't be read (that's logged).
-    pub fn has_options(&self, table: &Path) -> bool {
+    pub fn has_options(&self, table: &TableFile) -> bool {
         self.read(table).is_ok_and(|o| !o.list.is_empty())
     }
 }
@@ -105,26 +126,30 @@ struct Step {
 #[derive(Debug, Serialize, Deserialize)]
 struct Pending {
     table: PathBuf,
+    /// Its settings file (not in a note made before v0.4.38).
+    #[serde(default)]
+    ini: Option<PathBuf>,
     options: Vec<(String, String, String)>,
 }
 
-/// A VPX 10.9 table on the wheel, and its place there.
+/// A table with an F12 menu on the wheel, and its place there.
 #[derive(Debug, Clone)]
 pub struct Stop {
     pub at: usize,
     pub title: String,
-    pub table: PathBuf,
+    pub table: TableFile,
 }
 
 /// The tables to look at for Next (or Previous), nearest first: from wheel
 /// position `at` round to it again, without the table that is there.
 /// `stops` is in the wheel's order.
-pub fn step_order(stops: &[Stop], at: usize, next: bool) -> Vec<&Path> {
+pub fn step_order(stops: &[Stop], at: usize, next: bool) -> Vec<&TableFile> {
     // (Nor another entry of that same table. Of one listed twice, only the
     // first counts: that's where the wheel goes for it.)
-    let here = stops.iter().find(|s| s.at == at).map(|s| &s.table);
-    let (after, before): (Vec<&Stop>, Vec<&Stop>) = stops.iter().enumerate().filter(|(n, s)| s.at != at && Some(&s.table) != here && !stops[..*n].iter().any(|o| o.table == s.table)).map(|(_, s)| s).partition(|s| s.at > at);
-    let order: Vec<&Path> = after.into_iter().chain(before).map(|s| s.table.as_path()).collect();
+    let ids: Vec<String> = stops.iter().map(|s| number(&s.table.path)).collect();
+    let here = stops.iter().position(|s| s.at == at).map(|n| &ids[n]);
+    let (after, before): (Vec<&Stop>, Vec<&Stop>) = stops.iter().enumerate().filter(|(n, s)| s.at != at && Some(&ids[*n]) != here && !ids[..*n].contains(&ids[*n])).map(|(_, s)| s).partition(|s| s.at > at);
+    let order: Vec<&TableFile> = after.into_iter().chain(before).map(|s| &s.table).collect();
     if next { order } else { order.into_iter().rev().collect() }
 }
 
@@ -150,7 +175,7 @@ fn ini_at(path: &Path) -> Result<Ini, String> {
 }
 
 pub fn info(backups: &Path, target: &Target, options: &Options) -> Result<Info, String> {
-    let ini = ini_at(&table_ini(&target.table))?;
+    let ini = ini_at(&target.table.ini())?;
     let rows = options.list.iter().map(|o| Row {
         key: o.key.clone(),
         label: o.label.clone(),
@@ -169,20 +194,20 @@ pub fn info(backups: &Path, target: &Target, options: &Options) -> Result<Info, 
     });
     Ok(Info {
         title: target.title.clone(),
-        table: number(&target.table),
+        table: number(&target.table.path),
         options: rows.collect(),
-        more: options.unread > 0 || others_saved(&ini, &options.list) > 0,
-        undo: last_save(backups, &target.table).is_some(),
+        more: options.unread > 0 || (target.table.format == Format::V10_9 && others_saved(&ini, &options.list) > 0),
+        undo: last_save(backups, &target.table.path).is_some(),
     })
 }
 
 /// Saves `wanted` (keys and numbers) in the table's settings file.
 /// `running`: the table is up, or on its way.
-pub fn save(backups: &Path, table: &Path, options: &Options, wanted: &[(&str, f64)], running: bool) -> Result<Change, String> {
+pub fn save(backups: &Path, table: &TableFile, options: &Options, wanted: &[(String, f64)], running: bool) -> Result<Change, String> {
     let _writing = writing();
-    let path = table_ini(table);
-    if !path.is_file() && table.with_extension("pov").is_file() {
-        // VPX takes the view from the .pov only while there's no .ini.
+    let path = table.ini();
+    if table.format == Format::V10_9 && !path.is_file() && table.path.with_extension("pov").is_file() {
+        // 10.9 takes the view from the .pov only while there's no .ini.
         return Err("This table's view is still in an old .pov file. In the table, press F12 and save its view once first".into());
     }
     let ini = ini_at(&path)?;
@@ -203,7 +228,7 @@ pub fn save(backups: &Path, table: &Path, options: &Options, wanted: &[(&str, f6
     let bytes = read(&path)?;
     let edits: Vec<(&str, Option<&str>)> = steps.iter().map(|s| (s.key.as_str(), Some(s.now.as_str()))).collect();
     let after = edit_ini(&bytes, OPTION_SECTION, &edits).ok_or("The table's settings file isn't plain text")?;
-    let kept = next_copy(&dir(backups, table)).and_then(|copy| {
+    let kept = next_copy(&dir(backups, &table.path)).and_then(|copy| {
         std::fs::write(copy.with_extension("json"), serde_json::to_vec(&steps)?)?;
         std::fs::write(&copy, &bytes)?;
         Ok(copy)
@@ -228,11 +253,11 @@ fn when(running: bool) -> &'static str {
 
 /// Puts the options the last Save changed back to what they were. The rest
 /// of the file stays as it is now.
-pub fn undo(backups: &Path, table: &Path, running: bool) -> Result<Change, String> {
+pub fn undo(backups: &Path, table: &TableFile, running: bool) -> Result<Change, String> {
     let _writing = writing();
-    let kept = last_save(backups, table).ok_or("Nothing to undo for this table")?;
+    let kept = last_save(backups, &table.path).ok_or("Nothing to undo for this table")?;
     let steps: Vec<Step> = std::fs::read(kept.with_extension("json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or("The backup can't be read")?;
-    let path = table_ini(table);
+    let path = table.ini();
     let edits: Vec<(&str, Option<&str>)> = steps.iter().map(|s| (s.key.as_str(), s.before.as_deref())).collect();
     let after = edit_ini(&read(&path)?, OPTION_SECTION, &edits).ok_or("The table's settings file isn't plain text")?;
     replace(&path, &after).map_err(|e| format!("Couldn't write the table's settings: {e}"))?;
@@ -259,8 +284,8 @@ fn pending(backups: &Path) -> Option<Pending> {
 
 /// Notes options (key, what the running table has, what's saved now) for
 /// `settle`. An option noted before keeps what the table started with.
-fn note(backups: &Path, table: &Path, options: impl Iterator<Item = (String, String, String)>) {
-    let mut p = pending(backups).filter(|p| p.table == table).unwrap_or(Pending { table: table.to_path_buf(), options: Vec::new() });
+fn note(backups: &Path, table: &TableFile, options: impl Iterator<Item = (String, String, String)>) {
+    let mut p = pending(backups).filter(|p| p.table == table.path).unwrap_or(Pending { table: table.path.clone(), ini: Some(table.ini()), options: Vec::new() });
     for (key, was, now) in options {
         match p.options.iter_mut().find(|(k, ..)| *k == key) {
             Some(o) => o.2 = now,
@@ -283,7 +308,7 @@ pub fn settle(backups: &Path) {
     }
     let _writing = writing();
     if let Some(p) = pending(backups) {
-        let path = table_ini(&p.table);
+        let path = p.ini.clone().unwrap_or_else(|| table_ini(&p.table));
         let same = |a: &str, b: &str| a == b || a.parse::<f64>().ok().zip(b.parse::<f64>().ok()).is_some_and(|(a, b)| (a - b).abs() < 1e-5);
         let again = || -> Result<Vec<String>, String> {
             let ini = ini_at(&path)?;
@@ -318,47 +343,59 @@ mod tests {
 
     const SCRIPT: &str = "x = T.Option(\"Glow\",0,1,1,1,0,Array(\"Off\",\"On\"))\nx = T.Option(\"Volume\",0,1,0.1,0.5,1)\nx = T.Option(f(1),0,1,1,1,0)";
 
-    fn table(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+    fn table(name: &str, format: Format) -> (TableFile, PathBuf, PathBuf) {
         let root = std::env::temp_dir().join(format!("rp-tableopts-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("T.vbs"), SCRIPT).unwrap();
-        (root.join("T.vpx"), root.join("T.ini"), root.join("backups"))
+        (TableFile { path: root.join("T.vpx"), format, scripts: None }, root.join("T.ini"), root.join("backups"))
+    }
+
+    fn file(path: &str) -> TableFile {
+        TableFile { path: path.into(), format: Format::V10_9, scripts: None }
+    }
+
+    fn set(options: &[(&str, f64)]) -> Vec<(String, f64)> {
+        options.iter().map(|(k, n)| (k.to_string(), *n)).collect()
     }
 
     #[test]
     fn next_and_previous_go_round_the_wheel() {
-        let stops = [1, 3, 4, 8].map(|at| Stop { at, title: String::new(), table: PathBuf::from(at.to_string()) });
-        let order = |at, next| step_order(&stops, at, next).iter().map(|t| t.display().to_string()).collect::<String>();
+        let stops = [1, 3, 4, 8].map(|at| Stop { at, title: String::new(), table: file(&at.to_string()) });
+        let order = |at, next| step_order(&stops, at, next).iter().map(|t| t.path.display().to_string()).collect::<String>();
         assert_eq!((order(3, true), order(3, false)), ("481".into(), "184".into()));
         // From something that isn't one of them, and with nowhere to go.
         assert_eq!((order(5, true), order(5, false)), ("8134".into(), "4318".into()));
         assert!(step_order(&stops[..1], 1, true).is_empty());
         // A table listed twice doesn't send Next round in circles.
-        let twice = [(3, "a"), (5, "b"), (9, "c"), (10, "a"), (12, "d")].map(|(at, t)| Stop { at, title: String::new(), table: t.into() });
-        assert_eq!(step_order(&twice, 9, true), ["d", "a", "b"].map(Path::new));
-        assert_eq!(step_order(&twice, 3, true), ["b", "c", "d"].map(Path::new));
+        let twice = [(3, "a"), (5, "b"), (9, "c"), (10, "a"), (12, "d")].map(|(at, t)| Stop { at, title: String::new(), table: file(t) });
+        assert_eq!(step_order(&twice, 9, true), ["d", "a", "b"].map(file).each_ref());
+        // Nor one both versions run.
+        let mut both = twice.clone();
+        both[3].table = TableFile { path: "A".into(), format: Format::V10_8, scripts: None };
+        assert_eq!(step_order(&both, 9, true), ["d", "a", "b"].map(file).each_ref());
+        assert_eq!(step_order(&twice, 3, true), ["b", "c", "d"].map(file).each_ref());
     }
 
     #[test]
     fn saves_and_undoes() {
-        let (table, ini, backups) = table("save");
+        let (table, ini, backups) = table("save", Format::V10_9);
         let options = Cache::default().read(&table).unwrap();
-        let target = Target { title: "T".into(), table: table.clone(), main_ini: PathBuf::new() };
+        let target = Target { title: "T".into(), table: table.clone(), main_ini: None };
         let look = || info(&backups, &target, &options).unwrap();
         assert_eq!((look().options.len(), look().options[0].value, look().more, look().undo), (2, 1.0, true, false));
 
         std::fs::write(&ini, "[P]\r\nA=1\r\n").unwrap();
-        save(&backups, &table, &options, &[("Glow", 0.0), ("Volume", 0.5)], false).unwrap();
+        save(&backups, &table, &options, &set(&[("Glow", 0.0), ("Volume", 0.5)]), false).unwrap();
         assert_eq!(std::fs::read_to_string(&ini).unwrap(), "[P]\r\nA=1\r\n\r\n[TableOption]\r\nGlow = 0\r\n");
         assert!(!pending_file(&backups).exists());
-        save(&backups, &table, &options, &[("Volume", 0.7)], false).unwrap();
+        save(&backups, &table, &options, &set(&[("Volume", 0.7)]), false).unwrap();
         assert!((look().options[1].value - 0.7).abs() < 1e-6 && look().undo);
         // Unchanged, unknown or out of range: nothing is written.
         let now = std::fs::read(&ini).unwrap();
-        assert!(save(&backups, &table, &options, &[("Glow", 0.0)], false).unwrap().message.contains("Already"));
-        assert!(save(&backups, &table, &options, &[("Glow", 1.0), ("Nope", 0.0)], false).is_err());
-        assert!(save(&backups, &table, &options, &[("Volume", 1.5)], false).is_err());
+        assert!(save(&backups, &table, &options, &set(&[("Glow", 0.0)]), false).unwrap().message.contains("Already"));
+        assert!(save(&backups, &table, &options, &set(&[("Glow", 1.0), ("Nope", 0.0)]), false).is_err());
+        assert!(save(&backups, &table, &options, &set(&[("Volume", 1.5)]), false).is_err());
         assert_eq!(std::fs::read(&ini).unwrap(), now);
 
         undo(&backups, &table, false).unwrap();
@@ -368,42 +405,67 @@ mod tests {
         assert!(!look().undo && undo(&backups, &table, false).is_err());
 
         std::fs::remove_file(&ini).unwrap();
-        std::fs::write(table.with_extension("pov"), "x").unwrap();
-        assert!(save(&backups, &table, &options, &[("Glow", 0.0)], false).unwrap_err().contains(".pov"));
-        let _ = std::fs::remove_dir_all(table.parent().unwrap());
+        std::fs::write(table.path.with_extension("pov"), "x").unwrap();
+        assert!(save(&backups, &table, &options, &set(&[("Glow", 0.0)]), false).unwrap_err().contains(".pov"));
+        let _ = std::fs::remove_dir_all(table.path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_vpx_108_table_keeps_its_own_way_of_saving() {
+        let (table, ini, backups) = table("v108", Format::V10_8);
+        std::fs::write(table.path.with_extension("vbs"), SCRIPT.replace("Glow", "Ball Glow %").replace("\"Off\",\"On\"", "\"On\",\"Off\"")).unwrap();
+        // Left from other tables, and not this one's options. The folder's
+        // own .ini is nothing to 10.8 either.
+        let left = "[TableOption]\nLUT = 3.000000\nBall Glow % = 1.000000\n";
+        std::fs::write(&ini, left).unwrap();
+        let options = Cache::default().read(&table).unwrap();
+        let target = Target { title: "T".into(), table: table.clone(), main_ini: None };
+        let look = || info(&backups, &target, &options).unwrap();
+        // 1 is "Off" here.
+        assert_eq!((look().options[0].key.as_str(), look().options[0].value), ("Ball Glow %", 0.0));
+        save(&backups, &table, &options, &set(&[("Ball Glow %", 1.0), ("Volume", 0.7)]), true).unwrap();
+        let saved = std::fs::read_to_string(&ini).unwrap();
+        assert_eq!(saved, "[TableOption]\nLUT = 3.000000\nBall Glow % = 0.000000\nVolume = 0.700000\n");
+        // VPX 10.8 puts back what it started with; the file is set right after.
+        std::fs::write(&ini, "[TableOption]\nLUT = 3.000000\nBall Glow % = 1.000000\nVolume = 0.500000\n").unwrap();
+        settle(&backups);
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), saved);
+        undo(&backups, &table, false).unwrap();
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), left);
+        let _ = std::fs::remove_dir_all(table.path.parent().unwrap());
     }
 
     #[test]
     fn options_saved_during_a_game_outlive_it() {
-        let (table, ini, backups) = table("settle");
+        let (table, ini, backups) = table("settle", Format::V10_9);
         let options = Cache::default().read(&table).unwrap();
         settle(&backups);
         let glow = |v: &str| format!("[TableOption]\nGlow = {v}\nVolume = 0.5\n");
         let now = || std::fs::read_to_string(&ini).unwrap();
         // VPX wrote what it started with: ours goes back in.
         std::fs::write(&ini, glow("1")).unwrap();
-        save(&backups, &table, &options, &[("Glow", 0.0)], true).unwrap();
+        save(&backups, &table, &options, &set(&[("Glow", 0.0)]), true).unwrap();
         std::fs::write(&ini, glow("1")).unwrap();
         settle(&backups);
         assert_eq!(now(), glow("0"));
         assert!(!pending_file(&backups).exists());
         // Set in F12 to something else meanwhile: that stays.
-        save(&backups, &table, &options, &[("Volume", 0.8)], true).unwrap();
+        save(&backups, &table, &options, &set(&[("Volume", 0.8)]), true).unwrap();
         let f12 = glow("0").replace("0.5", "0.2");
         std::fs::write(&ini, &f12).unwrap();
         settle(&backups);
         assert_eq!(now(), f12);
         // Saved, then undone in the same run; VPX wrote nothing.
-        save(&backups, &table, &options, &[("Glow", 1.0)], true).unwrap();
+        save(&backups, &table, &options, &set(&[("Glow", 1.0)]), true).unwrap();
         undo(&backups, &table, true).unwrap();
         settle(&backups);
         assert_eq!(now(), f12);
         // No file at the start, and VPX took ours away as it closed.
         std::fs::remove_file(&ini).unwrap();
-        save(&backups, &table, &options, &[("Glow", 0.0)], true).unwrap();
+        save(&backups, &table, &options, &set(&[("Glow", 0.0)]), true).unwrap();
         std::fs::remove_file(&ini).unwrap();
         settle(&backups);
         assert!(now().contains("Glow = 0"));
-        let _ = std::fs::remove_dir_all(table.parent().unwrap());
+        let _ = std::fs::remove_dir_all(table.path.parent().unwrap());
     }
 }

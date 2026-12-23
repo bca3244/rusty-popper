@@ -248,11 +248,13 @@ pub struct Snapshot {
     pub problem: Option<String>,
     /// The game is a VPX 10.9 table whose edges can be fitted.
     pub fit: bool,
+    /// It's a VPX 10.8 or 10.9 table, whose F12 options can be changed.
+    pub opts: bool,
     /// That table's number, which tells apart two with the same name.
     pub table: Option<String>,
     #[serde(skip)]
-    pub fit_target: Option<crate::fit::Target>,
-    /// The game's place on the wheel, and every VPX 10.9 table there.
+    pub target: Option<crate::fit::Target>,
+    /// The game's place on the wheel, and every table there that may have options.
     #[serde(skip)]
     pub at: usize,
     #[serde(skip)]
@@ -909,9 +911,15 @@ const FIT_SETTLE: Duration = Duration::from_millis(500);
 /// A Playfield Size & Position picture this new is reused (the page asks every 5 s).
 const FIT_REUSE: Duration = Duration::from_secs(3);
 
-/// The table on the cabinet that Playfield Size & Position is about, if it is one.
+impl Snapshot {
+    /// The table that Playfield Size & Position is about, if it is one.
+    fn fit_target(&self) -> Option<crate::fit::Target> {
+        self.target.clone().filter(|t| t.main_ini.is_some())
+    }
+}
+
 fn fit_target(shared: &Shared) -> Option<crate::fit::Target> {
-    shared.snapshot.lock().ok()?.fit_target.clone()
+    shared.snapshot.lock().ok()?.fit_target()
 }
 
 fn backups() -> PathBuf {
@@ -946,7 +954,7 @@ fn fit_jpeg(shared: &Shared, query: &str) -> Response {
 fn fit_shot(shared: &Shared) -> Response {
     let running = |shared: &Shared| {
         let s = shared.snapshot.lock().ok()?;
-        (s.state == "playing").then(|| Some((s.fit_target.clone()?, s.since?))).flatten()
+        (s.state == "playing").then(|| Some((s.fit_target()?, s.since?))).flatten()
     };
     let Some((target, since)) = running(shared) else { return text(409, "No VPX 10.9 table is on the playfield") };
     let started = millis(since);
@@ -1021,7 +1029,7 @@ fn fit_apply(shared: &Shared, query: &str) -> Response {
     let (Some(top), Some(bottom), Some(stretch)) = (num("top"), num("bottom"), num("stretch")) else { return text(400, "Bad edges") };
     let run = fit_run(query);
     let mut shot = relock(&shared.fit, |_| None);
-    let Some((state, target, since)) = shared.snapshot.lock().ok().map(|s| (s.state, s.fit_target.clone(), s.since)) else { return text(409, "The cabinet is busy") };
+    let Some((state, target, since)) = shared.snapshot.lock().ok().map(|s| (s.state, s.fit_target(), s.since)) else { return text(409, "The cabinet is busy") };
     // On the wheel, the last run's picture still counts. While a table is
     // up, only a picture of this very run does.
     let shot = shot.as_mut().filter(|s| Some(s.run) == run).filter(|s| match (since, &target) {
@@ -1101,16 +1109,16 @@ fn settings_in(ini: &[u8]) -> Vec<Vec<u8>> {
 /// Runs `change`, which writes `target`'s settings file, and remembers
 /// whether the running table now needs a restart to show it.
 fn noting_change<T>(shared: &Shared, target: &crate::fit::Target, change: impl FnOnce() -> T) -> T {
-    let read = || settings_in(&std::fs::read(crate::fit::table_ini(&target.table)).unwrap_or_default());
+    let read = || settings_in(&std::fs::read(target.table.ini()).unwrap_or_default());
     let before = read();
     let done = change();
-    let since = shared.snapshot.lock().ok().filter(|s| s.fit_target.as_ref() == Some(target)).and_then(|s| s.since);
+    let since = shared.snapshot.lock().ok().filter(|s| s.target.as_ref() == Some(target)).and_then(|s| s.since);
     let Some(since) = since else { return done };
     let after = read();
     let mut edited = relock(&shared.edited, |_| None);
-    match edited.as_mut().filter(|e| e.of_run(&target.table, since)) {
+    match edited.as_mut().filter(|e| e.of_run(&target.table.path, since)) {
         Some(e) => e.differs = e.before != after,
-        None => *edited = Some(Edited { table: target.table.clone(), since, differs: before != after, before }),
+        None => *edited = Some(Edited { table: target.table.path.clone(), since, differs: before != after, before }),
     }
     done
 }
@@ -1118,23 +1126,23 @@ fn noting_change<T>(shared: &Shared, target: &crate::fit::Target, change: impl F
 /// Whether the running table was changed from the page and hasn't been
 /// restarted since.
 fn restart_due(shared: &Shared, snap: &Snapshot) -> bool {
-    let (Some(target), Some(since)) = (&snap.fit_target, snap.since) else { return false };
-    relock(&shared.edited, |_| None).as_ref().is_some_and(|e| e.differs && e.of_run(&target.table, since))
+    let (Some(target), Some(since)) = (&snap.target, snap.since) else { return false };
+    relock(&shared.edited, |_| None).as_ref().is_some_and(|e| e.differs && e.of_run(&target.table.path, since))
 }
 
 /// The table Table Options is about, and whether it's up (or on its way).
 fn options_target(shared: &Shared) -> Option<(crate::fit::Target, bool)> {
     let s = shared.snapshot.lock().ok()?;
-    Some((s.fit_target.clone()?, s.state != "menu"))
+    Some((s.target.clone()?, s.state != "menu"))
 }
 
 fn options_info(shared: &Shared) -> Response {
-    let Some((target, _)) = options_target(shared) else { return text(409, "Pick a VPX 10.9 table on the wheel first") };
+    let Some((target, _)) = options_target(shared) else { return text(409, "Pick a VPX 10.8 or 10.9 table on the wheel first") };
     let options = shared.options.read(&target.table);
     json_or(options.and_then(|o| crate::tableopts::info(&backups(), &target, &o)))
 }
 
-/// Table Options' picker: the VPX 10.9 tables on the wheel, and which have
+/// Table Options' picker: the VPX tables on the wheel, and which have
 /// options.
 fn options_tables(shared: &Shared) -> Response {
     #[derive(Serialize)]
@@ -1156,7 +1164,7 @@ fn options_tables(shared: &Shared) -> Response {
         if shared.snapshot.lock().is_ok_and(|s| s.state != "menu") {
             return text(409, "A table is running");
         }
-        list.push(Entry { table: crate::tableopts::number(&s.table), title: &s.title, some: shared.options.has_options(&s.table) });
+        list.push(Entry { table: crate::tableopts::number(&s.table.path), title: &s.title, some: shared.options.has_options(&s.table) });
     }
     json_or(Ok(list))
 }
@@ -1169,27 +1177,42 @@ fn options_step(shared: &Shared, query: &str, tx: &Sender<Queued>) -> Response {
     };
     let found = crate::tableopts::step_order(&tables, at, query_value(query, "dir") != Some("prev")).into_iter().find(|t| shared.options.has_options(t));
     match found {
-        Some(table) => run_command(Command::ShowTable(crate::tableopts::number(table)), tx, shared.wake.as_ref()),
+        Some(table) => run_command(Command::ShowTable(crate::tableopts::number(&table.path)), tx, shared.wake.as_ref()),
         None => text(409, "No other table on this wheel has options"),
     }
 }
 
 /// The table a change is for: refused if the cabinet has moved on to another.
 fn options_change(shared: &Shared, query: &str, change: impl FnOnce(&crate::fit::Target, bool) -> Result<crate::tableopts::Change, String>) -> Response {
-    let Some((target, running)) = options_target(shared).filter(|(t, _)| query_value(query, "table") == Some(crate::tableopts::number(&t.table).as_str())) else {
+    let Some((target, running)) = options_target(shared).filter(|(t, _)| query_value(query, "table") == Some(crate::tableopts::number(&t.table.path).as_str())) else {
         return text(409, "The cabinet is on another table now");
     };
     json_or(changing_settings(shared, &target, || change(&target, running)))
 }
 
-/// `o.<key>=<number>` for each option to change.
+/// `o.<key>=<number>` for each option to change (its key percent-encoded).
 fn options_save(shared: &Shared, query: &str) -> Response {
-    let wanted: Option<Vec<(&str, f64)>> = query.split('&').filter_map(|kv| kv.strip_prefix("o.")).map(|kv| kv.split_once('=').and_then(|(k, v)| Some((k, v.parse().ok()?)))).collect();
+    let wanted: Option<Vec<(String, f64)>> = query.split('&').filter_map(|kv| kv.strip_prefix("o.")).map(|kv| kv.split_once('=').and_then(|(k, v)| Some((percent_decoded(k)?, v.parse().ok()?)))).collect();
     let Some(wanted) = wanted.filter(|w| !w.is_empty()) else { return text(400, "Bad options") };
     options_change(shared, query, |target, running| {
         let options = shared.options.read(&target.table)?;
         crate::tableopts::save(&backups(), &target.table, &options, &wanted, running)
     })
+}
+
+/// `%20` and the like as text; `None` when that makes no sense.
+fn percent_decoded(text: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut bytes = text.bytes();
+    while let Some(b) = bytes.next() {
+        out.push(if b == b'%' {
+            let digit = |b: Option<u8>| char::from(b?).to_digit(16);
+            (digit(bytes.next())? * 16 + digit(bytes.next())?) as u8
+        } else {
+            b
+        });
+    }
+    String::from_utf8(out).ok()
 }
 
 fn options_undo(shared: &Shared, query: &str) -> Response {
@@ -1627,23 +1650,25 @@ impl crate::App {
                 OTHER => "other",
                 _ => "menu",
             };
-            // A VPX 10.9 table's edges can be fitted from the page.
-            let fit_target = item.zip(vpx).and_then(|(it, v)| {
+            // A VPX table's options, and one of 10.9's own tables' edges,
+            // can be changed from the page.
+            let target = item.and_then(|it| {
                 Some(crate::fit::Target {
                     title: it.title.clone(),
-                    table: it.vpx_table()?,
-                    main_ini: v.ini_path.clone().or_else(|| rp_config::vpx::ini_candidates(Some(&v.root)).into_iter().find(|p| p.is_file()))?,
+                    table: it.table.clone()?,
+                    main_ini: it.vpx_table().and(vpx).and_then(|v| v.ini_path.clone().or_else(|| rp_config::vpx::ini_candidates(Some(&v.root)).into_iter().find(|p| p.is_file()))),
                 })
             });
             let on_wheel = if state == "menu" { view.as_slice() } else { &[] };
-            let tables = on_wheel.iter().enumerate().filter_map(|(at, &i)| Some(crate::tableopts::Stop { at, title: lib.items[i].title.clone(), table: lib.items[i].vpx_table()? })).collect();
+            let tables = on_wheel.iter().enumerate().filter_map(|(at, &i)| Some(crate::tableopts::Stop { at, title: lib.items[i].title.clone(), table: lib.items[i].table.clone()? })).collect();
             Snapshot {
                 state,
-                fit: fit_target.is_some(),
-                table: fit_target.as_ref().map(|t| crate::tableopts::number(&t.table)),
+                fit: target.as_ref().is_some_and(|t| t.main_ini.is_some()),
+                opts: target.is_some(),
+                table: target.as_ref().map(|t| crate::tableopts::number(&t.table.path)),
                 at: on_wheel.iter().position(|&i| Some(i) == index).unwrap_or(0),
                 tables: Arc::new(tables),
-                fit_target,
+                target,
                 wheel_png: game.as_ref().and(item).and_then(|it| it.wheel_png.clone()),
                 game,
                 note,
@@ -1658,6 +1683,13 @@ impl crate::App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn option_names_come_percent_encoded() {
+        assert_eq!(percent_decoded("Cab%20-%205%25%20%28a%26b%29").as_deref(), Some("Cab - 5% (a&b)"));
+        assert_eq!(percent_decoded("Free_Play").as_deref(), Some("Free_Play"));
+        assert_eq!((percent_decoded("a%2"), percent_decoded("a%zz"), percent_decoded("%ff")), (None, None, None));
+    }
 
     #[test]
     fn an_undone_option_leaves_the_same_settings() {

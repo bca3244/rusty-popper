@@ -422,7 +422,8 @@ function show(s) {
   $("table-buttons").hidden = s.state !== "playing";
   // On the wheel: the cabinet's Start and flipper buttons.
   $("menu-buttons").hidden = s.state !== "menu";
-  $("table-pages").hidden = !s.fit;
+  $("table-pages").hidden = !s.opts;
+  $("open-fit").hidden = !s.fit;
   for (const el of document.querySelectorAll(".due")) el.hidden = !s.restart_due;
   showFit(s);
   showOpts(s);
@@ -979,7 +980,7 @@ const optsNote = (text, err) => { $("opts-note").textContent = text; $("opts-not
 const optsSame = (o, a, b) => Math.abs(a - b) < o.step / 100;
 const optsChanges = () => (optsList || []).filter((o) => !optsSame(o, o.now, o.value));
 function showOpts(s) {
-  const table = s.fit && s.game ? s.game.title : "", key = s.table || "";
+  const table = s.opts && s.game ? s.game.title : "", key = s.table || "";
   if (key === optsKey && table === optsTable && s.state === optsState) {
     if (optsAway !== null) { optsAway = null; if (!optsBusy) optsNote(""); } // the wheel is back
     return;
@@ -1033,8 +1034,8 @@ function optsButtons() {
   $("opts-pick").hidden = !picking;
   $("opts-prev").hidden = $("opts-next").hidden = !picking;
   for (const id of ["opts-prev", "opts-next", "opts-pick"]) $(id).disabled = optsBusy || optsMoving;
-  $("opts-title").textContent = optsTable || "No VPX 10.9 table selected";
-  $("opts-help").textContent = !optsTable ? "Pick a VPX 10.9 table on the wheel." : !optsList ? "Reading the table's options…"
+  $("opts-title").textContent = optsTable || "No VPX table selected";
+  $("opts-help").textContent = !optsTable ? "Pick a VPX 10.8 or 10.9 table on the wheel." : !optsList ? "Reading the table's options…"
     : !some ? "This table's script has no options of its own." : "The options in this table's F12 menu. " + (up ? "Saved changes show after a restart." : "Saved changes show when the table starts.");
   $("opts-list").hidden = !some;
   if (!optsList) $("opts-more").hidden = true;
@@ -1185,7 +1186,7 @@ async function optsDo(b, path, args, wait) {
   mark(b, done, optsButtons);
   if (done) { poll1(); await loadOpts(true); } else optsButtons();
 }
-$("opts-save").addEventListener("click", () => optsDo($("opts-save"), "/api/options/save", optsChanges().map((o) => "&o." + o.key + "=" + Number(o.now.toFixed(6))).join(""), "Saving…"));
+$("opts-save").addEventListener("click", () => optsDo($("opts-save"), "/api/options/save", optsChanges().map((o) => "&o." + encodeURIComponent(o.key) + "=" + Number(o.now.toFixed(6))).join(""), "Saving…"));
 $("opts-undo").addEventListener("click", () => optsDo($("opts-undo"), "/api/options/undo", "", "Undoing…"));
 $("opts-defaults").addEventListener("click", () => {
   for (const o of optsList) { o.now = o.default; o.show(); }

@@ -8,8 +8,11 @@
 use crate::wheel;
 use anyhow::{bail, Result};
 use crate::discover::Vpx;
+use crate::tableopts::TableFile;
+use rp_config::options::Format;
 use rp_config::{self as config, vpx, Slot};
 use rp_db::{self as db, Emulator, Game};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -98,6 +101,62 @@ fn vpx_game_id(path: &Path) -> i64 {
     -((h >> 2) as i64) - 1
 }
 
+/// The table file of a Popper game that VPX 10.8 or 10.9 runs. Which one it
+/// is, the exe says (`version` reads it). VPX 10.8.1's test builds changed how
+/// options are saved from one to the next, so those are left out.
+fn popper_table(emu: &Emulator, game: &Game, version: &mut dyn FnMut(&Path) -> Option<String>) -> Option<TableFile> {
+    if !crate::fit::supported(game.file_name.as_ref()) {
+        return None;
+    }
+    let exes = vpx_exes(emu, game.alt_exe.as_deref());
+    let mut formats = exes.iter().filter_map(|exe| version(exe)).map(|v| match v.split('.').collect::<Vec<_>>()[..] {
+        ["10", "8", "0", ..] => Some(Format::V10_8),
+        ["10", "9", ..] => Some(Format::V10_9),
+        _ => None,
+    });
+    let format = formats.next()??;
+    // A script that picks between versions as it runs: no telling.
+    if !formats.all(|f| f == Some(format)) {
+        return None;
+    }
+    let path = emu.games_dir.as_ref().map_or_else(|| PathBuf::from(&game.file_name), |d| d.join(&game.file_name));
+    let scripts = exes[0].parent().filter(|_| format == Format::V10_8).map(|d| d.join("scripts"));
+    Some(TableFile { path, format, scripts })
+}
+
+/// The VPX programs an emulator's launch script names: the game's own
+/// (Popper's ALTEXE) if it has one the script takes.
+fn vpx_exes(emu: &Emulator, alt_exe: Option<&str>) -> Vec<PathBuf> {
+    let Some(root) = &emu.launch_dir else { return Vec::new() };
+    let is_vpx = |name: &str| name.to_ascii_lowercase().starts_with("vpinball");
+    let script = emu.launch_script.to_ascii_lowercase();
+    if let Some(alt) = alt_exe.map(str::trim).filter(|a| !a.is_empty() && script.contains("[altexe]")) {
+        let name = if alt.to_ascii_lowercase().ends_with(".exe") { alt.to_string() } else { format!("{alt}.exe") };
+        let file = name.rsplit(['\\', '/']).next().unwrap_or_default();
+        return if is_vpx(file) { vec![root.join(&name)] } else { Vec::new() };
+    }
+    let mut out: Vec<PathBuf> = Vec::new();
+    for line in script.lines().map(str::trim).filter(|l| l.trim_start_matches('@').split_whitespace().next() != Some("rem") && !l.starts_with("::")) {
+        for (end, _) in line.match_indices(".exe") {
+            // From the quote (or the like) before it, or the space if there's none.
+            let before = &line[..end];
+            let from = before.rfind(['"', '=', '(', ')', '&', '|', '<', '>', ',']).map_or(0, |i| i + 1);
+            let path = &before[from..];
+            let (dir, name) = path.rfind(['\\', '/']).map_or(("", path), |i| (&path[..i], &path[i + 1..]));
+            let name = name.rsplit(' ').next().unwrap_or_default();
+            if !is_vpx(name) {
+                continue;
+            }
+            let dir = dir.find(':').and_then(|i| i.checked_sub(1)).map_or_else(|| root.clone(), |i| PathBuf::from(&dir[i..]));
+            let exe = dir.join(format!("{name}.exe"));
+            if !out.contains(&exe) {
+                out.push(exe);
+            }
+        }
+    }
+    out
+}
+
 /// The emulator VPX 10.9's tables launch with: `<exe> -Play "<table>"`, and
 /// closed (when asked to from the menu) as Windows asks a program to close.
 /// `START /B` keeps it on the script's own hidden console (Beta 1 builds
@@ -168,6 +227,8 @@ pub struct Item {
     pub media_dir: PathBuf,
     pub wheel_png: Option<PathBuf>,
     pub kind: Kind,
+    /// Its file, when it's one whose F12 options the phone remote can change.
+    pub table: Option<TableFile>,
     /// Where its media files are.
     pub media_files: MediaFiles,
 }
@@ -197,7 +258,8 @@ impl std::fmt::Debug for MediaFiles {
 }
 
 impl Item {
-    /// A VPX 10.9 table's file, if this is one the phone remote can change.
+    /// A VPX 10.9 table's file, if this is one whose size and position the
+    /// phone remote can change (not one Popper runs).
     pub fn vpx_table(&self) -> Option<PathBuf> {
         match &self.kind {
             Kind::Game { game, emu } if emu.id == VPX_EMU_ID && crate::fit::supported(game.file_name.as_ref()) => Some(PathBuf::from(&game.file_name)),
@@ -391,6 +453,7 @@ impl Library {
             (indexes, tables)
         });
         let files = |dir: &Path| MediaFiles { index: indexes.iter().find(|(d, _)| d == dir).and_then(|(_, ix)| ix.clone()), ..MediaFiles::default() };
+        let mut versions: HashMap<PathBuf, Option<String>> = HashMap::new();
         let mut items: Vec<Item> = match &db {
             Some(db) => db
                 .games()?
@@ -399,7 +462,9 @@ impl Library {
                     let emu = emus.iter().find(|e| e.id == game.emu_id)?; // hidden emulators drop out
                     let media_dir = media_dir_of(emu);
                     let media_files = files(&media_dir);
+                    let table = popper_table(emu, &game, &mut |exe| versions.entry(exe.to_path_buf()).or_insert_with(|| crate::discover::file_version(exe)).clone());
                     Some(Item {
+                        table,
                         title: game.display.clone(),
                         media_name: game.name.clone(),
                         wheel_png: find_wheel(&media_files, &media_dir, &game.name),
@@ -434,6 +499,7 @@ impl Library {
                     rating: t.rating,
                 };
                 items.push(Item {
+                    table: crate::fit::supported(&t.path).then(|| TableFile { path: t.path.clone(), format: Format::V10_9, scripts: None }),
                     title: t.title,
                     wheel_png: media.find(&["Wheel"], VPX_WHEEL_EXTS),
                     media_name: name,
@@ -479,6 +545,7 @@ impl Library {
             let logo = pl.logo.clone().unwrap_or_default();
             let wheel = if logo.is_empty() { None } else { find_wheel(&default_files, &default_media, &logo) };
             items.push(Item {
+                table: None,
                 title: pl.name.clone(),
                 wheel_png: wheel.or_else(|| (Some(n) == vpx_playlist).then(vpx_wheel).flatten()),
                 media_name: logo,
@@ -489,6 +556,7 @@ impl Library {
         }
         for (n, pl) in playlists.iter().enumerate().skip(1) {
             items.push(Item {
+                table: None,
                 title: "Go Back".into(),
                 wheel_png: find_wheel(&default_files, &default_media, "goback"),
                 media_name: pl.logo.clone().unwrap_or_else(|| "goback".into()),
@@ -698,6 +766,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_exe_popper_starts_says_which_vpx_a_table_is_for() {
+        // Popper's own script for VPX, as a cabinet has it.
+        let script = "@echo off\r\nSTART \"\" \"[STARTDIR]Launch\\VPXSTARTER.exe\" 30 10 60 \"Visual Pinball Player\" 2\r\ncd /d \"[DIREMU]\"\r\n@REM\twas VPinballX107.exe\r\nSET VPXEXE=VPinballX64.exe\r\nif NOT \"[ALTEXE]\"==\"\" (SET VPXEXE=[ALTEXE] )\r\nSTART /min \"\" %VPXEXE% -minimized -play \"[GAMEFULLNAME]\"";
+        let emu = |script: &str| Emulator {
+            id: 1,
+            name: "VPX".into(),
+            media_dir: None,
+            games_dir: Some("tables".into()),
+            roms_dir: None,
+            launch_dir: Some("vpx".into()),
+            launch_script: script.into(),
+            post_script: String::new(),
+            keep_displays: Vec::new(),
+            process_name: None,
+        };
+        let names = |script: &str, alt: Option<&str>| vpx_exes(&emu(script), alt).iter().map(|p| p.display().to_string().replace('\\', "/")).collect::<Vec<_>>();
+        assert_eq!(names(script, None), ["vpx/vpinballx64.exe"]);
+        assert_eq!(names(script, Some("VPinballX106")), ["vpx/VPinballX106.exe"]);
+        assert!(names(script, Some("Future Pinball.exe")).is_empty());
+        assert_eq!(names("start /min vpinballx.exe -play x", Some("other")), ["vpx/vpinballx.exe"]);
+        assert_eq!(names("\"[DIREMU]\\VPinballX.exe\" -play x & \"C:/V P/VPinballX_GL.exe\"", None), ["vpx/vpinballx.exe", "c:/v p/vpinballx_gl.exe"]);
+
+        let game = |file: &str| Game {
+            id: 1,
+            emu_id: 1,
+            name: String::new(),
+            display: String::new(),
+            file_name: file.into(),
+            manufacturer: None,
+            year: None,
+            players: None,
+            rom: None,
+            alt_exe: None,
+            custom: Default::default(),
+            alt_mode: None,
+            tags: Vec::new(),
+            rating: 0,
+        };
+        let table = |script: &str, file: &str, version: &str| popper_table(&emu(script), &game(file), &mut |exe| if exe.ends_with("vpinballx_gl.exe") { Some("10.8.0.1".into()) } else { Some(version.to_string()).filter(|v| !v.is_empty()) });
+        assert_eq!(table(script, "A.vpx", "10.8.0.2058"), Some(TableFile { path: Path::new("tables").join("A.vpx"), format: Format::V10_8, scripts: Some(Path::new("vpx").join("scripts")) }));
+        assert_eq!(table(script, "A.vpx", "10.9.0.7447").map(|t| t.format), Some(Format::V10_9));
+        // Older, unknown, not a .vpx, or a script with two versions to pick from.
+        assert!(table(script, "A.vpx", "10.7.4.0").is_none() && table(script, "A.vpx", "10.8.1.5436").is_none() && table(script, "A.vpx", "").is_none() && table(script, "A.vpt", "10.8.0.1").is_none());
+        let both = "if x (vpinballx.exe) else (vpinballx_gl.exe)";
+        assert!(table(both, "A.vpx", "10.9.0.1").is_none() && table(both, "A.vpx", "10.8.0.1").is_some());
+    }
+
+    #[test]
     fn vpx_109_alone_is_one_a_to_z_wheel() {
         let root = std::env::temp_dir().join(format!("rp-vpx-lib-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -750,7 +866,7 @@ mod tests {
         // at kinds past game_count), then the playlists' wheels, then their
         // Go Back wheels. Home (0), two playlists in it, one inside the
         // second, and one inside that.
-        let item = |k| Item { title: String::new(), media_name: String::new(), media_dir: PathBuf::new(), wheel_png: None, kind: k, media_files: MediaFiles::default() };
+        let item = |k| Item { title: String::new(), media_name: String::new(), media_dir: PathBuf::new(), wheel_png: None, kind: k, table: None, media_files: MediaFiles::default() };
         let mut items: Vec<Item> = vec![item(Kind::Back(9)), item(Kind::Back(9))];
         items.extend((1..=4).map(|n| item(Kind::Playlist(n)))); // 2..=5
         items.extend((1..=4).map(|n| item(Kind::Back(n)))); // 6..=9
@@ -769,7 +885,7 @@ mod tests {
 
     #[test]
     fn change_log_names_what_changed() {
-        let item = |k| Item { title: String::new(), media_name: String::new(), media_dir: PathBuf::new(), wheel_png: None, kind: k, media_files: MediaFiles::default() };
+        let item = |k| Item { title: String::new(), media_name: String::new(), media_dir: PathBuf::new(), wheel_png: None, kind: k, table: None, media_files: MediaFiles::default() };
         let pl = |id: i64, name: &str| db::Playlist { id, name: name.into(), sql: None, logo: None, parent: Some(0) };
         let lib = || Library {
             items: (0..3).map(|n| item(Kind::Playlist(n))).collect(),
@@ -795,7 +911,7 @@ mod tests {
 
     #[test]
     fn playlists_open_on_a_game_and_go_back_up() {
-        let item = |k| Item { title: String::new(), media_name: String::new(), media_dir: PathBuf::new(), wheel_png: None, kind: k, media_files: MediaFiles::default() };
+        let item = |k| Item { title: String::new(), media_name: String::new(), media_dir: PathBuf::new(), wheel_png: None, kind: k, table: None, media_files: MediaFiles::default() };
         let pl = |id: i64, parent: Option<i64>| db::Playlist { id, name: id.to_string(), sql: None, logo: None, parent };
         // Item 0 a game; 1, 2 playlists 1 and 2; 3, 4 their Go Back wheels.
         let lib = Library {

@@ -16,6 +16,7 @@
 //! The rest runs on the web server's request threads: small files
 //! only, and nothing the menu needs.
 
+use crate::tableopts::TableFile;
 use rp_config::view::{set_ini_values, CabView, VIEW_SECTION};
 use rp_config::vpx::{table_stem, Ini};
 use serde::{Deserialize, Serialize};
@@ -49,14 +50,13 @@ struct Trial {
     small: [String; 3],
 }
 
-/// A VPX 10.9 table the page can fit.
+/// A table the phone remote's pages can change.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Target {
     pub title: String,
-    /// The `.vpx`.
-    pub table: PathBuf,
-    /// VPX's own settings file.
-    pub main_ini: PathBuf,
+    pub table: TableFile,
+    /// VPX's own settings file: only for a table this page can fit.
+    pub main_ini: Option<PathBuf>,
 }
 
 /// The picture the page marks edges on, and the view it was taken with. One
@@ -129,14 +129,14 @@ const CHANGED: &str = "This table's view settings changed after it started. Rest
 /// launched: a settings file changed since then no longer describes what's
 /// on the screen.
 pub fn running_view(target: &Target, started: SystemTime) -> Result<CabView, String> {
-    let path = table_ini(&target.table);
+    let path = target.table.ini();
     if modified(&path).is_some_and(|t| t > started) {
         return Err(CHANGED.into());
     }
     let own = if path.is_file() { Ini::read(&path).map_err(|e| format!("{e:#}"))? } else { Ini::default() };
-    let main = Ini::read(&target.main_ini).map_err(|e| format!("{e:#}"))?;
-    CabView::read(&target.table, &own, &main).map_err(|e| {
-        log::warn!("Playfield Size & Position: {}: {e:#}", target.table.display());
+    let main = Ini::read(target.main_ini.as_ref().ok_or("This table can't be fitted")?).map_err(|e| format!("{e:#}"))?;
+    CabView::read(&target.table.path, &own, &main).map_err(|e| {
+        log::warn!("Playfield Size & Position: {}: {e:#}", target.table.path.display());
         e.to_string()
     })
 }
@@ -144,13 +144,13 @@ pub fn running_view(target: &Target, started: SystemTime) -> Result<CabView, Str
 impl Info {
     /// A table with no picture yet.
     pub fn of(target: &Target, backups: &Path) -> Info {
-        Info { title: target.title.clone(), stretch: 100.0, bottom: 100.0, trial: trial_of(backups, &target.table).is_some(), undo: last_backup(backups, &target.table).is_some(), ..Info::default() }
+        Info { title: target.title.clone(), stretch: 100.0, bottom: 100.0, trial: trial_of(backups, &target.table.path).is_some(), undo: last_backup(backups, &target.table.path).is_some(), ..Info::default() }
     }
 }
 
 impl Shot {
     pub fn new(id: u64, target: Target, view: CabView, jpeg: Vec<u8>, backups: &Path) -> Shot {
-        let own = trial_of(backups, &target.table).and_then(|t| {
+        let own = trial_of(backups, &target.table.path).and_then(|t| {
             let [x, y, v] = numbers(&t.own)?;
             Some(CabView { scale_x: x, scale_y: y, vofs: v, ..view })
         });
@@ -166,7 +166,7 @@ impl Shot {
     /// Whether the view this run started with is still the one to go by:
     /// nobody but us changed the settings file since.
     pub fn check(&self, started: SystemTime) -> Result<(), String> {
-        match modified(&table_ini(&self.target.table)) {
+        match modified(&self.target.table.ini()) {
             Some(t) if t > started && self.written != Some(t) => Err(CHANGED.into()),
             _ => Ok(()),
         }
@@ -174,7 +174,7 @@ impl Shot {
 
     /// Remembers that the settings file's last change was ours.
     pub fn wrote(&mut self) {
-        self.written = modified(&table_ini(&self.target.table));
+        self.written = modified(&self.target.table.ini());
     }
 
     pub fn info(&self, backups: &Path) -> Info {
@@ -200,18 +200,18 @@ impl Shot {
         }
         let v = self.view.fitted(top, bottom, stretch / 100.0).map_err(|e| e.to_string())?;
         let _writing = writing();
-        let path = table_ini(&self.target.table);
+        let path = self.target.table.ini();
         let before = std::fs::read(&path).map_err(|e| format!("Couldn't read the table's settings: {e}"))?;
         let values = [v.scale_x, v.scale_y, v.vofs].map(|n| format!("{n:.6}"));
         let after = with_values(&before, &values)?;
         // The copy kept is of the table's own view, not a trial's.
-        let trial = trial_of(backups, &self.target.table);
+        let trial = trial_of(backups, &self.target.table.path);
         let own = match &trial {
             Some(t) => with_values(&before, &t.own)?,
             None => before.clone(),
         };
         if after != own {
-            keep(backups, &self.target.table, &own).map_err(|e| format!("Couldn't back up the table's settings, so nothing was changed: {e}"))?;
+            keep(backups, &self.target.table.path, &own).map_err(|e| format!("Couldn't back up the table's settings, so nothing was changed: {e}"))?;
         }
         if after != before {
             replace(&path, &after).map_err(|e| format!("Couldn't write the table's settings: {e}"))?;
@@ -225,7 +225,7 @@ impl Shot {
                 "Saved: width {:.3} (was {:.3}), length {:.3} (was {:.3}), offset {:.2} (was {:.2}). Restart the table to see it.",
                 v.scale_x, self.own.scale_x, v.scale_y, self.own.scale_y, v.vofs, self.own.vofs
             ),
-            undo: last_backup(backups, &self.target.table).is_some(),
+            undo: last_backup(backups, &self.target.table.path).is_some(),
         })
     }
 }
@@ -234,22 +234,22 @@ impl Shot {
 /// the file stays as it is now (VPX may have saved other settings since).
 pub fn undo(backups: &Path, target: &Target) -> Result<Change, String> {
     let _writing = writing();
-    let kept = last_backup(backups, &target.table).ok_or("Nothing to undo for this table")?;
+    let kept = last_backup(backups, &target.table.path).ok_or("Nothing to undo for this table")?;
     let old = Ini::read(&kept).map_err(|e| format!("{e:#}"))?;
     let mut values: [String; 3] = Default::default();
     for (v, k) in values.iter_mut().zip(KEYS) {
         *v = old.get(VIEW_SECTION, k).ok_or("The backup has no saved view")?.to_string();
     }
-    let path = table_ini(&target.table);
+    let path = target.table.ini();
     let before = std::fs::read(&path).map_err(|e| format!("Couldn't read the table's settings: {e}"))?;
     replace(&path, &with_values(&before, &values)?).map_err(|e| format!("Couldn't write the table's settings: {e}"))?;
-    if let Some(t) = trial_of(backups, &target.table) {
+    if let Some(t) = trial_of(backups, &target.table.path) {
         keep_own(backups, t, &values);
     }
     // Kept, but no longer the one to go back to.
     std::fs::rename(&kept, kept.with_extension("ini.undone")).map_err(|e| format!("Undone, but the backup couldn't be renamed: {e}"))?;
     log::info!("Playfield Size & Position: {}: back to scale {} x {}, vertical offset {}", path.display(), values[0], values[1], values[2]);
-    Ok(Change { message: "The view from before the last Apply is back. Restart the table to see it.".into(), undo: last_backup(backups, &target.table).is_some() })
+    Ok(Change { message: "The view from before the last Apply is back. Restart the table to see it.".into(), undo: last_backup(backups, &target.table.path).is_some() })
 }
 
 fn trial_file(backups: &Path) -> PathBuf {
@@ -416,6 +416,10 @@ pub(crate) fn copies(dir: &Path, live: bool) -> Vec<(u32, PathBuf)> {
 mod tests {
     use super::*;
 
+    fn file(path: PathBuf) -> TableFile {
+        TableFile { path, format: rp_config::options::Format::V10_9, scripts: None }
+    }
+
     const INI: &str = "[Player]\r\nVolume = 5\r\n[TableOverride]\r\nViewCabScaleX = 1.069539\r\nViewCabScaleY = 1.069539\r\nViewCabVOfs = 0.004402\r\n";
 
     fn view() -> CabView {
@@ -430,7 +434,7 @@ mod tests {
         let (table, backups) = (root.join("Dr. Dude v1.2.vpx"), root.join("backups"));
         let ini = root.join("Dr. Dude v1.2.ini");
         std::fs::write(&ini, INI).unwrap();
-        let target = Target { title: "Dr. Dude".into(), table, main_ini: root.join("none.ini") };
+        let target = Target { title: "Dr. Dude".into(), table: file(table), main_ini: Some(root.join("none.ini")) };
         let shot = Shot::new(7, target.clone(), view(), Vec::new(), &backups);
         assert!(!shot.info(&backups).undo && shot.info(&backups).stretch == 100.0);
         assert!(undo(&backups, &target).is_err());
@@ -441,7 +445,7 @@ mod tests {
         // The same again changes (and keeps) nothing; another mark starts
         // from the picture, not from what was applied.
         shot.apply(&backups, 0.04, 0.95, 100.0).unwrap();
-        assert_eq!(copies(&backup_dir(&backups, &target.table), true).len(), 1);
+        assert_eq!(copies(&backup_dir(&backups, &target.table.path), true).len(), 1);
         let said = shot.apply(&backups, 0.0, 1.0, 110.0).unwrap().message;
         assert!(said.starts_with("Saved: width 1.176 (was 1.070), length 1.070 (was 1.070)"), "{said}");
         let wide = Ini::read(&ini).unwrap();
@@ -469,7 +473,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let (table, ini, backups) = (root.join("T.vpx"), root.join("T.ini"), root.join("backups"));
-        let target = Target { title: "T".into(), table: table.clone(), main_ini: root.join("none.ini") };
+        let target = Target { title: "T".into(), table: file(table.clone()), main_ini: Some(root.join("none.ini")) };
         std::fs::write(&ini, INI).unwrap();
         end_trial(&backups); // none on: nothing happens
 
@@ -527,8 +531,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("rp-fit-started-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("a.ini"), INI).unwrap();
-        let target = Target { title: "A".into(), table: root.join("a.vpx"), main_ini: root.join("main.ini") };
-        std::fs::write(&target.main_ini, "[Player]\nBGSet=1\n").unwrap();
+        let target = Target { title: "A".into(), table: file(root.join("a.vpx")), main_ini: Some(root.join("main.ini")) };
+        std::fs::write(target.main_ini.as_ref().unwrap(), "[Player]\nBGSet=1\n").unwrap();
         let hour = std::time::Duration::from_secs(3600);
         assert!(running_view(&target, SystemTime::now() - hour).unwrap_err().contains("Restart the table"));
         assert!(!running_view(&target, SystemTime::now() + hour).unwrap_err().contains("Restart the table"));

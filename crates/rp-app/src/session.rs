@@ -491,7 +491,7 @@ impl App {
         self.lib.items.iter().find(|it| it.game_id() == Some(id)).and_then(|it| it.vpx_table())
     }
 
-    /// Turns the wheel to the VPX 10.9 table the phone names by its number,
+    /// Turns the wheel to the table the phone names by its number,
     /// leaving attract mode; returns which item it is.
     pub(crate) fn show_table(&mut self, table: &str) -> Result<usize, String> {
         if self.menu.is_some() {
@@ -503,10 +503,10 @@ impl App {
             self.end_attract();
         }
         self.close_card();
-        let find = |app: &Self| app.view.iter().position(|&i| app.lib.items[i].vpx_table().is_some_and(|t| crate::tableopts::number(&t) == table));
+        let find = |app: &Self| app.view.iter().position(|&i| app.lib.items[i].table.as_ref().is_some_and(|t| crate::tableopts::number(&t.path) == table));
         let mut pos = find(self);
         // Attract mode was showing another playlist, and the phone with it.
-        let there = |i: &usize| self.lib.items[*i].vpx_table().is_some_and(|t| crate::tableopts::number(&t) == table);
+        let there = |i: &usize| self.lib.items[*i].table.as_ref().is_some_and(|t| crate::tableopts::number(&t.path) == table);
         if pos.is_none() && self.playlist != shown && self.lib.view(shown).iter().any(there) {
             self.open_playlist(shown);
             pos = find(self);
