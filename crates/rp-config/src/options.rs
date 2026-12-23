@@ -1,4 +1,4 @@
-//! The options a VPX 10.9 table offers in its F12 menu ("Table Options"),
+//! The options a VPX 10.8 or 10.9 table offers in its F12 menu ("Table Options"),
 //! read from the table's script without running it.
 //!
 //! A script declares each one as it asks for its value:
@@ -9,8 +9,9 @@
 //! ```
 //!
 //! VPX saves the choices in `[TableOption]` of the table's `.ini`. The rules
-//! here (keys, kinds of option, how a value is written) are VPX's own
-//! (`PinTable::RegisterOption`). A call is left out when its arguments can't
+//! here (keys, kinds of option, how a value is written) are VPX's own, and
+//! differ between the two versions (`PinTable::RegisterOption` in 10.9,
+//! `PinTable::get_Option` in 10.8). A call is left out when its arguments can't
 //! be worked out from the text (names made up while the table runs, say), or
 //! when it sits in an `If` that a `Const` turns off, or that is for VR.
 
@@ -23,9 +24,21 @@ use std::path::{Path, PathBuf};
 /// The section of a table's `.ini` that holds its options.
 pub const OPTION_SECTION: &str = "TableOption";
 
+/// Whose rules a table's options follow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Format {
+    /// VPX 10.8: options go by their plain names, and each is saved as the
+    /// script's own number ("1.000000").
+    V10_8,
+    /// VPX 10.9: names with `_` for all but letters and digits, whole numbers
+    /// for all but an option in steps, and 0/1 for an Off/On one.
+    #[default]
+    V10_9,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
-    /// Off/On, Hide/Show or False/True (saved as 0/1).
+    /// Off/On, Hide/Show or False/True (0/1 here, whatever the script has).
     Toggle,
     /// One of these, saved as `min` plus its place in the list.
     Choice(Vec<String>),
@@ -35,7 +48,7 @@ pub enum Kind {
     Steps,
 }
 
-/// One option, with its numbers as VPX saves them.
+/// One option.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableOption {
     /// Its name in the `.ini`.
@@ -48,6 +61,9 @@ pub struct TableOption {
     pub default: f64,
     /// 0 none, 1 percent, 2 degrees.
     pub unit: u8,
+    format: Format,
+    /// The script's own numbers for a toggle's off and on.
+    off_on: (f64, f64),
 }
 
 impl TableOption {
@@ -55,6 +71,15 @@ impl TableOption {
     /// there's none or it makes no sense.
     pub fn value(&self, saved: Option<&str>) -> f64 {
         let Some(s) = saved.map(str::trim) else { return self.default };
+        if self.format == Format::V10_8 {
+            // Any number is taken to the nearest the option can be; anything
+            // else counts as 0 (C's `atof`).
+            let n = s.replacen(',', ".", 1).parse::<f64>().ok().filter(|n| n.is_finite()).unwrap_or(0.0);
+            return match self.kind {
+                Kind::Toggle => f64::from((n - self.off_on.1).abs() < (n - self.off_on.0).abs()),
+                _ => self.stepped(n),
+            };
+        }
         // Only a plain whole number counts, but for an option in steps: VPX
         // passes over a "1.000000" left from 10.8.
         let number = match self.kind {
@@ -84,6 +109,15 @@ impl TableOption {
         if !n.is_finite() || n < self.min - slack || n > self.max + slack {
             return None;
         }
+        if self.format == Format::V10_8 {
+            let n = match self.kind {
+                Kind::Steps => self.stepped(n),
+                _ if n.fract() != 0.0 => return None,
+                Kind::Toggle => if n == 0.0 { self.off_on.0 } else { self.off_on.1 },
+                _ => n,
+            };
+            return Some(format!("{n:.6}"));
+        }
         Some(match self.kind {
             Kind::Steps => {
                 let t = format!("{:.6}", self.stepped(n));
@@ -105,19 +139,22 @@ pub struct Options {
 }
 
 /// The table's options, from the script VPX would run.
-pub fn table_options(table: &Path) -> Result<Options> {
-    let bytes = match script_file(table) {
+pub fn table_options(table: &Path, format: Format) -> Result<Options> {
+    let bytes = match script_file(table, format) {
         Some(p) => std::fs::read(&p).with_context(|| format!("reading {}", p.display()))?,
         None => embedded_script(table)?,
     };
-    Ok(parse(&decode(&bytes)))
+    Ok(parse(&decode(&bytes), format))
 }
 
 /// The script file that takes the place of the table's own, if there is one:
-/// named after the table, else after its folder.
-pub fn script_file(table: &Path) -> Option<PathBuf> {
+/// named after the table, else after its folder (10.8 knows only the one beside the table).
+pub fn script_file(table: &Path, format: Format) -> Option<PathBuf> {
     let dir = table.parent()?;
     let own = format!("{}.vbs", table_stem(table));
+    if format == Format::V10_8 {
+        return Some(dir.join(own)).filter(|p| p.is_file());
+    }
     let mut tries: Vec<PathBuf> = ["", "user", "scripts"].iter().map(|sub| dir.join(sub).join(&own)).collect();
     if let Some(folder) = dir.file_name() {
         tries.push(dir.join(format!("{}.vbs", folder.to_string_lossy())));
@@ -611,7 +648,7 @@ fn constants(tokens: &[Token]) -> HashMap<String, Value> {
 }
 
 /// The options `script` declares, in its order; the first of a name counts.
-pub fn parse(script: &str) -> Options {
+pub fn parse(script: &str, format: Format) -> Options {
     let tokens = live(tokens(script));
     let names = constants(&tokens);
     let mut out = Options::default();
@@ -629,14 +666,14 @@ pub fn parse(script: &str) -> Options {
             break;
         }
         let args = r.arguments().unwrap_or_default();
-        match option(&args) {
+        match option(&args, format) {
             Ok(o) => {
                 if keys.insert(o.key.to_ascii_lowercase()) {
                     out.list.push(o);
                 }
             }
             Err(Bad::Unknown(name)) => {
-                unread.insert(name.map_or_else(|| format!("#{i}"), |n| key_of(&n).to_ascii_lowercase()));
+                unread.insert(name.map_or_else(|| format!("#{i}"), |n| key_of(&n, format).to_ascii_lowercase()));
             }
             Err(Bad::Refused) => {}
         }
@@ -654,11 +691,14 @@ enum Bad {
 }
 
 /// The option's name in the `.ini`, as VPX makes it: byte for byte.
-fn key_of(name: &str) -> String {
+fn key_of(name: &str, format: Format) -> String {
+    if format == Format::V10_8 {
+        return name.trim().to_string();
+    }
     name.trim().bytes().map(|b| if b.is_ascii_alphanumeric() { char::from(b) } else { '_' }).collect()
 }
 
-fn option(args: &[Option<Value>]) -> std::result::Result<TableOption, Bad> {
+fn option(args: &[Option<Value>], format: Format) -> std::result::Result<TableOption, Bad> {
     let name = args.first().cloned().flatten().and_then(|v| v.text());
     let unknown = || Bad::Unknown(name.clone());
     let label = name.clone().ok_or_else(unknown)?;
@@ -674,11 +714,28 @@ fn option(args: &[Option<Value>]) -> std::result::Result<TableOption, Bad> {
         Some(Some(_)) => return Err(Bad::Refused),
         Some(None) => return Err(unknown()),
     };
-    let key = key_of(&label);
+    let key = key_of(&label, format);
     if min >= max || step <= 0.0 || default < min || default > max || key.is_empty() {
         return Err(Bad::Refused);
     }
-    let made = |kind, min, max, step, default| TableOption { key: key.clone(), label: label.trim().to_string(), kind, min, max, step, default, unit: if unit == 1.0 { 1 } else if unit == 2.0 { 2 } else { 0 } };
+    // 10.8 writes the name as it is, in Windows' own code page: one that
+    // isn't plain text, or that the file would take for something else, is
+    // left alone.
+    if format == Format::V10_8 && (key.starts_with(['[', ';', '#']) || !key.bytes().all(|b| (b' '..=b'~').contains(&b) && b != b'=')) {
+        return Err(unknown());
+    }
+    let made = |kind, min, max, step, default| TableOption {
+        key: key.clone(),
+        label: label.trim().to_string(),
+        kind,
+        min,
+        max,
+        step,
+        default,
+        unit: if unit == 1.0 { 1 } else if unit == 2.0 { 2 } else { 0 },
+        format,
+        off_on: (0.0, 1.0),
+    };
     if args.len() == 7 {
         if step != 1.0 || min.fract() != 0.0 || max.fract() != 0.0 || choices.len() as f64 != max - min + 1.0 {
             return Err(Bad::Refused);
@@ -691,12 +748,17 @@ fn option(args: &[Option<Value>]) -> std::result::Result<TableOption, Bad> {
                 _ => None,
             };
             if let Some(on) = on {
-                return Ok(made(Kind::Toggle, 0.0, 1.0, 1.0, f64::from(default == on)));
+                let off = if on == max { min } else { max };
+                return Ok(TableOption { off_on: (off, on), ..made(Kind::Toggle, 0.0, 1.0, 1.0, f64::from(default == on)) });
             }
         }
         return Ok(made(Kind::Choice(choices), min, max, 1.0, default.trunc()));
     }
-    if step.round() == 1.0 && min.fract() == 0.0 {
+    let whole = match format {
+        Format::V10_8 => step == 1.0 && [min, max, default].iter().all(|n| n.fract() == 0.0),
+        Format::V10_9 => step.round() == 1.0 && min.fract() == 0.0,
+    };
+    if whole {
         return Ok(made(Kind::Whole, min, max.trunc(), 1.0, default.trunc()));
     }
     let mut o = made(Kind::Steps, min, max, step, default);
@@ -706,6 +768,7 @@ fn option(args: &[Option<Value>]) -> std::result::Result<TableOption, Bad> {
 
 #[cfg(test)]
 mod tests {
+    use super::Format::{V10_8, V10_9};
     use super::*;
 
     const SCRIPT: &str = r#"
@@ -736,7 +799,7 @@ End Sub
 
     #[test]
     fn reads_the_options_a_script_declares() {
-        let o = parse(SCRIPT);
+        let o = parse(SCRIPT, V10_9);
         let names: Vec<(&str, &str)> = o.list.iter().map(|o| (o.key.as_str(), o.label.as_str())).collect();
         assert_eq!(
             names,
@@ -787,8 +850,9 @@ Sub Opts
     Style T.Option("Max", 0.25, 1, 0.05, limit, 1), T.Option("Bloom", 0, 1, 0.05, bloom, 1)
 End Sub
 "#,
+            V10_9,
         );
-        assert_eq!(parse("Sub A\nConst Q = 0\nEnd Sub\nSub B\nIf Q Then x = T.Option(\"R\", 0, 1, 1, 0, 0)\nEnd Sub").list.len(), 1);
+        assert_eq!(parse("Sub A\nConst Q = 0\nEnd Sub\nSub B\nIf Q Then x = T.Option(\"R\", 0, 1, 1, 0, 0)\nEnd Sub", V10_9).list.len(), 1);
         let names: Vec<&str> = o.list.iter().map(|o| o.label.as_str()).collect();
         assert_eq!(names, ["Yes 1", "Yes 2", "Yes 3", "Yes 4", "Yes 5", "Yes 6", "Max", "Bloom"]);
         assert!((o.list[6].default - 0.8).abs() < 1e-6 && (o.list[7].default - 0.25).abs() < 1e-6 && o.unread == 0);
@@ -796,7 +860,7 @@ End Sub
 
     #[test]
     fn reads_and_writes_values_as_vpx_does() {
-        let o = parse(SCRIPT).list;
+        let o = parse(SCRIPT, V10_9).list;
         let (glow, lut, volume, height) = (&o[0], &o[2], &o[3], &o[4]);
         assert_eq!((glow.value(None), glow.value(Some("0")), glow.value(Some("on")), glow.value(Some("?"))), (1.0, 0.0, 1.0, 1.0));
         assert_eq!((lut.value(Some("3")), lut.value(Some("Warm")), lut.value(Some("7"))), (3.0, 1.0, 2.0));
@@ -813,18 +877,40 @@ End Sub
     }
 
     #[test]
+    fn vpx_108_saves_the_scripts_own_numbers() {
+        let o = parse(SCRIPT, V10_8);
+        assert_eq!(o.unread, 2);
+        let [glow, rails, lut, volume, height, _, tilt] = &o.list[..] else { panic!() };
+        assert_eq!((glow.key.as_str(), volume.key.as_str(), height.key.as_str()), ("Ball \"Glow\"", "Ramp Volume", "Side Rails Height"));
+        // Show is 0 in this script, and "on" here.
+        assert_eq!((&rails.kind, rails.default, rails.value(Some("0.000000")), rails.value(Some("1.000000"))), (&Kind::Toggle, 0.0, 1.0, 0.0));
+        assert_eq!((rails.text(1.0).as_deref(), rails.text(0.0).as_deref(), rails.text(0.5)), (Some("0.000000"), Some("1.000000"), None));
+        assert_eq!((glow.text(1.0).as_deref(), glow.value(Some("1"))), (Some("1.000000"), 1.0));
+        assert_eq!((lut.value(None), lut.value(Some("3.000000")), lut.value(Some("9")), lut.value(Some("?"))), (2.0, 3.0, 3.0, 1.0));
+        assert_eq!((lut.text(3.0).as_deref(), lut.text(4.0), height.text(-7.0).as_deref()), (Some("3.000000"), None, Some("-7.000000")));
+        assert!((volume.value(Some("0,333")) - 0.33).abs() < 1e-6 && (tilt.value(Some("6.500000")) - 6.5).abs() < 1e-6);
+        assert_eq!(volume.text(0.33).as_deref(), Some("0.330000"));
+        // An Off/On of 1 and 2, and names the file can't hold as they are.
+        let o = parse("x = T.Option(\"Cab - 5% (a)\",1,2,1,2,0,Array(\"Off\",\"On\")) : x = T.Option(\"a=b\",0,1,1,0,0) : x = T.Option(\"\u{e9}\",0,1,1,0,0)", V10_8);
+        assert_eq!((o.list.len(), o.unread, o.list[0].key.as_str(), o.list[0].default), (1, 2, "Cab - 5% (a)", 1.0));
+        assert_eq!((o.list[0].text(0.0).as_deref(), o.list[0].value(Some("2.000000"))), (Some("1.000000"), 1.0));
+        // Steps of 1 from a part number stay as they are.
+        assert_eq!(parse("x = T.Option(\"a\",0.5,3.5,1,1.5,0)", V10_8).list[0].text(2.5).as_deref(), Some("2.500000"));
+    }
+
+    #[test]
     fn odd_scripts_do_no_harm() {
         let deep = format!("x = T.Option({}1", "(".repeat(100_000));
         for s in ["", "\"", "T.Option(", "T.Option(\"a\"", "x = 1 / 0", "a.Option(\"é\",0,1e999,1,0,0)", "_", "&h", deep.as_str()] {
-            assert!(parse(s).list.is_empty(), "{s:.20}");
+            assert!(parse(s, V10_9).list.is_empty(), "{s:.20}");
         }
         // Endless lines and blocks take no longer than any other script.
         let start = std::time::Instant::now();
         for s in ["x.Option(", "x.Option(1, _\n", "sub x(", "if a then ", "if x then\n", "x.Option(a(a(a(", "x = a(a("] {
-            parse(&s.repeat(50_000 / s.len()));
+            parse(&s.repeat(50_000 / s.len()), V10_9);
         }
         assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
-        assert_eq!(parse("a.Option(\"é1\",0,1,1,0,0)").list[0].key, "__1");
+        assert_eq!(parse("a.Option(\"é1\",0,1,1,0,0)", V10_9).list[0].key, "__1");
         assert_eq!(decode(b"caf\xE9 \x93x\x94"), "café \u{201C}x\u{201D}");
     }
 
@@ -851,11 +937,14 @@ End Sub
         std::io::Write::write_all(&mut file.create_stream("/GameStg/GameData").unwrap(), &data).unwrap();
         file.flush().unwrap();
         drop(file);
-        let first = || table_options(&table).unwrap().list[0].label.clone();
+        let first_in = |format| table_options(&table, format).unwrap().list[0].label.clone();
+        let first = || first_in(V10_9);
         assert_eq!(first(), "Inside");
         for (file, name) in [("My Folder.vbs", "Folder"), ("scripts/T v1.2.vbs", "Scripts"), ("T v1.2.vbs", "Beside")] {
             std::fs::write(root.join(file), format!("x = T.Option(\"{name}\",0,1,1,0,0)")).unwrap();
             assert_eq!(first(), name);
+            // VPX 10.8 only looks beside the table.
+            assert_eq!(first_in(V10_8), if name == "Beside" { name } else { "Inside" });
         }
         let _ = std::fs::remove_dir_all(root.parent().unwrap());
     }

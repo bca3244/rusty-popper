@@ -12,7 +12,7 @@
 //! again after it closes if that happened.
 
 use crate::fit::{copies, next_copy, replace, table_id, table_ini, writing, Target};
-use rp_config::options::{others_saved, script_file, table_options, Kind, Options, OPTION_SECTION};
+use rp_config::options::{others_saved, script_file, table_options, Format, Kind, Options, OPTION_SECTION};
 use rp_config::view::edit_ini;
 use rp_config::vpx::Ini;
 use serde::{Deserialize, Serialize};
@@ -30,13 +30,13 @@ type Source = (PathBuf, PathBuf, Option<SystemTime>, u64);
 
 impl Cache {
     pub fn read(&mut self, table: &Path) -> Result<Arc<Options>, String> {
-        let script = script_file(table).unwrap_or_else(|| table.to_path_buf());
+        let script = script_file(table, Format::V10_9).unwrap_or_else(|| table.to_path_buf());
         let meta = std::fs::metadata(&script).map_err(|e| format!("Couldn't read the table: {e}"))?;
         let source = (table.to_path_buf(), script, meta.modified().ok(), meta.len());
         if let Some((_, o)) = self.0.as_ref().filter(|(s, _)| *s == source) {
             return Ok(o.clone());
         }
-        let options = Arc::new(table_options(table).map_err(|e| {
+        let options = Arc::new(table_options(table, Format::V10_9).map_err(|e| {
             log::warn!("Table Options: {}: {e:#}", table.display());
             e.to_string()
         })?);
