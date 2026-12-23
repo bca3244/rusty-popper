@@ -11,6 +11,10 @@
 //! one screen at its full size, once. Readings come at
 //! most a little more often than once a second however many phones ask, and
 //! the duplication is closed a few seconds after the page stops asking.
+//!
+//! A monitor in Windows HDR is read as floating point: Windows' own 8-bit
+//! picture of one is several times too bright, its highlights cut off to
+//! white. `HdrToSdr` puts it back to what an ordinary screen would show.
 
 use std::time::{Duration, Instant};
 
@@ -257,6 +261,17 @@ impl Rgb {
         Rgb { w, h, px }
     }
 
+    /// From an HDR monitor's rows of half-float RGBA, `pitch` bytes apart.
+    pub fn from_rgba16f(data: &[u8], w: usize, h: usize, pitch: usize, lut: &HdrToSdr) -> Rgb {
+        let mut px = Vec::with_capacity(w * h * 3);
+        for row in data.chunks(pitch).take(h) {
+            for p in row[..w * 8].as_chunks::<8>().0 {
+                px.extend_from_slice(&[lut.level(p[0], p[1]), lut.level(p[2], p[3]), lut.level(p[4], p[5])]);
+            }
+        }
+        Rgb { w, h, px }
+    }
+
     /// The part at desktop offset (`x`, `y`), `w` × `h` desktop pixels, from
     /// a picture shrunk `scale` times; clipped to the picture.
     pub fn crop(&self, x: i32, y: i32, w: i32, h: i32, scale: i32) -> Option<Rgb> {
@@ -330,6 +345,46 @@ impl Rgb {
     }
 }
 
+/// Turns an HDR monitor's colour values (half floats, linear, 1.0 = 80 nits)
+/// into ordinary 8-bit ones: Windows' SDR white becomes 255, and anything
+/// brighter (true HDR highlights) stays there. One entry per half float.
+pub struct HdrToSdr {
+    white: f32,
+    levels: Vec<u8>,
+}
+
+impl HdrToSdr {
+    /// `white` is the monitor's SDR white, in units of 80 nits.
+    pub fn new(white: f32) -> HdrToSdr {
+        let levels = (0..=u16::MAX)
+            .map(|bits| {
+                let v = half(bits) / white;
+                // Below black (colours outside sRGB) and not-a-number are 0.
+                let v = if v > 0.0 { v.min(1.0) } else { 0.0 };
+                let s = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+                (s * 255.0).round() as u8
+            })
+            .collect();
+        HdrToSdr { white, levels }
+    }
+
+    fn level(&self, lo: u8, hi: u8) -> u8 {
+        self.levels[usize::from(u16::from_le_bytes([lo, hi]))]
+    }
+}
+
+/// A half float's value.
+fn half(bits: u16) -> f32 {
+    let sign = if bits & 0x8000 == 0 { 1.0 } else { -1.0 };
+    let frac = f32::from(bits & 0x3FF);
+    sign * match (bits >> 10) & 0x1F {
+        0 => frac * 2f32.powi(-24),
+        31 if frac == 0.0 => f32::INFINITY,
+        31 => f32::NAN,
+        e => (1.0 + frac / 1024.0) * 2f32.powi(i32::from(e) - 15),
+    }
+}
+
 /// How many halvings bring `w` × `h` down to `MAX_EDGE`.
 fn halvings(w: u32, h: u32) -> u32 {
     let mut k = 0;
@@ -341,7 +396,7 @@ fn halvings(w: u32, h: u32) -> u32 {
 
 #[cfg(windows)]
 mod gpu {
-    use super::{halvings, Monitor, Rgb};
+    use super::{halvings, HdrToSdr, Monitor, Rgb};
     use std::time::{Duration, Instant};
     use windows::core::Interface;
     use windows::Win32::Foundation::HMODULE;
@@ -363,9 +418,13 @@ mod gpu {
         rect: (i32, i32, i32, i32),
         /// Degrees clockwise from the duplicated image to the desktop.
         turn: i32,
+        /// For the frames of a monitor in HDR; made with the first one.
+        hdr: Option<HdrToSdr>,
+        /// The monitor's SDR white (1.0 = 80 nits), read when it's duplicated.
+        white: f32,
         shrink: Option<Shrink>,
         /// The full-size read-back texture, kept for the next Download.
-        staging: Option<(ID3D11Texture2D, (u32, u32))>,
+        staging: Option<(ID3D11Texture2D, (u32, u32), DXGI_FORMAT)>,
         last: Option<Rgb>,
         scale: i32,
         /// Just duplicated: the next frame is taken whole, waiting for it a little.
@@ -377,6 +436,7 @@ mod gpu {
     /// A copy of the desktop with mipmaps, and a CPU-readable copy of one level.
     struct Shrink {
         size: (u32, u32),
+        format: DXGI_FORMAT,
         tex: ID3D11Texture2D,
         view: ID3D11ShaderResourceView,
         level: u32,
@@ -409,7 +469,7 @@ mod gpu {
                         continue;
                     }
                     let r = desc.DesktopCoordinates;
-                    let mut out = Out { ctx: ctx.clone(), device: device.clone(), output, dup: None, rect: (r.left, r.top, r.right - r.left, r.bottom - r.top), turn: 0, shrink: None, staging: None, last: None, scale: 1, fresh: true, started: None };
+                    let mut out = Out { ctx: ctx.clone(), device: device.clone(), output, dup: None, rect: (r.left, r.top, r.right - r.left, r.bottom - r.top), turn: 0, hdr: None, white: 1.0, shrink: None, staging: None, last: None, scale: 1, fresh: true, started: None };
                     if let Err(e) = out.duplicate() {
                         last_err = Some(e);
                     }
@@ -472,18 +532,76 @@ mod gpu {
         }
     }
 
+    /// SDR white for an HDR monitor whose own can't be read: Windows' usual 200 nits.
+    const DEFAULT_WHITE: f32 = 2.5;
+
+    /// The mapped texture as a picture.
+    ///
+    /// # Safety
+    /// `map` must be a mapped `w` × `h` texture of `format`.
+    unsafe fn picture(map: &D3D11_MAPPED_SUBRESOURCE, w: usize, h: usize, format: DXGI_FORMAT, hdr: Option<&HdrToSdr>) -> Rgb {
+        let pitch = map.RowPitch as usize;
+        let bytes = if format == DXGI_FORMAT_R16G16B16A16_FLOAT { 8 } else { 4 };
+        let data = unsafe { std::slice::from_raw_parts(map.pData as *const u8, pitch * (h - 1) + w * bytes) };
+        match hdr {
+            Some(lut) if bytes == 8 => Rgb::from_rgba16f(data, w, h, pitch, lut),
+            _ if bytes == 8 => Rgb::from_rgba16f(data, w, h, pitch, &HdrToSdr::new(DEFAULT_WHITE)),
+            _ => Rgb::from_bgra(data, w, h, pitch),
+        }
+    }
+
+    /// The SDR white of the monitor on Windows display `name` (`\\.\DISPLAY1`),
+    /// in units of 80 nits: where its "SDR content brightness" slider stands.
+    fn sdr_white(name: &[u16; 32]) -> Option<f32> {
+        use windows::Win32::Devices::Display::*;
+        let (mut np, mut nm) = (0u32, 0u32);
+        let (paths, _modes) = unsafe {
+            GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut np, &mut nm).ok().ok()?;
+            let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); np as usize];
+            let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); nm as usize];
+            QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut np, paths.as_mut_ptr(), &mut nm, modes.as_mut_ptr(), None).ok().ok()?;
+            paths.truncate(np as usize);
+            (paths, modes)
+        };
+        paths.iter().find_map(|p| {
+            let mut source = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
+                header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                    r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                    size: std::mem::size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
+                    adapterId: p.sourceInfo.adapterId,
+                    id: p.sourceInfo.id,
+                },
+                ..Default::default()
+            };
+            if unsafe { DisplayConfigGetDeviceInfo(&mut source.header) } != 0 || source.viewGdiDeviceName != *name {
+                return None;
+            }
+            let mut white = DISPLAYCONFIG_SDR_WHITE_LEVEL {
+                header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                    r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL,
+                    size: std::mem::size_of::<DISPLAYCONFIG_SDR_WHITE_LEVEL>() as u32,
+                    adapterId: p.targetInfo.adapterId,
+                    id: p.targetInfo.id,
+                },
+                ..Default::default()
+            };
+            let ok = unsafe { DisplayConfigGetDeviceInfo(&mut white.header) } == 0 && white.SDRWhiteLevel > 0;
+            ok.then(|| white.SDRWhiteLevel as f32 / 1000.0)
+        })
+    }
+
     impl Out {
         /// Reads the newest copied desktop image (the mip chain's top level)
         /// through a one-off staging texture.
         fn read_full(&mut self) -> Result<Rgb, String> {
             let s = self.shrink.as_ref().ok_or("no picture yet")?;
-            if self.staging.as_ref().is_none_or(|(_, size)| *size != s.size) {
+            if self.staging.as_ref().is_none_or(|(_, size, format)| (*size, *format) != (s.size, s.format)) {
                 let desc = D3D11_TEXTURE2D_DESC {
                     Width: s.size.0,
                     Height: s.size.1,
                     MipLevels: 1,
                     ArraySize: 1,
-                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    Format: s.format,
                     SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
                     Usage: D3D11_USAGE_STAGING,
                     BindFlags: 0,
@@ -492,7 +610,7 @@ mod gpu {
                 };
                 let mut staging = None;
                 unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut staging)) }.map_err(|e| e.message())?;
-                self.staging = Some((staging.ok_or("no staging texture")?, s.size));
+                self.staging = Some((staging.ok_or("no staging texture")?, s.size, s.format));
             }
             let staging = &self.staging.as_ref().ok_or("no staging texture")?.0;
             let mut map = D3D11_MAPPED_SUBRESOURCE::default();
@@ -500,9 +618,7 @@ mod gpu {
                 self.ctx.CopySubresourceRegion(staging, 0, 0, 0, 0, &s.tex, 0, None);
                 self.ctx.Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut map)).map_err(|e| e.message())?;
                 let (w, h) = (s.size.0 as usize, s.size.1 as usize);
-                let pitch = map.RowPitch as usize;
-                let data = std::slice::from_raw_parts(map.pData as *const u8, pitch * (h - 1) + w * 4);
-                let pic = Rgb::from_bgra(data, w, h, pitch);
+                let pic = picture(&map, w, h, s.format, self.hdr.as_ref());
                 self.ctx.Unmap(staging, 0);
                 pic
             };
@@ -510,12 +626,23 @@ mod gpu {
         }
 
         fn duplicate(&mut self) -> Result<(), String> {
-            let dup = unsafe { self.output.DuplicateOutput(&self.device) }.map_err(|e| format!("Desktop Duplication: {}", e.message()))?;
+            // In HDR, only a floating-point picture has the right brightness;
+            // a monitor that isn't still gives the 8-bit one.
+            let formats = [DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_B8G8R8A8_UNORM];
+            let float = self.output.cast::<IDXGIOutput5>().and_then(|o| unsafe { o.DuplicateOutput1(&self.device, 0, &formats) });
+            let dup = match float {
+                Ok(d) => d,
+                Err(e) => {
+                    log::debug!("Live Screens: no HDR capture ({}), using the 8-bit one", e.message());
+                    unsafe { self.output.DuplicateOutput(&self.device) }.map_err(|e| format!("Desktop Duplication: {}", e.message()))?
+                }
+            };
             // The monitor may have moved or changed mode since it was last duplicated.
             if let Ok(d) = unsafe { self.output.GetDesc() } {
                 let r = d.DesktopCoordinates;
                 self.rect = (r.left, r.top, r.right - r.left, r.bottom - r.top);
             }
+            self.white = unsafe { self.output.GetDesc() }.ok().and_then(|d| sdr_white(&d.DeviceName)).unwrap_or(DEFAULT_WHITE);
             self.fresh = true;
             let desc = unsafe { dup.GetDesc() };
             self.turn = match desc.Rotation {
@@ -580,11 +707,18 @@ mod gpu {
             let tex: ID3D11Texture2D = res.cast().map_err(|e| e.message())?;
             let mut d = D3D11_TEXTURE2D_DESC::default();
             unsafe { tex.GetDesc(&mut d) };
-            if d.Format != DXGI_FORMAT_B8G8R8A8_UNORM {
-                return Err(format!("unexpected desktop format {:?}", d.Format));
+            match d.Format {
+                DXGI_FORMAT_B8G8R8A8_UNORM => {}
+                DXGI_FORMAT_R16G16B16A16_FLOAT => {
+                    if self.hdr.as_ref().is_none_or(|h| h.white != self.white) {
+                        log::info!("Live Screens: a monitor is in HDR (SDR white {:.0} nits)", self.white * 80.0);
+                        self.hdr = Some(HdrToSdr::new(self.white));
+                    }
+                }
+                f => return Err(format!("unexpected desktop format {f:?}")),
             }
-            if self.shrink.as_ref().is_none_or(|s| s.size != (d.Width, d.Height)) {
-                self.shrink = Some(self.make_shrink(d.Width, d.Height)?);
+            if self.shrink.as_ref().is_none_or(|s| (s.size, s.format) != ((d.Width, d.Height), d.Format)) {
+                self.shrink = Some(self.make_shrink(d.Width, d.Height, d.Format)?);
             }
             let Some(s) = self.shrink.as_ref() else { return Ok(()) };
             unsafe {
@@ -597,7 +731,7 @@ mod gpu {
             Ok(())
         }
 
-        fn make_shrink(&self, w: u32, h: u32) -> Result<Shrink, String> {
+        fn make_shrink(&self, w: u32, h: u32, format: DXGI_FORMAT) -> Result<Shrink, String> {
             let level = halvings(w, h);
             let small = ((w >> level).max(1), (h >> level).max(1));
             let desc = D3D11_TEXTURE2D_DESC {
@@ -605,7 +739,7 @@ mod gpu {
                 Height: h,
                 MipLevels: level + 1,
                 ArraySize: 1,
-                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                Format: format,
                 SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
                 Usage: D3D11_USAGE_DEFAULT,
                 BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
@@ -629,7 +763,7 @@ mod gpu {
                 self.device.CreateShaderResourceView(tex, None, Some(&mut view)).map_err(|e| e.message())?;
                 self.device.CreateTexture2D(&staging_desc, None, Some(&mut staging)).map_err(|e| e.message())?;
             }
-            Ok(Shrink { size: (w, h), tex: tex.ok_or("no texture")?, view: view.ok_or("no view")?, level, staging: staging.ok_or("no staging texture")?, small })
+            Ok(Shrink { size: (w, h), format, tex: tex.ok_or("no texture")?, view: view.ok_or("no view")?, level, staging: staging.ok_or("no staging texture")?, small })
         }
 
         /// Reads the shrunk copy, turned to the desktop's orientation.
@@ -639,9 +773,7 @@ mod gpu {
             let pic = unsafe {
                 self.ctx.Map(&s.staging, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
                 let (w, h) = (s.small.0 as usize, s.small.1 as usize);
-                let pitch = map.RowPitch as usize;
-                let data = std::slice::from_raw_parts(map.pData as *const u8, pitch * (h - 1) + w * 4);
-                let pic = Rgb::from_bgra(data, w, h, pitch);
+                let pic = picture(&map, w, h, s.format, self.hdr.as_ref());
                 self.ctx.Unmap(&s.staging, 0);
                 pic
             };
@@ -729,6 +861,22 @@ mod tests {
         let p = Rgb::from_bgra(&data, 2, 2, 10);
         assert_eq!(p.px, vec![3, 2, 1, 6, 5, 4, 9, 8, 7, 12, 11, 10]);
         assert!(p.jpeg().is_some_and(|j| j.starts_with(&[0xFF, 0xD8])));
+    }
+
+    #[test]
+    fn hdr_pictures_come_out_as_on_an_ordinary_screen() {
+        assert_eq!((half(0), half(0x3C00), half(0xC000), half(0x4200), half(1)), (0.0, 1.0, -2.0, 3.0, 2f32.powi(-24)));
+        // SDR white at 240 nits, as on a real HDR playfield: 3.0 is white.
+        let lut = HdrToSdr::new(3.0);
+        let level = |bits: u16| lut.levels[usize::from(bits)];
+        assert_eq!((level(0), level(0x4200), level(0x7BFF), level(0x7C00)), (0, 255, 255, 255));
+        // Below black, not a number.
+        assert_eq!((level(0xC000), level(0x7E00)), (0, 0));
+        // 0.642 / 3 = 0.214 linear is sRGB mid grey, 128.
+        assert_eq!(level(0x3923), 128);
+        // One pixel a row, with padding: red, green and blue keep their places.
+        let data = [0x00, 0x42, 0, 0, 0x23, 0x39, 0, 0x3C, 9, 9, 0, 0, 0x00, 0x42, 0, 0, 0, 0x3C];
+        assert_eq!(Rgb::from_rgba16f(&data, 1, 2, 10, &lut).px, vec![255, 0, 128, 0, 255, 0]);
     }
 
     #[test]
