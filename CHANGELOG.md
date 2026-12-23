@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.52] - 2026-12-23
+
+### Changed
+- **Phone remote:** the first three buttons on the main page are now in the order you're likely to want them: *Live Screens*, *Performance & Processes*, then *Rusty Popper Settings*.
+
 ## [0.4.51] - 2026-12-23
 
 ### Added
