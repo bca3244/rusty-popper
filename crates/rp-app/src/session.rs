@@ -464,7 +464,7 @@ impl App {
         Ok(())
     }
 
-    /// The phone remote's Restart Table (Fit Table Edges): closes the running
+    /// The phone remote's Restart Table (Playfield Size & Position): closes the running
     /// table as Exit does, and starts it again once the menu is back. With
     /// `smaller` it starts 10% smaller, for that run only; the table on the
     /// wheel can be started that way too.
@@ -513,7 +513,7 @@ impl App {
             let backups = crate::exe_dir().join("backups");
             if let Some(table) = self.fit_table(id).filter(|_| smaller) {
                 if let Err(why) = crate::fit::start_trial(&backups, &table) {
-                    log::warn!("Fit Table Edges: {}: {why}", table.display());
+                    log::warn!("Playfield Size & Position: {}: {why}", table.display());
                     self.problem = Some((why.clone(), Instant::now()));
                     self.notice = Some((why, Instant::now()));
                     return;

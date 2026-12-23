@@ -21,7 +21,7 @@
 //! the running pinball programs it can end, from `/api/perf` once a second
 //! while it's open (see `sysload`). Its Live Screens view shows a small
 //! picture of each cabinet screen about once a second, captured only while
-//! it's open (see `screencap`). Fit Table Edges shows a running VPX 10.9 table
+//! it's open (see `screencap`). Playfield Size & Position shows a running VPX 10.9 table
 //! the same way, every 5 seconds, and saves the view that puts the marked edges on the
 //! screen's (see `fit`). Table Options lists and saves the options in such a
 //! table's F12 menu (see `tableopts`).
@@ -129,7 +129,7 @@ pub enum Command {
     /// Press a cabinet button on the menu (Start, Left / Right Flipper,
     /// Left / Right Magna-Save), as the real button would.
     Menu(crate::input::Action),
-    /// Close the running table and start it again (Fit Table Edges), 10%
+    /// Close the running table and start it again (Playfield Size & Position), 10%
     /// smaller for that run if so asked.
     RestartTable { smaller: bool },
     /// Hold a flipper down in the running table, keep it down, or let it go.
@@ -268,7 +268,7 @@ struct Shared {
     load: Mutex<crate::sysload::Load>,
     /// The Live Screens capture, open only while a page reads it.
     capture: Mutex<crate::screencap::Capture>,
-    /// Fit Table Edges' last picture. Held while a table's settings are
+    /// Playfield Size & Position's last picture. Held while a table's settings are
     /// written, so two phones can't do it at once.
     fit: Mutex<Option<crate::fit::Shot>>,
     /// The options last read from a table's script.
@@ -880,13 +880,13 @@ fn screen_jpeg(shared: &Shared, n: usize, full: bool) -> Response {
     }
 }
 
-/// Between opening the screen capture and Fit Table Edges' picture: the
+/// Between opening the screen capture and Playfield Size & Position's picture: the
 /// first image Windows hands over can be one from before the table.
 const FIT_SETTLE: Duration = Duration::from_millis(500);
-/// A Fit Table Edges picture this new is reused (the page asks every 5 s).
+/// A Playfield Size & Position picture this new is reused (the page asks every 5 s).
 const FIT_REUSE: Duration = Duration::from_secs(3);
 
-/// The table on the cabinet that Fit Table Edges is about, if it is one.
+/// The table on the cabinet that Playfield Size & Position is about, if it is one.
 fn fit_target(shared: &Shared) -> Option<crate::fit::Target> {
     shared.snapshot.lock().ok()?.fit_target.clone()
 }
@@ -1039,7 +1039,7 @@ fn fit_undo(shared: &Shared) -> Response {
 }
 
 /// Runs `change`, which writes `target`'s settings file, without spoiling
-/// Fit Table Edges' picture of a running table.
+/// Playfield Size & Position's picture of a running table.
 fn changing_settings<T>(shared: &Shared, target: &crate::fit::Target, change: impl FnOnce() -> T) -> T {
     let mut shot = relock(&shared.fit, |_| None);
     let ours = shot.as_ref().zip(shared.snapshot.lock().ok().and_then(|s| s.since)).is_some_and(|(s, since)| s.of_run(target, millis(since)) && s.check(since).is_ok());

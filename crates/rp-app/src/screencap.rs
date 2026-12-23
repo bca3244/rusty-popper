@@ -26,7 +26,7 @@ const MAX_EDGE: u32 = 1280;
 const JPEG_QUALITY: u8 = 72;
 /// Full-size pictures (Download).
 const FULL_QUALITY: u8 = 92;
-/// Half-size pictures (Fit Table Edges).
+/// Half-size pictures (Playfield Size & Position).
 const HALF_QUALITY: u8 = 82;
 /// A full-size picture is reused for this long.
 const FULL_REUSE: Duration = Duration::from_secs(2);

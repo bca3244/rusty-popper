@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.37] - 2026-12-22
+
+### Changed
+- **Phone remote:** *Fit Table Edges* is now called **Playfield Size & Position**, which says what it changes: how much of the table shows, and how wide it is.
+
 ## [0.4.36] - 2026-12-22
 
 ### Fixed

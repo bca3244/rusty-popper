@@ -1286,7 +1286,7 @@ struct App {
     /// game to close, and when it was asked for.
     pending_power: Option<(&'static str, Instant)>,
     /// A table the phone asked to restart (its game id), when, and whether
-    /// it starts 10% smaller this once (Fit Table Edges).
+    /// it starts 10% smaller this once (Playfield Size & Position).
     restart_table: Option<(i64, Instant, bool)>,
     /// Flippers held down from the phone.
     remote_holds: Vec<PhoneHold>,

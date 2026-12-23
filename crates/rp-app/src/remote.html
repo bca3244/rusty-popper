@@ -69,7 +69,7 @@
   .group h2 a.dl[hidden] { display: none; }
   #live-warn { color: var(--dim); font-size: 14px; margin: 0 0 12px; }
   #live-note { color: var(--dim); font-size: 14px; text-align: center; }
-  /* Fit Table Edges: the picture's top and bottom ends, square together,
+  /* Playfield Size & Position: the picture's top and bottom ends, square together,
      with a line on each and everything past the line darkened. */
   #fit-title { font-size: 18px; font-weight: 650; margin: 0 0 4px; }
   #fit-help { color: var(--dim); font-size: 14px; margin: 0 0 12px; }
@@ -289,7 +289,7 @@
     <button id="open-settings" hidden>Settings</button>
     <button id="open-perf">Performance &amp; Processes</button>
     <button id="open-live">Live Screens</button>
-    <button id="open-fit" hidden>Fit Table Edges</button>
+    <button id="open-fit" hidden>Playfield Size &amp; Position</button>
     <button id="open-opts" hidden>Table Options</button>
     <button data-cmd="exit">Exit Rusty Popper</button>
     <button data-cmd="restart" class="power">Restart Cabinet</button>
@@ -724,7 +724,7 @@ async function showLive(l, gen) {
   }));
   if (all && gen === liveGen) liveSeq = l.seq;
 }
-// Fit Table Edges: the running VPX 10.9 table (a new picture every 5 seconds
+// Playfield Size & Position: the running VPX 10.9 table (a new picture every 5 seconds
 // while this view is open and the phone is looking at it), a slider for each
 // end of the screen, and Apply, which saves the view that puts those lines on
 // the screen's edges. Marks are percentages down the picture; a little past
