@@ -2,6 +2,12 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.49] - 2026-12-23
+
+### Added
+- **Phone remote → Table Sound & Volume:** a **decibel meter** that uses the phone's microphone. It shows how loud it is now, the average of the last 10 seconds and the loudest, and can be adjusted to match a real meter. The sound stays on the phone.
+- **Phone remote:** a secure address, `https://` on the same port, because phones only let secure pages use the microphone. The meter has a button that goes there, and the phone warns once that it doesn't know the cabinet.
+
 ## [0.4.48] - 2026-12-23
 
 ### Added

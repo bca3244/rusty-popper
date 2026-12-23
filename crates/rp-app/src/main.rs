@@ -40,6 +40,7 @@ mod sysload;
 mod tablekeys;
 mod tableopts;
 mod textcache;
+mod tls;
 mod updater;
 mod video;
 mod wheel;
