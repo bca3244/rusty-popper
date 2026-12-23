@@ -1,6 +1,7 @@
 //! The phone remote's Table Buttons: pressing Start, Launch Ball, Coin or
 //! Pause in the table that's running, as its keyboard keys, and holding its
-//! flippers down while a finger is on the phone's button.
+//! flippers down while a finger is on the phone's button. Also Sound &
+//! Volume's: VPX's volume keys, and the coin door's buttons for the ROM menu.
 
 use rp_config::vpx;
 
@@ -13,6 +14,13 @@ pub enum TableButton {
     Pause,
     LeftFlipper,
     RightFlipper,
+    VolumeDown,
+    VolumeUp,
+    CoinDoor,
+    ServiceBack,
+    ServiceDown,
+    ServiceUp,
+    ServiceSelect,
 }
 
 impl TableButton {
@@ -24,6 +32,13 @@ impl TableButton {
             "pause" => TableButton::Pause,
             "lflip" => TableButton::LeftFlipper,
             "rflip" => TableButton::RightFlipper,
+            "voldown" => TableButton::VolumeDown,
+            "volup" => TableButton::VolumeUp,
+            "door" => TableButton::CoinDoor,
+            "back" => TableButton::ServiceBack,
+            "minus" => TableButton::ServiceDown,
+            "plus" => TableButton::ServiceUp,
+            "select" => TableButton::ServiceSelect,
             _ => return None,
         })
     }
@@ -37,6 +52,13 @@ impl TableButton {
             TableButton::Pause => "pause",
             TableButton::LeftFlipper => "leftflipper",
             TableButton::RightFlipper => "rightflipper",
+            TableButton::VolumeDown => "volumedown",
+            TableButton::VolumeUp => "volumeup",
+            TableButton::CoinDoor => "coindoor",
+            TableButton::ServiceBack => "service1",
+            TableButton::ServiceDown => "service2",
+            TableButton::ServiceUp => "service3",
+            TableButton::ServiceSelect => "service4",
         }
     }
 
@@ -50,6 +72,14 @@ impl TableButton {
             TableButton::Pause => 0x50,
             TableButton::LeftFlipper => 0xA0,
             TableButton::RightFlipper => 0xA1,
+            // - and =, End, then 7 8 9 0.
+            TableButton::VolumeDown => 0xBD,
+            TableButton::VolumeUp => 0xBB,
+            TableButton::CoinDoor => 0x23,
+            TableButton::ServiceBack => 0x37,
+            TableButton::ServiceDown => 0x38,
+            TableButton::ServiceUp => 0x39,
+            TableButton::ServiceSelect => 0x30,
         }
     }
 
@@ -58,6 +88,9 @@ impl TableButton {
     pub fn hold_ms(self) -> u64 {
         match self {
             TableButton::LaunchBall => 1000,
+            // VPX 10.9 moves its volume by 1 at once and again every 75 ms:
+            // about 5 a tap.
+            TableButton::VolumeDown | TableButton::VolumeUp => 335,
             _ => 150,
         }
     }
@@ -70,6 +103,13 @@ impl TableButton {
             TableButton::Pause => "Pause",
             TableButton::LeftFlipper => "Left Flipper",
             TableButton::RightFlipper => "Right Flipper",
+            TableButton::VolumeDown => "Volume Down",
+            TableButton::VolumeUp => "Volume Up",
+            TableButton::CoinDoor => "Coin Door",
+            TableButton::ServiceBack => "Service Back",
+            TableButton::ServiceDown => "Service Minus",
+            TableButton::ServiceUp => "Service Plus",
+            TableButton::ServiceSelect => "Service Select",
         }
     }
 
@@ -209,5 +249,9 @@ mod tests {
         assert_eq!(TableButton::RightFlipper.key(Some(&ini)), Ok(Key::Vk(0xA1)));
         assert_eq!(["lflip", "rflip"].map(TableButton::from_name), [Some(TableButton::LeftFlipper), Some(TableButton::RightFlipper)]);
         assert_eq!(["start", "launch", "coin", "pause", "exit"].map(TableButton::from_name), [Some(TableButton::Start), Some(TableButton::LaunchBall), Some(TableButton::Coin), Some(TableButton::Pause), None]);
+        // The coin door's buttons, as mapped or VPX's standard keys (End, 7 8 9 0).
+        let ini = vpx::Ini::parse("[Input]\nMapping.CoinDoor = Key;77 | SDLJoy_1;17\nMapping.Service3 = SDLJoy_1;20 | Key;38\nMapping.VolumeUp = Key;46\n");
+        assert_eq!(["door", "plus", "volup"].map(|b| TableButton::from_name(b).unwrap().key(Some(&ini))), [Ok(Key::Scan(0xE04F)), Ok(Key::Scan(0x0A)), Ok(Key::Scan(0x0D))]);
+        assert_eq!(["door", "back", "minus", "plus", "select", "voldown"].map(|b| TableButton::from_name(b).unwrap().key(None)), [0x23, 0x37, 0x38, 0x39, 0x30, 0xBD].map(|vk| Ok(Key::Vk(vk))));
     }
 }

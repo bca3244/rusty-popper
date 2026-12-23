@@ -106,24 +106,41 @@
   .due { margin: 12px 0 6px; padding: 10px 12px; border-radius: 10px; background: rgba(208,138,78,.14); border: 1px solid rgba(208,138,78,.45); color: var(--copper); font-size: 14px; text-align: center; }
   .due[hidden] { display: none; }
   /* Table Options: a row per F12 option, and a bar that stays in reach. */
-  #opts .row label { white-space: normal; overflow-wrap: anywhere; }
-  #opts .row { padding: 6px 0; }
+  #opts .row label, .optrows .row label { white-space: normal; overflow-wrap: anywhere; }
+  #opts .row, .optrows .row { padding: 6px 0; }
   #opts .row:first-child { border-top: 0; }
-  #opts .row.tall { display: block; }
-  #opts select { max-width: 55%; min-width: 0; text-overflow: ellipsis; }
-  #opts .changed label { color: var(--copper); }
-  #opts .changed label::after { content: " •"; }
+  #opts .row.tall, .optrows .row.tall { display: block; }
+  #opts select, .optrows select { max-width: 55%; min-width: 0; text-overflow: ellipsis; }
+  #opts .changed label, .optrows .changed label { color: var(--copper); }
+  #opts .changed label::after, .optrows .changed label::after { content: " •"; }
   #opts-help, #opts-more { color: var(--dim); font-size: 14px; margin: 0 0 12px; }
-  #opts-title { font-size: 18px; font-weight: 650; margin: 0 0 4px; }
-  #opts-bar { position: sticky; bottom: 0; background: var(--bg); padding: 6px 0 10px; border-top: 1px solid var(--line); }
-  #opts-note { text-align: center; font-size: 14px; color: var(--dim); }
-  #opts-note.err { color: #ff8a80; }
-  #opts [hidden] { display: none; }
-  #opts-nav { display: flex; gap: 8px; margin-bottom: 8px; }
-  #opts-nav button { flex: none; width: 44px; padding: 0; font-size: 20px; }
-  #opts #opts-pick, #fit-pick { width: 100%; max-width: none; font-size: 18px; font-weight: 650; }
-  #opts #opts-pick { font-size: 16px; }
+  #opts-title, #snd-title { font-size: 18px; font-weight: 650; margin: 0 0 4px; }
+  #opts-bar, .savebar { position: sticky; bottom: 0; background: var(--bg); padding: 6px 0 10px; border-top: 1px solid var(--line); }
+  #opts-note, .savenote { text-align: center; font-size: 14px; color: var(--dim); }
+  #opts-note.err, .savenote.err { color: #ff8a80; }
+  #opts [hidden], #sound [hidden] { display: none; }
+  #opts-nav, .picknav { display: flex; gap: 8px; margin-bottom: 8px; }
+  #opts-nav button, .picknav button { flex: none; width: 44px; padding: 0; font-size: 20px; }
+  #opts #opts-pick, #fit-pick, #snd-pick { width: 100%; max-width: none; font-size: 18px; font-weight: 650; }
+  #opts #opts-pick, #snd-pick { font-size: 16px; }
   #fit-pick:not([hidden]) { display: block; margin: 0 0 8px; }
+  /* Sound & Volume: the decibel meter stays in sight while you set things. */
+  .note { color: var(--dim); font-size: 14px; margin: 4px 0 8px; }
+  #db { position: sticky; top: 0; z-index: 2; padding: 12px 16px; margin-top: 0; }
+  #db-extra { margin: -6px 2px 12px; }
+  #db-row { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+  #db-now { font-size: 28px; font-variant-numeric: tabular-nums; min-width: 3.4em; }
+  #db-more { flex: 1; color: var(--dim); font-variant-numeric: tabular-nums; }
+  #db .bar i { transition: width .12s linear; }
+  #db-adjust { min-height: 0; margin-top: 6px; }
+  #db-adjust span { flex: 1; color: var(--dim); font-size: 14px; }
+  #db-adjust button { width: 40px; min-height: 32px; margin: 0; }
+  #db-adjust output { min-width: 3.4em; text-align: right; }
+  a.button { display: block; margin-top: 10px; padding: 12px; border-radius: 10px; border: 1px solid var(--copper); color: var(--copper); text-align: center; text-decoration: none; font-weight: 600; }
+  .note.open { color: var(--copper); }
+  .savebar:has(.savenote:empty):has(button[hidden]) { display: none; }
+  .keys.four { grid-template-columns: repeat(4, 1fr); }
+  .keys.four button { padding: 0 4px; }
   main.wide { max-width: 760px; }
   .meter { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: baseline; margin: 8px 0 10px; }
   .meter span { overflow-wrap: anywhere; }
@@ -275,15 +292,6 @@
       <div class="row" data-parent="attract"><label for="attract_playlist">Playlist</label><select id="attract_playlist" data-key="attract_playlist"></select></div>
     </div>
     <div class="card group">
-      <h2>Sound</h2>
-      <div class="row"><label for="video_sound">Video Sound</label><input type="checkbox" id="video_sound" data-key="video_sound"></div>
-      <div class="row" data-parent="video_sound"><label for="volume">Video Volume</label><input type="range" id="volume" data-key="volume" min="0" max="100" step="10"><output for="volume"></output></div>
-      <div class="row"><label for="sfx">Sound Effects</label><input type="checkbox" id="sfx" data-key="sfx"></div>
-      <div class="row" data-parent="sfx"><label for="sfx_volume">Effects Volume</label><input type="range" id="sfx_volume" data-key="sfx_volume" min="0" max="100" step="10"><output for="sfx_volume"></output></div>
-      <div class="row"><label for="game_audio">Game Audio</label><input type="checkbox" id="game_audio" data-key="game_audio"></div>
-      <div class="row" data-parent="game_audio"><label for="game_audio_volume">Game Audio Volume</label><input type="range" id="game_audio_volume" data-key="game_audio_volume" min="0" max="100" step="10"><output for="game_audio_volume"></output></div>
-    </div>
-    <div class="card group">
       <h2>Cabinet</h2>
       <div class="row"><label for="dof">DOF</label><input type="checkbox" id="dof" data-key="dof"></div>
       <div class="row" data-parent="dof"><label for="dof_rate_cap">Rate Cap</label><select id="dof_rate_cap" data-key="dof_rate_cap"></select></div>
@@ -356,7 +364,7 @@
     </div>
     <p id="opts-help"></p>
     <div class="card group" id="opts-list" hidden></div>
-    <p id="opts-more" hidden>This table has more options than are listed here (DIP switches or ROM volume, say). Those are in its F12 menu.</p>
+    <p id="opts-more" hidden>This table has more options than are listed here (DIP switches, say). Those are in its F12 menu.</p>
     <button id="opts-defaults" hidden>Set All to Defaults</button>
     <button id="opts-undo" hidden>Undo Last Save</button>
     <p class="due" hidden>Restart the table to see your changes.</p>
@@ -364,6 +372,70 @@
     <div id="opts-bar">
       <div id="opts-note" role="status"></div>
       <button id="opts-save" hidden>Save</button>
+    </div>
+  </section>
+  <section id="sound" hidden>
+    <div class="card" id="db">
+      <div id="db-row"><b id="db-now">– dB</b><small id="db-more"></small><button class="small" id="db-go">Start Meter</button></div>
+      <div class="bar"><i id="db-bar"></i></div>
+    </div>
+    <div id="db-extra">
+      <p class="note" id="db-note" hidden></p>
+      <a class="button" id="db-secure" hidden>Open the Secure Page</a>
+      <div class="row" id="db-adjust" hidden><span>Adjust to match a real meter</span><button aria-label="Meter: less">−</button><output></output><button aria-label="Meter: more">+</button></div>
+    </div>
+    <p id="snd-title"></p>
+    <div class="picknav" id="snd-nav" hidden>
+      <button class="small" id="snd-prev" aria-label="Previous table">‹</button>
+      <select id="snd-pick" aria-label="Table"></select>
+      <button class="small" id="snd-next" aria-label="Next table">›</button>
+    </div>
+    <p class="note" id="snd-help"></p>
+    <div class="card group" id="snd-live" hidden>
+      <h2>Main Volume, Right Now</h2>
+      <div class="keys"><button data-press="voldown" aria-label="Volume Down">− Quieter</button><button data-press="volup" aria-label="Volume Up">+ Louder</button></div>
+      <p class="note" id="snd-live-note"></p>
+    </div>
+    <div id="snd-list"></div>
+    <p class="due" hidden>Restart the table to hear your changes.</p>
+    <button id="snd-undo" hidden>Undo Last Save</button>
+    <button id="snd-restart" class="power" hidden>Restart Table</button>
+    <div class="card group" id="rom" hidden>
+      <h2>ROM Menu</h2>
+      <p class="note" id="rom-help"></p>
+      <button id="rom-open">Open ROM Menu Buttons</button>
+      <div id="rom-body" hidden>
+        <div class="row" id="rom-which"><label for="rom-screen">Screen</label><select id="rom-screen"></select></div>
+        <img class="shot" id="rom-pic" alt="The game's screen">
+        <button data-press="door">Coin Door</button>
+        <p class="note open" id="rom-door" hidden>The coin door is open. Tap Coin Door again when you're done: the flippers may not work until it's closed.</p>
+        <div class="keys four">
+          <button data-press="back" aria-label="Service Back">Back</button>
+          <button data-press="minus" aria-label="Service Minus">−</button>
+          <button data-press="plus" aria-label="Service Plus">+</button>
+          <button data-press="select" aria-label="Service Select">Select</button>
+        </div>
+      </div>
+    </div>
+    <div class="card group" id="win" hidden>
+      <h2>Windows Volume</h2>
+      <p class="note" id="win-device"></p>
+      <div class="row"><label for="win-level">Volume</label><input type="range" id="win-level" min="0" max="100" step="1"><output></output></div>
+      <div class="row"><label for="win-mute">Mute</label><input type="checkbox" id="win-mute"></div>
+    </div>
+    <div class="card group">
+      <h2>Rusty Popper</h2>
+      <p class="note">What you hear on the wheel, not in a table.</p>
+      <div class="row"><label for="video_sound">Video Sound</label><input type="checkbox" id="video_sound" data-key="video_sound"></div>
+      <div class="row" data-parent="video_sound"><label for="volume">Video Volume</label><input type="range" id="volume" data-key="volume" min="0" max="100" step="10"><output for="volume"></output></div>
+      <div class="row"><label for="sfx">Sound Effects</label><input type="checkbox" id="sfx" data-key="sfx"></div>
+      <div class="row" data-parent="sfx"><label for="sfx_volume">Effects Volume</label><input type="range" id="sfx_volume" data-key="sfx_volume" min="0" max="100" step="10"><output for="sfx_volume"></output></div>
+      <div class="row"><label for="game_audio">Game Audio</label><input type="checkbox" id="game_audio" data-key="game_audio"></div>
+      <div class="row" data-parent="game_audio"><label for="game_audio_volume">Game Audio Volume</label><input type="range" id="game_audio_volume" data-key="game_audio_volume" min="0" max="100" step="10"><output for="game_audio_volume"></output></div>
+    </div>
+    <div class="savebar" id="snd-bar">
+      <div class="savenote" id="snd-note" role="status"></div>
+      <button id="snd-save" hidden>Save</button>
     </div>
   </section>
   <section id="news" hidden>
@@ -376,9 +448,10 @@
       <button id="open-perf">Performance &amp; Processes</button>
       <button id="open-live">Live Screens</button>
     </div>
-    <div class="set" id="table-pages" hidden>
+    <div class="set">
       <button id="open-fit">Playfield Size &amp; Position</button>
       <button id="open-opts">Table Options</button>
+      <button id="open-sound">Sound &amp; Volume</button>
     </div>
     <div class="set">
       <button data-cmd="exit">Exit Rusty Popper</button>
@@ -482,11 +555,12 @@ function show(s) {
   $("menu-buttons").hidden = s.state !== "menu";
   $("menu-pad").hidden = $("menu-buttons").hidden; // both may sit on the picture
   $("table-pad").hidden = $("table-buttons").hidden;
-  $("table-pages").hidden = !s.opts;
+  $("open-opts").hidden = !s.opts;
   $("open-fit").hidden = !s.fit;
   for (const el of document.querySelectorAll(".due")) el.hidden = !s.restart_due;
   showFit(s);
   showOpts(s);
+  showSound(s);
   for (const el of document.querySelectorAll(".problem")) { el.hidden = !s.problem; el.textContent = s.problem || ""; }
   if (s.settings && s.settings.style) { const first = !haveSettings; showSettings(s.settings); if (first) route(); }
 }
@@ -552,11 +626,11 @@ function updateText(st) {
 // main view, so it can never leave the page. The "#/" keeps the address from
 // naming an element, which made Safari jump to it and fight the scroll reset.
 // #/procs (the old Pinball Processes page) now opens the merged page.
-const viewNames = { settings: "Rusty Popper Settings", perf: "Performance & Processes", live: "Live Screens", fit: "Playfield Size & Position", opts: "Table Options", news: "What's New" };
+const viewNames = { settings: "Rusty Popper Settings", perf: "Performance & Processes", live: "Live Screens", fit: "Playfield Size & Position", opts: "Table Options", sound: "Sound & Volume", news: "What's New" };
 function view() { const v = location.hash.replace(/^#\/?/, "").replace(/^procs$/, "perf"); return Object.keys(viewNames).includes(v) ? v : ""; }
 let shownView = "";
 function route() {
-  const v = view(), settings = v === "settings" && haveSettings, perf = v === "perf", live = v === "live", fit = v === "fit", opts = v === "opts", news = v === "news";
+  const v = view(), settings = v === "settings" && haveSettings, perf = v === "perf", live = v === "live", fit = v === "fit", opts = v === "opts", sound = v === "sound", news = v === "news";
   if (v !== shownView) say(""); // it was about the page just left
   shownView = v;
   $("settings").hidden = !settings;
@@ -565,8 +639,9 @@ function route() {
   $("fit").hidden = !fit;
   document.querySelector("main").classList.toggle("wide", fit);
   $("opts").hidden = !opts;
+  $("sound").hidden = !sound;
   $("news").hidden = !news;
-  const sub = settings || perf || live || fit || opts || news;
+  const sub = settings || perf || live || fit || opts || sound || news;
   for (const id of ["app-name", "game", "actions"]) $(id).hidden = sub;
   $("bar").hidden = !sub;
   $("page-name").textContent = sub ? viewNames[v] : "";
@@ -577,6 +652,8 @@ function route() {
   loadFitPick();
   pollFit();
   if (opts) { optsPick = []; loadPick(); loadOpts(); } else optsList = null; // read afresh next time
+  if (sound) { sndPick = []; loadSndPick(); loadSound(); loadWin(); } else { sndList = null; romShow(false); }
+  dbReady();
   if (news) loadNews();
   window.scrollTo(0, 0);
 }
@@ -610,6 +687,7 @@ $("open-live").addEventListener("click", () => openView("live"));
 $("open-news").addEventListener("click", () => openView("news"));
 $("open-fit").addEventListener("click", () => openView("fit"));
 $("open-opts").addEventListener("click", () => openView("opts"));
+$("open-sound").addEventListener("click", () => openView("sound"));
 
 // What's New: an update's notes (when one is on offer), then this version's
 // and the ones before, read once each time the page is opened. The notes are
@@ -744,7 +822,7 @@ async function pollPerf() {
   } catch (e) { if (gen === perfGen) $("perf-note").textContent = "Cabinet not reachable"; }
   if (gen === perfGen) perfTimer = setTimeout(pollPerf, 1000);
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { pollPerf(); pollLive(); pollFit(); if (view() === "opts" && !optsChanges().length) loadOpts(); } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { pollPerf(); pollLive(); pollFit(); if (view() === "opts" && !optsChanges().length) loadOpts(); if (view() === "sound") { if (!sndChanges().length) loadSound(); loadWin(); pollRom(); } } else dbStop(); });
 
 // Live Screens: a picture of each cabinet screen, about once a second while
 // that view is open and the phone is looking at it. The cabinet captures
@@ -1238,52 +1316,54 @@ function optsText(o) {
   while (digits < 3 && Math.abs(step * 10 ** digits - Math.round(step * 10 ** digits)) > 1e-3) digits++;
   return (o.now * scale).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits }) + (o.unit === 1 ? "%" : o.unit === 2 ? "°" : "");
 }
+// A row for one option: a switch, a list or a slider. `edited` runs after each change.
+function optRow(o, id, edited) {
+  const row = document.createElement("div"), label = document.createElement("label");
+  row.className = "row";
+  label.textContent = o.label;
+  label.htmlFor = id;
+  let input;
+  const mark = () => { row.classList.toggle("changed", !optsSame(o, o.now, o.value)); };
+  const set = (v) => { o.now = v; mark(); edited(); };
+  if (o.kind === "toggle") {
+    input = document.createElement("input");
+    input.type = "checkbox";
+    o.show = () => { input.checked = o.now !== 0; mark(); };
+    input.addEventListener("change", () => set(input.checked ? 1 : 0));
+    row.append(label, input);
+  } else if (o.kind === "choice") {
+    input = document.createElement("select");
+    o.choices.forEach((c, k) => input.add(new Option(c || String(o.min + k), String(o.min + k))));
+    o.show = () => { input.value = String(o.now); mark(); };
+    input.addEventListener("change", () => set(Number(input.value)));
+    row.append(label, input);
+  } else {
+    const line = document.createElement("div"), less = document.createElement("button"), more = document.createElement("button"), out = document.createElement("output");
+    row.classList.add("tall");
+    line.className = "nudge";
+    input = document.createElement("input");
+    input.type = "range";
+    input.min = o.min;
+    input.max = o.max;
+    input.step = o.step;
+    less.textContent = "−";
+    more.textContent = "+";
+    less.setAttribute("aria-label", o.label + ": less");
+    more.setAttribute("aria-label", o.label + ": more");
+    o.show = () => { input.value = o.now; out.textContent = optsText(o); mark(); };
+    const moved = () => { set(Number(input.value)); out.textContent = optsText(o); };
+    input.addEventListener("input", moved);
+    less.addEventListener("click", () => { input.stepDown(); moved(); });
+    more.addEventListener("click", () => { input.stepUp(); moved(); });
+    line.append(less, input, more, out);
+    row.append(label, line);
+  }
+  input.id = id;
+  o.show();
+  return row;
+}
 function optsDraw() {
-  const rows = optsList.map((o, i) => {
-    const row = document.createElement("div"), label = document.createElement("label"), id = "opt-" + i;
-    row.className = "row";
-    label.textContent = o.label;
-    label.htmlFor = id;
-    let input;
-    const mark = () => { row.classList.toggle("changed", !optsSame(o, o.now, o.value)); };
-    const set = (v) => { o.now = v; mark(); optsNote(""); optsButtons(); };
-    if (o.kind === "toggle") {
-      input = document.createElement("input");
-      input.type = "checkbox";
-      o.show = () => { input.checked = o.now !== 0; mark(); };
-      input.addEventListener("change", () => set(input.checked ? 1 : 0));
-      row.append(label, input);
-    } else if (o.kind === "choice") {
-      input = document.createElement("select");
-      o.choices.forEach((c, k) => input.add(new Option(c || String(o.min + k), String(o.min + k))));
-      o.show = () => { input.value = String(o.now); mark(); };
-      input.addEventListener("change", () => set(Number(input.value)));
-      row.append(label, input);
-    } else {
-      const line = document.createElement("div"), less = document.createElement("button"), more = document.createElement("button"), out = document.createElement("output");
-      row.classList.add("tall");
-      line.className = "nudge";
-      input = document.createElement("input");
-      input.type = "range";
-      input.min = o.min;
-      input.max = o.max;
-      input.step = o.step;
-      less.textContent = "−";
-      more.textContent = "+";
-      less.setAttribute("aria-label", o.label + ": less");
-      more.setAttribute("aria-label", o.label + ": more");
-      o.show = () => { input.value = o.now; out.textContent = optsText(o); mark(); };
-      const moved = () => { set(Number(input.value)); out.textContent = optsText(o); };
-      input.addEventListener("input", moved);
-      less.addEventListener("click", () => { input.stepDown(); moved(); });
-      more.addEventListener("click", () => { input.stepUp(); moved(); });
-      line.append(less, input, more, out);
-      row.append(label, line);
-    }
-    input.id = id;
-    o.show();
-    return row;
-  });
+  const rows = optsList.map((o, i) => optRow(o, "opt-" + i, () => { optsNote(""); optsButtons(); }));
   $("opts-list").replaceChildren(...rows);
 }
 // On the wheel, the table's name is a list of the tables there, with Previous
@@ -1394,6 +1474,352 @@ $("opts-restart").addEventListener("click", async () => {
     mark($("opts-restart"), r.ok);
   } catch (e) { optsNote("Couldn't reach the cabinet.", true); mark($("opts-restart"), false); }
 });
+// Sound & Volume: what's saved for the table (its volumes, the level of each
+// source, its own sound options), kept here until Save, as on Table Options;
+// and what works at once: VPX's volume keys, the ROM's menu buttons, Windows'
+// volume and Rusty Popper's own sounds.
+let sndTable = "", sndKey = "", sndState = "", sndAway = null, sndList = null, sndId = "", sndGen = 0, sndBusy = false, sndMoving = false, sndArmed = 0, sndRom = false;
+const sndNote = (text, err) => { $("snd-note").textContent = text; $("snd-note").className = "savenote" + (err ? " err" : ""); };
+const sndChanges = () => (sndList || []).filter((o) => !optsSame(o, o.now, o.value));
+function showSound(s) {
+  const table = s.opts && s.game ? s.game.title : "", key = s.table || "";
+  if (key === sndKey && table === sndTable && s.state === sndState) {
+    if (sndAway !== null) { sndAway = null; if (!sndBusy) sndNote(""); } // the wheel is back
+    return;
+  }
+  const other = key !== sndKey;
+  // The cabinet moved on by itself: changes being made here aren't dropped.
+  if (other && view() === "sound" && !sndMoving && sndChanges().length) {
+    if (sndAway !== key) sndNote("The cabinet has moved to another table. Your changes to " + sndTable + " aren't saved yet.", true);
+    sndAway = key;
+    return;
+  }
+  sndAway = null;
+  sndTable = table;
+  sndKey = key;
+  sndState = s.state;
+  if (other) { sndList = null; sndRom = false; $("snd-list").replaceChildren(); sndNote(""); }
+  if (s.state !== "playing") romShow(false);
+  loadSndPick();
+  if (view() === "sound" && !sndChanges().length) loadSound(); else sndButtons();
+}
+async function loadSound(saved) {
+  const gen = ++sndGen;
+  sndButtons();
+  if (!sndTable || document.hidden) return;
+  let problem = "";
+  try {
+    const r = await fitAsk("/api/sound", "", false);
+    const got = r.ok ? await r.json() : null, why = r.ok ? "" : await r.text();
+    if (gen !== sndGen) return;
+    if (got && got.table !== sndKey) return; // the next status reads again
+    if (got && !saved && sndChanges().length) { sndButtons(); return; }
+    if (got) {
+      sndId = got.table;
+      sndList = [];
+      sndRom = got.rom;
+      $("snd-undo").dataset.undo = got.undo ? "1" : "";
+      $("snd-live-note").textContent = got.v109 ? "Playfield and Backglass together, about 5% a tap, until the table closes. To keep it, use the sliders below." : "VPX's volume keys. Windows remembers this for every VPX 10.8 table.";
+      $("snd-list").replaceChildren(...got.groups.map((g, n) => {
+        const card = document.createElement("div"), h = document.createElement("h2");
+        card.className = "card group optrows";
+        h.textContent = g.title;
+        card.append(h);
+        if (g.note) { const p = document.createElement("p"); p.className = "note"; p.textContent = g.note; card.append(p); }
+        g.rows.forEach((row, i) => {
+          const o = { ...row, step: Number(row.step.toPrecision(6)), now: row.value, id: g.section + "/" + row.key };
+          sndList.push(o);
+          card.append(optRow(o, "snd-" + n + "-" + i, () => { sndNote(""); sndButtons(); }));
+        });
+        return card;
+      }));
+    } else problem = why;
+  } catch (e) { if (gen === sndGen) problem = "Cabinet not reachable"; }
+  if (gen !== sndGen) return;
+  sndButtons();
+  if (problem) sndNote(problem, true);
+}
+function sndButtons() {
+  const n = sndChanges().length, up = sndState === "playing", picking = sndPick.length > 0 && sndState === "menu";
+  $("snd-title").hidden = picking && !!sndKey;
+  $("snd-title").textContent = sndTable || "No VPX table selected";
+  $("snd-nav").hidden = !picking;
+  for (const id of ["snd-prev", "snd-next", "snd-pick"]) $(id).disabled = sndBusy || sndMoving;
+  $("snd-help").textContent = !sndTable ? "Pick a VPX 10.8 or 10.9 table on the wheel to see its sound settings." : !sndList ? "Reading the table's sound settings…"
+    : "The sliders are saved for this table only. " + (up ? "Saved changes are heard after a restart." : "Saved changes are heard when the table starts.");
+  $("snd-live").hidden = !up || !sndList;
+  $("rom").hidden = !sndRom;
+  $("rom-open").hidden = !up;
+  $("rom-help").textContent = up ? "The game's own volume and settings. Open the coin door first. On most games, − and + then change the volume while nobody is playing, and Select opens the menu." : "Start the table to reach the game's own volume and settings.";
+  const saved = !n && $("snd-save").classList.contains("done");
+  $("snd-save").hidden = !n && !saved;
+  $("snd-save").textContent = saved ? "Saved" : "Save " + (n === 1 ? "1 Change" : n + " Changes");
+  $("snd-save").disabled = sndBusy || saved;
+  $("snd-undo").hidden = !sndList || !$("snd-undo").dataset.undo;
+  $("snd-undo").disabled = sndBusy;
+  $("snd-restart").hidden = !up || !sndTable;
+  for (const el of $("snd-list").querySelectorAll("input, select, button")) el.disabled = sndBusy;
+}
+// The table's name is a list of the tables on the wheel, as on Table Options.
+let sndPick = [], sndPickGen = 0, sndLeave = "", sndLeaveTimer = 0;
+async function loadSndPick() {
+  const gen = ++sndPickGen;
+  if (view() !== "sound" || sndState !== "menu") return;
+  if (!sndPick.length || (sndKey && !sndPick.some((t) => t.table === sndKey))) {
+    try {
+      const r = await fitAsk("/api/fit/tables", "", false);
+      if (!r.ok) return;
+      const got = await r.json();
+      if (gen !== sndPickGen) return;
+      sndPick = got;
+      const none = new Option("Pick a table", "");
+      none.hidden = none.disabled = true;
+      $("snd-pick").replaceChildren(none, ...got.map((t) => new Option(t.title, t.table)));
+    } catch (e) { return; }
+  }
+  $("snd-pick").value = sndKey;
+  sndButtons();
+}
+async function sndGo(table, b) {
+  if (sndMoving || sndBusy || !table) return;
+  const from = sndKey;
+  clearTimeout(sndLeaveTimer);
+  if (sndChanges().length && sndLeave !== table) {
+    sndLeave = table;
+    sndLeaveTimer = setTimeout(() => { sndLeave = ""; sndNote(""); }, 6000);
+    sndNote("Your changes aren't saved. Do that again to leave without saving.", true);
+    $("snd-pick").value = sndKey;
+    return;
+  }
+  sndLeave = "";
+  sndMoving = true;
+  sndButtons();
+  let ok = false;
+  try {
+    const r = await fitAsk("/api/options/show", "table=" + table, true);
+    ok = r.ok;
+    if (!ok) sndNote(await r.text(), true);
+  } catch (e) { sndNote("Couldn't reach the cabinet.", true); }
+  if (b) mark(b, ok);
+  for (let i = 0; ok && i < 12 && sndKey === from; i++) { await poll1(); if (sndKey === from) await new Promise((f) => setTimeout(f, 200)); }
+  sndMoving = false;
+  $("snd-pick").value = sndKey;
+  sndButtons();
+}
+function sndStep(by, b) {
+  const n = sndPick.length, at = sndPick.findIndex((t) => t.table === sndKey);
+  if (n) sndGo(sndPick[at < 0 ? 0 : (at + by + n) % n].table, b);
+}
+$("snd-prev").addEventListener("click", () => sndStep(-1, $("snd-prev")));
+$("snd-next").addEventListener("click", () => sndStep(1, $("snd-next")));
+$("snd-pick").addEventListener("change", () => sndGo($("snd-pick").value));
+async function sndDo(b, path, args, wait) {
+  if (sndBusy) return;
+  sndBusy = true;
+  sndButtons();
+  sndNote(wait);
+  let done = false;
+  try {
+    // The wheel was turned meanwhile: back to the table this is for.
+    if (sndAway !== null) {
+      const back = await fitAsk("/api/options/show", "table=" + sndId, true);
+      for (let i = 0; back.ok && i < 12 && sndAway !== null; i++) { await poll1(); if (sndAway !== null) await new Promise((f) => setTimeout(f, 200)); }
+    }
+    const r = await fitAsk(path, "table=" + sndId + args, true);
+    done = r.ok;
+    sndNote(r.ok ? (await r.json()).message : await r.text(), !r.ok);
+  } catch (e) { sndNote("Couldn't reach the cabinet.", true); }
+  sndBusy = false;
+  mark(b, done, sndButtons);
+  if (done) { poll1(); await loadSound(true); } else sndButtons();
+}
+$("snd-save").addEventListener("click", () => sndDo($("snd-save"), "/api/sound/save", sndChanges().map((o) => "&o." + encodeURIComponent(o.id) + "=" + Number(o.now.toFixed(6))).join(""), "Saving…"));
+$("snd-undo").addEventListener("click", () => sndDo($("snd-undo"), "/api/sound/undo", "", "Undoing…"));
+function sndDisarm() {
+  clearTimeout(sndArmed);
+  sndArmed = 0;
+  $("snd-restart").classList.remove("armed");
+  $("snd-restart").textContent = "Restart Table";
+}
+$("snd-restart").addEventListener("click", async () => {
+  if (!sndArmed) {
+    $("snd-restart").classList.add("armed");
+    $("snd-restart").textContent = "Tap Again to Restart Table";
+    sndArmed = setTimeout(sndDisarm, 4000);
+    return;
+  }
+  sndDisarm();
+  try {
+    const r = await fitAsk("/api/fit/restart", "", true);
+    sndNote(r.ok ? "The table is closing, then it starts again." : await r.text(), !r.ok);
+    mark($("snd-restart"), r.ok);
+  } catch (e) { sndNote("Couldn't reach the cabinet.", true); mark($("snd-restart"), false); }
+});
+
+// The ROM's menu: the coin door's buttons, with a picture of the screen the
+// game shows it on. Pictures are only taken while it's open.
+let romOpen = false, romTimer = 0, romGen = 0, romUrl = "", romNames = "";
+function romShow(open) {
+  if (!open) romDoor(false);
+  if (open === romOpen) return;
+  romOpen = open;
+  $("rom-body").hidden = !open;
+  $("rom-open").textContent = open ? "Hide ROM Menu Buttons" : "Open ROM Menu Buttons";
+  pollRom();
+}
+// Only what was tapped here: the cabinet can't say whether the door is open.
+function romDoor(open) { $("rom-door").hidden = !open; }
+$("rom-open").addEventListener("click", () => romShow(!romOpen));
+$("rom-screen").addEventListener("change", () => { try { localStorage.setItem("rp-rom-screen", $("rom-screen").value); } catch (e) {} pollRom(); });
+async function pollRom() {
+  clearTimeout(romTimer);
+  const gen = ++romGen;
+  if (!romOpen || view() !== "sound" || document.hidden) return;
+  try {
+    const r = await fitAsk("/api/screens", "", false);
+    if (gen !== romGen) return;
+    const all = r.ok ? (await r.json()).screens : [];
+    const list = all.map((s, n) => ({ ...s, n })).filter((s) => s.name !== "Playfield"), names = list.map((s) => s.name).join("|");
+    if (names !== romNames) {
+      romNames = names;
+      $("rom-screen").replaceChildren(...list.map((s) => new Option(s.name, s.name)));
+      let last = "";
+      try { last = localStorage.getItem("rp-rom-screen") || ""; } catch (e) {}
+      const first = list.find((s) => s.name === last) || list.find((s) => /dmd/i.test(s.name)) || list[0];
+      if (first) $("rom-screen").value = first.name;
+      $("rom-which").hidden = list.length < 2;
+    }
+    const s = list.find((s) => s.name === $("rom-screen").value);
+    if (s && s.ok) {
+      const p = await fitAsk("/api/screen.jpg", "n=" + s.n, false);
+      if (p.ok) {
+        const url = URL.createObjectURL(await p.blob());
+        if (gen !== romGen) { URL.revokeObjectURL(url); return; }
+        $("rom-pic").src = url;
+        if (romUrl) URL.revokeObjectURL(romUrl);
+        romUrl = url;
+      }
+    }
+  } catch (e) {}
+  if (gen === romGen) romTimer = setTimeout(pollRom, 1000);
+}
+
+// Windows' volume of the device VPX plays on.
+let winTouched = 0;
+const winShow = (v) => {
+  $("win").hidden = false;
+  $("win-device").textContent = v.device.replace(/\s+/g, " ").replace(/ \)/g, ")") + ". For everything on the cabinet, not one table.";
+  $("win-level").value = v.level;
+  $("win").querySelector("output").textContent = v.level + "%";
+  $("win-mute").checked = v.muted;
+};
+async function loadWin(change) {
+  const at = winTouched = Date.now();
+  try {
+    const r = await fitAsk("/api/sound/windows", change || "", !!change);
+    if (at !== winTouched) return; // moved again meanwhile
+    if (r.ok) winShow(await r.json());
+    else if (change) say(await r.text(), true);
+  } catch (e) { if (change) sndNote("Couldn't reach the cabinet.", true); }
+}
+$("win-level").addEventListener("input", () => { winTouched = Date.now(); $("win").querySelector("output").textContent = $("win-level").value + "%"; });
+$("win-level").addEventListener("change", () => loadWin("level=" + $("win-level").value));
+$("win-mute").addEventListener("change", () => loadWin("mute=" + ($("win-mute").checked ? 1 : 0)));
+
+// The decibel meter: the phone's microphone, weighted as the ear hears
+// (dB(A)). Browsers only give a page the microphone over https, so the plain
+// page links to the cabinet's secure address. Phones' microphones differ, and
+// a web page can't know by how much: DB_BASE is what Android asks of phones
+// (90 dB is 2500 of 32768), and it can be adjusted against a real meter.
+const DB_BASE = 112;
+let db = null, dbOffset = 0;
+try { dbOffset = Number(localStorage.getItem("rp-db-offset")) || 0; } catch (e) {}
+const dbNote = (text) => { $("db-note").textContent = text; $("db-note").hidden = !text; };
+function dbReady() {
+  if (view() !== "sound") { dbStop(); return; }
+  const secure = window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia;
+  $("db-go").hidden = !secure;
+  $("db-secure").hidden = !!secure || window.isSecureContext;
+  if (secure) { if (!db) dbNote(""); return; }
+  if (window.isSecureContext) { dbNote("This browser doesn't let web pages use the microphone."); return; }
+  $("db-secure").href = "https://" + location.host + location.pathname + location.search + "#/sound";
+  dbNote("The decibel meter uses this phone's microphone, which needs the cabinet's secure page. The first time, the phone warns that it doesn't know the cabinet. On iPhone, tap Show Details, then visit this website. On Android, tap Advanced, then Proceed.");
+}
+// One-pole filters (by the bilinear transform): four high-pass and two low-pass make up A-weighting.
+function dbPole(f, rate, high) {
+  const k = Math.tan(Math.PI * Math.min(f, rate * 0.49) / rate), a = (k - 1) / (k + 1);
+  return high ? [[1 / (1 + k), -1 / (1 + k)], [1, a]] : [[k / (1 + k), k / (1 + k)], [1, a]];
+}
+const dbPoles = (rate) => [[20.6, 1], [20.6, 1], [107.7, 1], [737.9, 1], [12194, 0], [12194, 0]].map(([f, high]) => dbPole(f, rate, high));
+async function dbStart() {
+  if (db) return;
+  const me = db = { max: -Infinity, log: [], timer: 0, stream: null, ctx: null };
+  $("db-go").textContent = "Stop";
+  dbNote("");
+  try {
+    // Made in the tap itself, or iOS keeps it silent.
+    me.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    if (db !== me) { stream.getTracks().forEach((t) => t.stop()); return; }
+    me.stream = stream;
+    await me.ctx.resume();
+    let node = me.ctx.createMediaStreamSource(stream);
+    for (const [b, a] of dbPoles(me.ctx.sampleRate)) { const f = me.ctx.createIIRFilter(b, a); node.connect(f); node = f; }
+    const scope = me.ctx.createAnalyser();
+    scope.fftSize = 8192;
+    node.connect(scope);
+    const wave = new Float32Array(scope.fftSize);
+    me.timer = setInterval(() => {
+      scope.getFloatTimeDomainData(wave);
+      let sum = 0;
+      for (const x of wave) sum += x * x;
+      const now = Date.now(), power = sum / wave.length;
+      if (!power) return; // not started yet
+      // 1.26 (2 dB) makes up for what the filters take off at 1 kHz.
+      const level = 10 * Math.log10(power * 1.585) + DB_BASE;
+      me.log.push([now, power]);
+      while (me.log[0][0] < now - 10000) me.log.shift();
+      const mean = 10 * Math.log10(me.log.reduce((a, [, p]) => a + p, 0) / me.log.length * 1.585) + DB_BASE;
+      me.max = Math.max(me.max, level);
+      me.last = [level, mean];
+      dbDraw();
+    }, 120);
+    $("db-adjust").hidden = false;
+    dbNote("Approximate. Best for comparing tables: keep the phone where your head is when you play.");
+  } catch (e) {
+    if (db !== me) return;
+    dbStop();
+    dbNote(e.name === "NotAllowedError" ? "The microphone isn't allowed for this page. Allow it in the browser's settings for this site, then try again." : "The microphone can't be used: " + (e.message || e.name));
+  }
+}
+function dbDraw() {
+  if (!db || !db.last) return;
+  const [level, mean] = db.last.map((v) => v + dbOffset), show = (v) => Math.round(Math.max(0, v));
+  $("db-now").textContent = show(level) + " dB";
+  $("db-more").textContent = "10 s avg " + show(mean) + " · max " + show(db.max + dbOffset);
+  $("db-bar").style.width = Math.min(100, Math.max(0, (level - 30) / 80 * 100)) + "%"; // 30 to 110 dB
+  $("db-bar").className = level >= 90 ? "hot" : "";
+  $("db-adjust").querySelector("output").textContent = (dbOffset > 0 ? "+" : dbOffset < 0 ? "−" : "") + Math.abs(dbOffset) + " dB";
+}
+function dbStop() {
+  if (!db) return;
+  clearInterval(db.timer);
+  if (db.stream) db.stream.getTracks().forEach((t) => t.stop());
+  if (db.ctx) db.ctx.close().catch(() => {});
+  db = null;
+  $("db-go").textContent = "Start Meter";
+  $("db-now").textContent = "– dB";
+  $("db-more").textContent = "";
+  $("db-bar").style.width = 0;
+  $("db-adjust").hidden = true;
+  dbNote("");
+}
+$("db-go").addEventListener("click", () => { if (db) dbStop(); else dbStart(); });
+$("db-adjust").querySelectorAll("button").forEach((b, i) => b.addEventListener("click", () => {
+  dbOffset = Math.max(-40, Math.min(40, dbOffset + (i ? 1 : -1)));
+  try { localStorage.setItem("rp-db-offset", dbOffset); } catch (e) {}
+  dbDraw();
+}));
 // Meters are updated in place (so the bars glide); rebuilt only when the
 // list changes.
 function meter() {
@@ -1521,7 +1947,11 @@ async function poll() {
   pollTimer = setTimeout(poll, denied ? 30000 : document.hidden ? 10000 : 2000);
 }
 
-function say(text, err) { $("msg").textContent = text; $("msg").className = err ? "err" : ""; }
+function say(text, err) {
+  if (view() === "sound") { sndNote(text, err); return; } // beside its Save, always in sight
+  $("msg").textContent = text;
+  $("msg").className = err ? "err" : "";
+}
 
 // These need a second tap within 4 seconds.
 let armed = null, armTimer = 0;
@@ -1570,6 +2000,7 @@ for (const b of document.querySelectorAll("button[data-press]")) {
     b.disabled = true;
     try {
       const r = await fetch("/api/press" + q + (q ? "&" : "?") + "button=" + b.dataset.press, { method: "POST", headers: { "X-Rusty-Popper": "1" } });
+      if (r.ok && b.dataset.press === "door") romDoor($("rom-door").hidden);
       if (r.ok) say(exit ? "Exit pressed: the table is closing." : (b.getAttribute("aria-label") || b.textContent) + " pressed.");
       else say(await r.text(), true);
       mark(b, r.ok);

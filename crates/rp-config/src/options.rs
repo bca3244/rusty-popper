@@ -103,6 +103,33 @@ impl TableOption {
         }
     }
 
+    /// A setting of VPX's own, under this name in either version's `.ini`: a
+    /// whole number (`step` 1) or one in steps, from 0 to `max`. `unit` 1: percent.
+    pub fn level(key: &str, label: &str, max: f64, step: f64, default: f64) -> TableOption {
+        let kind = if step == 1.0 { Kind::Whole } else { Kind::Steps };
+        TableOption { key: key.into(), label: label.into(), kind, min: 0.0, max, step, default: default.clamp(0.0, max), unit: 1, format: Format::V10_9, off_on: (0.0, 1.0) }
+    }
+
+    /// An off/on setting, saved as 0 or 1.
+    pub fn switch(key: &str, label: &str, default: bool) -> TableOption {
+        TableOption { key: key.into(), label: label.into(), kind: Kind::Toggle, min: 0.0, max: 1.0, step: 1.0, default: f64::from(default), unit: 0, format: Format::V10_9, off_on: (0.0, 1.0) }
+    }
+
+    /// Whether it's about sound, going by the words in its name ("Ball Roll
+    /// Volume", "Music", "Shaker SSF"): the phone's Sound & Volume page has
+    /// those, Table Options the rest.
+    pub fn is_sound(&self) -> bool {
+        const WORDS: &[&str] = &[
+            "volume", "volumes", "vol", "sound", "sounds", "soundtrack", "audio", "music", "song", "songs", "callout", "callouts", "shoutout", "shoutouts", "voice", "voices", "speech", "noise", "noises", "ssf", "altsound",
+            "mute", "loudness",
+        ];
+        // Lights that go with the music, not the music.
+        const NOT: &[&str] = &["light", "lights", "lighting", "led", "leds", "flasher", "flashers"];
+        let label = self.label.to_ascii_lowercase();
+        let has = |list: &[&str]| label.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| list.contains(&w));
+        has(WORDS) && !has(NOT)
+    }
+
     fn stepped(&self, n: f64) -> f64 {
         (self.min + ((n - self.min) / self.step).round() * self.step).clamp(self.min, self.max)
     }
@@ -140,6 +167,51 @@ pub struct Options {
     pub list: Vec<TableOption>,
     /// Calls whose arguments couldn't be worked out.
     pub unread: usize,
+    pub game: Game,
+    /// It starts PinUP Player.
+    pub pup: bool,
+}
+
+/// What runs the game's own program (its ROM), if it has one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Game {
+    /// An original table, or an electromechanical one.
+    #[default]
+    None,
+    PinMame,
+    /// VPMUnleashed's plugin; `spike2`: the script says it's a Stern Spike 2 game.
+    Vpmu { spike2: bool },
+}
+
+/// What a script starts, going by the names it uses.
+fn game_of(tokens: &[Token]) -> (Game, bool) {
+    let (mut vpmu, mut spike2, mut mame, mut pup) = (false, false, false, false);
+    for (i, t) in tokens.iter().enumerate() {
+        match t {
+            Token::Text(s) => match s.to_ascii_lowercase().as_str() {
+                "vpmu.controller" => vpmu = true,
+                "spike2.vbs" => spike2 = true,
+                "vpinmame.controller" => mame = true,
+                "pinupplayer.pindisplay" => pup = true,
+                _ => {}
+            },
+            Token::Name(n) => match n.as_str() {
+                "spike2usevpmu" => spike2 = true,
+                // A call, not the script's own Sub of that name.
+                "loadvpm" | "loadvpmalt" | "loadvpinmame" => mame |= !matches!(i.checked_sub(1).map(|p| &tokens[p]), Some(Token::Name(p)) if p == "sub"),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    let game = if vpmu || spike2 {
+        Game::Vpmu { spike2 }
+    } else if mame {
+        Game::PinMame
+    } else {
+        Game::None
+    };
+    (game, pup)
 }
 
 /// The table's options, from the script VPX would run.
@@ -656,7 +728,8 @@ fn constants(tokens: &[Token]) -> HashMap<String, Value> {
 pub fn parse(script: &str, format: Format) -> Options {
     let tokens = live(tokens(script));
     let names = constants(&tokens);
-    let mut out = Options::default();
+    let (game, pup) = game_of(&tokens);
+    let mut out = Options { game, pup, ..Options::default() };
     let mut keys = HashSet::new();
     let mut unread = HashSet::new();
     let mut calls = 0;
@@ -957,5 +1030,36 @@ End Sub
         std::fs::remove_file(root.join("T v1.2.vbs")).unwrap();
         assert_eq!(table_options(&table, V10_8, Some(&root.join("scripts"))).unwrap().list[0].label, "Scripts");
         let _ = std::fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    #[test]
+    fn sound_options_go_by_their_names() {
+        let is = |label: &str| TableOption::switch("k", label, false).is_sound();
+        for yes in ["Mech Volume", "Ball Roll Volume", "Music", "Sound Volqme", "Shoutout Volume", "Silly noises On/Off", "Shaker SSF Intensity", "Shepard audio lines", "Music for nonPup users On/Off: RESTART REQUIRED", "--- AUDIO SETTINGS ---"] {
+            assert!(is(yes), "{yes}");
+        }
+        for no in ["Speaker Ring", "Stern Speaker Experience Lighting", "Music Reactive Lights", "Outpost Difficulty", "Volumetric Fog", "Side Blades"] {
+            assert!(!is(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn levels_are_written_as_vpx_does() {
+        let v = TableOption::level("MusicVolume", "Backglass", 100.0, 1.0, 80.0);
+        assert_eq!((v.value(None), v.value(Some("45")), v.text(45.0).as_deref(), v.text(101.0)), (80.0, 45.0, Some("45"), None));
+        let g = TableOption::level("AudioSource.PUP.Gain", "PUP", 2.0, 0.01, 0.505523);
+        assert_eq!((g.value(None), g.text(0.73).as_deref(), g.text(2.0).as_deref()), (0.505523, Some("0.73"), Some("2.0")));
+    }
+
+    #[test]
+    fn tells_what_runs_the_game() {
+        let of = |script: &str| {
+            let o = parse(script, Format::V10_9);
+            (o.game, o.pup)
+        };
+        assert_eq!(of("Const Spike2UseVPMU = True\nSet Controller = CreateObject(\"VPMU.Controller\")"), (Game::Vpmu { spike2: true }, false));
+        assert_eq!(of("Set Controller = CreateObject(\"VPMU.Controller\") ' was: spike2.vbs\nSet P = CreateObject(\"PinUpPlayer.PinDisplay\")"), (Game::Vpmu { spike2: false }, true));
+        assert_eq!(of("LoadVPM \"01560000\", \"WPC.VBS\", 3.26"), (Game::PinMame, false));
+        assert_eq!(of("Sub LoadVPM(a, b, c)\nEnd Sub ' PinUpPlayer.PinDisplay"), (Game::None, false));
     }
 }

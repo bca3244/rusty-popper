@@ -35,15 +35,18 @@ mod screencap;
 mod session;
 mod settings;
 mod sfx;
+mod sound;
 mod studio;
 mod sysload;
 mod tablekeys;
 mod tableopts;
 mod textcache;
+mod tls;
 mod updater;
 mod video;
 mod wheel;
 mod win;
+mod winvol;
 
 use anyhow::{anyhow, bail, Context, Result};
 use femtovg::{renderer::OpenGl, Canvas, ImageFlags};

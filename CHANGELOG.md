@@ -2,6 +2,19 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.48] - 2026-12-23
+
+### Added
+- **Phone remote → Sound & Volume**, beside *Table Options*: everything that changes the sound, in one place, showing only what the current table has.
+  - *Playfield*, *Backglass* and *Shaker* volumes, how loud each source is in VPX 10.9 (ROM, PUP pack, backglass, sound pack), and the table's own sound options, saved for that table only, with *Undo Last Save* and *Restart Table*.
+  - A switch for a sound pack that ignores the volume set in the game's menu, on tables that have one.
+  - During a game: the main volume, heard at once, and the ROM menu's buttons (*Coin Door*, *Back*, *−*, *+*, *Select*) beside a live picture of the game's screen.
+  - *Windows Volume* for the whole cabinet.
+  - A **decibel meter** that uses the phone's microphone. Phones only allow that on a secure page, so the remote now also answers at `https://` on the same port; the phone warns about it once.
+
+### Changed
+- **Phone remote:** a table's sound options moved from *Table Options* to *Sound & Volume*, and Rusty Popper's own sounds moved there from *Rusty Popper Settings*. The cabinet's own Options menu still has its *Sound* submenu.
+
 ## [0.4.47] - 2026-12-23
 
 ### Fixed
