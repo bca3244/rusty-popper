@@ -1581,6 +1581,8 @@ impl crate::App {
                     let _ = reply.send(self.press_table_button(button));
                 }
                 Command::ExitGame => {
+                    // Not to be started again after all.
+                    self.restart_table = None;
                     let _ = reply.send(self.exit_game_from_remote());
                 }
                 // Only on the menu: during a game the real buttons belong to

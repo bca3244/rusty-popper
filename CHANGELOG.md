@@ -2,6 +2,14 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.42] - 2026-12-23
+
+### Added
+- **Phone remote → Playfield Size & Position:** **Exit Table** (tap twice) closes the running table right from this page, which then shows the table list and *Start Table* again.
+
+### Fixed
+- **Phone remote:** *Exit Table* stays on the page while a table is closing, so pressing it again a few seconds later can end one that hangs. It also calls off a *Restart Table* that was still waiting for the table to close.
+
 ## [0.4.41] - 2026-12-23
 
 ### Added
