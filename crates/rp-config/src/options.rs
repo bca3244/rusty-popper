@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 pub const OPTION_SECTION: &str = "TableOption";
 
 /// Whose rules a table's options follow.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Format {
     /// VPX 10.8: options go by their plain names, and each is saved as the
     /// script's own number ("1.000000").

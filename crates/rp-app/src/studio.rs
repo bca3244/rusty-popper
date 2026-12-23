@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 const PORT: u16 = 8089;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
+const FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 /// VPin Studio goes on handling an ended table for about 6 seconds, then
 /// forgets the running one, even if that was started meanwhile (Restart Table).
 /// So a start this soon after an end is told again; it ignores one it knows.
@@ -27,6 +28,8 @@ pub struct Table {
 enum Event {
     Started(Table),
     Ended(Table),
+    /// Answered once everything before it was told.
+    Flush(Sender<()>),
 }
 
 pub fn started(table: Table) {
@@ -37,10 +40,20 @@ pub fn ended(table: Table) {
     send(Event::Ended(table));
 }
 
+/// Before Rusty Popper ends: gives a last notice a moment to get out.
+pub fn flush() {
+    let Some(worker) = WORKER.get() else { return };
+    let (tx, rx) = mpsc::channel();
+    if worker.send(Event::Flush(tx)).is_ok() {
+        let _ = rx.recv_timeout(FLUSH_TIMEOUT);
+    }
+}
+
+static WORKER: OnceLock<Sender<Event>> = OnceLock::new();
+
 /// Hands the event to the one worker thread: they stay in order, and the game
 /// never waits for them.
 fn send(event: Event) {
-    static WORKER: OnceLock<Sender<Event>> = OnceLock::new();
     let tx = WORKER.get_or_init(|| {
         let (tx, rx) = mpsc::channel();
         let spawned = std::thread::Builder::new().name("studio".into()).spawn(move || {
@@ -76,6 +89,9 @@ fn work(rx: &mpsc::Receiver<Event>, settle: Duration, mut tell: impl FnMut(&str,
                 again = None;
                 tell("gameExit", &table);
                 last_end = Some(Instant::now());
+            }
+            Ok(Event::Flush(done)) => {
+                let _ = done.send(());
             }
             Err(RecvTimeoutError::Timeout) => {
                 if let Some((_, table)) = again.take() {
@@ -171,6 +187,12 @@ mod tests {
         tx.send(Event::Ended(table("b"))).unwrap();
         assert_eq!([next(), next(), next()], ["gameExit a", "gameLaunch b", "gameExit b"]);
         assert!(told.recv_timeout(Duration::from_millis(400)).is_err());
+        // Flush answers once what came before it was told.
+        let (done, flushed) = mpsc::channel();
+        tx.send(Event::Ended(table("c"))).unwrap();
+        tx.send(Event::Flush(done)).unwrap();
+        flushed.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(told.try_recv().unwrap(), "gameExit c");
         drop(tx);
         worker.join().unwrap();
     }

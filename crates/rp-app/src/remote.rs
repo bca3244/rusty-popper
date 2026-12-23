@@ -21,7 +21,7 @@
 //! the running pinball programs it can end, from `/api/perf` once a second
 //! while it's open (see `sysload`). Its Live Screens view shows a small
 //! picture of each cabinet screen about once a second, captured only while
-//! it's open (see `screencap`). Fit Table Edges shows a running VPX 10.9 table
+//! it's open (see `screencap`). Playfield Size & Position shows a running VPX 10.9 table
 //! the same way, every 5 seconds, and saves the view that puts the marked edges on the
 //! screen's (see `fit`). Table Options lists and saves the options in such a
 //! table's F12 menu (see `tableopts`).
@@ -129,9 +129,14 @@ pub enum Command {
     /// Press a cabinet button on the menu (Start, Left / Right Flipper,
     /// Left / Right Magna-Save), as the real button would.
     Menu(crate::input::Action),
-    /// Close the running table and start it again (Fit Table Edges), 10%
+    /// Close the running table and start it again (Playfield Size & Position), 10%
     /// smaller for that run if so asked.
     RestartTable { smaller: bool },
+    /// Start the VPX 10.9 table on the wheel (named by its number, in case
+    /// the wheel has moved on), 10% smaller for that run if so asked.
+    StartTable { table: String, smaller: bool },
+    /// Turn the wheel to this VPX 10.9 table (Table Options' Next).
+    ShowTable(String),
     /// Hold a flipper down in the running table, keep it down, or let it go.
     Hold(crate::tablekeys::TableButton, HoldOp),
 }
@@ -243,8 +248,17 @@ pub struct Snapshot {
     pub problem: Option<String>,
     /// The game is a VPX 10.9 table whose edges can be fitted.
     pub fit: bool,
+    /// It's a VPX 10.8 or 10.9 table, whose F12 options can be changed.
+    pub opts: bool,
+    /// That table's number, which tells apart two with the same name.
+    pub table: Option<String>,
     #[serde(skip)]
-    pub fit_target: Option<crate::fit::Target>,
+    pub target: Option<crate::fit::Target>,
+    /// The game's place on the wheel, and every table there that may have options.
+    #[serde(skip)]
+    pub at: usize,
+    #[serde(skip)]
+    pub tables: Arc<Vec<crate::tableopts::Stop>>,
     #[serde(skip)]
     pub since: Option<SystemTime>,
     #[serde(skip)]
@@ -268,11 +282,14 @@ struct Shared {
     load: Mutex<crate::sysload::Load>,
     /// The Live Screens capture, open only while a page reads it.
     capture: Mutex<crate::screencap::Capture>,
-    /// Fit Table Edges' last picture. Held while a table's settings are
+    /// Playfield Size & Position's last picture. Held while a table's settings are
     /// written, so two phones can't do it at once.
     fit: Mutex<Option<crate::fit::Shot>>,
-    /// The options last read from a table's script.
-    options: Mutex<crate::tableopts::Cache>,
+    /// The options last read from each table's script.
+    options: crate::tableopts::Cache,
+    /// Held while the picker's list is made: one request at a time does that.
+    listing: Mutex<()>,
+    edited: Mutex<Option<Edited>>,
     /// Wakes the menu thread, so a command (a flipper) is carried out at
     /// once rather than at its next tick.
     wake: Option<Waker>,
@@ -327,7 +344,9 @@ impl Remote {
             load: Mutex::new(crate::sysload::Load::default()),
             capture: Mutex::new(crate::screencap::Capture::default()),
             fit: Mutex::new(None),
-            options: Mutex::new(crate::tableopts::Cache::default()),
+            options: crate::tableopts::Cache::default(),
+            listing: Mutex::new(()),
+            edited: Mutex::new(None),
             wake,
         });
         let (tx, rx) = std::sync::mpsc::channel();
@@ -696,8 +715,7 @@ fn handle(req: &Req, shared: &Shared, tx: &Sender<Queued>) -> Response {
             Some(n) => screen_jpeg(shared, n, query_value(query, "full") == Some("1")),
             None => text(400, "Bad screen"),
         },
-        "/api/fit" | "/api/fit.jpg" | "/api/fit/shot" | "/api/fit/apply" | "/api/fit/undo" | "/api/options" | "/api/options/save" | "/api/options/undo" if !has_header => text(403, "Missing header"),
-        "/api/fit" if get => fit_info(shared),
+        "/api/fit/start" | "/api/fit.jpg" | "/api/fit/shot" | "/api/fit/apply" | "/api/fit/undo" | "/api/options" | "/api/options/save" | "/api/options/undo" | "/api/options/step" | "/api/options/tables" | "/api/options/show" if !has_header => text(403, "Missing header"),
         "/api/fit.jpg" if get => fit_jpeg(shared, query),
         "/api/fit/shot" if post => fit_shot(shared),
         "/api/fit/apply" if post => fit_apply(shared, query),
@@ -705,6 +723,12 @@ fn handle(req: &Req, shared: &Shared, tx: &Sender<Queued>) -> Response {
         "/api/options" if get => options_info(shared),
         "/api/options/save" if post => options_save(shared, query),
         "/api/options/undo" if post => options_undo(shared, query),
+        "/api/options/tables" if get => options_tables(shared),
+        "/api/options/show" if post => match query_value(query, "table") {
+            Some(table) => run_command(Command::ShowTable(table.to_string()), tx, shared.wake.as_ref()),
+            None => text(400, "Bad table"),
+        },
+        "/api/options/step" if post => options_step(shared, query, tx),
         // Ended here, not on the menu thread (closing can take a few
         // seconds). A game Rusty Popper started then ends as if it had exited.
         "/api/kill" if post && !has_header => text(403, "Missing header"),
@@ -823,6 +847,7 @@ fn status(shared: &Shared) -> Response {
     snap.secs = snap.since.and_then(|t| t.elapsed().ok()).map(|d| d.as_secs());
     let settings = shared.settings.lock().map(|s| s.clone()).unwrap_or_default();
     let mut json = serde_json::to_value(&snap).unwrap_or_default();
+    json["restart_due"] = restart_due(shared, &snap).into();
     json["settings"] = serde_json::to_value(&settings).unwrap_or_default();
     respond(200, "application/json", serde_json::to_vec(&json).unwrap_or_default())
 }
@@ -880,15 +905,21 @@ fn screen_jpeg(shared: &Shared, n: usize, full: bool) -> Response {
     }
 }
 
-/// Between opening the screen capture and Fit Table Edges' picture: the
+/// Between opening the screen capture and Playfield Size & Position's picture: the
 /// first image Windows hands over can be one from before the table.
 const FIT_SETTLE: Duration = Duration::from_millis(500);
-/// A Fit Table Edges picture this new is reused (the page asks every 5 s).
+/// A Playfield Size & Position picture this new is reused (the page asks every 5 s).
 const FIT_REUSE: Duration = Duration::from_secs(3);
 
-/// The table on the cabinet that Fit Table Edges is about, if it is one.
+impl Snapshot {
+    /// The table that Playfield Size & Position is about, if it is one.
+    fn fit_target(&self) -> Option<crate::fit::Target> {
+        self.target.clone().filter(|t| t.main_ini.is_some())
+    }
+}
+
 fn fit_target(shared: &Shared) -> Option<crate::fit::Target> {
-    shared.snapshot.lock().ok()?.fit_target.clone()
+    shared.snapshot.lock().ok()?.fit_target()
 }
 
 fn backups() -> PathBuf {
@@ -901,19 +932,6 @@ fn json_or<T: Serialize>(value: Result<T, String>) -> Response {
         Ok(v) => respond(200, "application/json", serde_json::to_vec(&v).unwrap_or_default()),
         Err(why) => text(409, &why),
     }
-}
-
-/// The last picture's details, if it's of the table on the cabinet now (and,
-/// while that runs, of this run: it may have started with another view since);
-/// else just that table (picture number 0).
-fn fit_info(shared: &Shared) -> Response {
-    let Some(target) = fit_target(shared) else { return text(409, "Pick a VPX 10.9 table on the wheel first") };
-    let since = shared.snapshot.lock().ok().and_then(|s| s.since);
-    let shot = relock(&shared.fit, |_| None);
-    json_or(Ok(match shot.as_ref().filter(|s| s.target.table == target.table && since.is_none_or(|t| s.run >= millis(t))) {
-        Some(s) => s.info(&backups()),
-        None => crate::fit::Info::of(&target, &backups()),
-    }))
 }
 
 /// Milliseconds since 1970: pictures are numbered by when they were taken.
@@ -936,7 +954,7 @@ fn fit_jpeg(shared: &Shared, query: &str) -> Response {
 fn fit_shot(shared: &Shared) -> Response {
     let running = |shared: &Shared| {
         let s = shared.snapshot.lock().ok()?;
-        (s.state == "playing").then(|| Some((s.fit_target.clone()?, s.since?))).flatten()
+        (s.state == "playing").then(|| Some((s.fit_target()?, s.since?))).flatten()
     };
     let Some((target, since)) = running(shared) else { return text(409, "No VPX 10.9 table is on the playfield") };
     let started = millis(since);
@@ -1011,7 +1029,7 @@ fn fit_apply(shared: &Shared, query: &str) -> Response {
     let (Some(top), Some(bottom), Some(stretch)) = (num("top"), num("bottom"), num("stretch")) else { return text(400, "Bad edges") };
     let run = fit_run(query);
     let mut shot = relock(&shared.fit, |_| None);
-    let Some((state, target, since)) = shared.snapshot.lock().ok().map(|s| (s.state, s.fit_target.clone(), s.since)) else { return text(409, "The cabinet is busy") };
+    let Some((state, target, since)) = shared.snapshot.lock().ok().map(|s| (s.state, s.fit_target(), s.since)) else { return text(409, "The cabinet is busy") };
     // On the wheel, the last run's picture still counts. While a table is
     // up, only a picture of this very run does.
     let shot = shot.as_mut().filter(|s| Some(s.run) == run).filter(|s| match (since, &target) {
@@ -1023,7 +1041,8 @@ fn fit_apply(shared: &Shared, query: &str) -> Response {
     if let Some(Err(why)) = since.map(|t| s.check(t)) {
         return text(410, &why);
     }
-    let done = s.apply(&backups(), top, bottom, stretch);
+    let target = s.target.clone();
+    let done = noting_change(shared, &target, || s.apply(&backups(), top, bottom, stretch));
     s.wrote();
     json_or(done)
 }
@@ -1039,11 +1058,11 @@ fn fit_undo(shared: &Shared) -> Response {
 }
 
 /// Runs `change`, which writes `target`'s settings file, without spoiling
-/// Fit Table Edges' picture of a running table.
+/// Playfield Size & Position's picture of a running table.
 fn changing_settings<T>(shared: &Shared, target: &crate::fit::Target, change: impl FnOnce() -> T) -> T {
     let mut shot = relock(&shared.fit, |_| None);
     let ours = shot.as_ref().zip(shared.snapshot.lock().ok().and_then(|s| s.since)).is_some_and(|(s, since)| s.of_run(target, millis(since)) && s.check(since).is_ok());
-    let done = change();
+    let done = noting_change(shared, target, change);
     // Only if the run's view was still good: this doesn't make up for a
     // change made in VPX. Even if it failed: it may have got as far as the
     // settings file.
@@ -1053,34 +1072,147 @@ fn changing_settings<T>(shared: &Shared, target: &crate::fit::Target, change: im
     done
 }
 
+/// A running table's settings file as it was before the page first changed
+/// it, so the page can say that a restart is due.
+struct Edited {
+    table: PathBuf,
+    since: SystemTime,
+    before: Vec<Vec<u8>>,
+    /// The file isn't what the table started with (Undo can bring it back).
+    differs: bool,
+}
+
+impl Edited {
+    /// Whether this is about the run of `table` that started at `since`
+    /// (worked out afresh for each snapshot, so not to the millisecond).
+    fn of_run(&self, table: &std::path::Path, since: SystemTime) -> bool {
+        let apart = since.duration_since(self.since).unwrap_or_else(|e| e.duration());
+        self.table == table && apart < Duration::from_secs(2)
+    }
+}
+
+/// What a settings file says, without what means nothing to VPX: blank
+/// lines, and sections with nothing in them (Undo leaves the one it emptied).
+fn settings_in(ini: &[u8]) -> Vec<Vec<u8>> {
+    let (mut out, mut section): (Vec<Vec<u8>>, Option<&[u8]>) = (Vec::new(), None);
+    for line in ini.split(|&b| b == b'\n').map(<[u8]>::trim_ascii).filter(|l| !l.is_empty()) {
+        if line.starts_with(b"[") {
+            section = Some(line);
+        } else {
+            out.extend(section.take().map(<[u8]>::to_vec));
+            out.push(line.to_vec());
+        }
+    }
+    out
+}
+
+/// Runs `change`, which writes `target`'s settings file, and remembers
+/// whether the running table now needs a restart to show it.
+fn noting_change<T>(shared: &Shared, target: &crate::fit::Target, change: impl FnOnce() -> T) -> T {
+    let read = || settings_in(&std::fs::read(target.table.ini()).unwrap_or_default());
+    let before = read();
+    let done = change();
+    let since = shared.snapshot.lock().ok().filter(|s| s.target.as_ref() == Some(target)).and_then(|s| s.since);
+    let Some(since) = since else { return done };
+    let after = read();
+    let mut edited = relock(&shared.edited, |_| None);
+    match edited.as_mut().filter(|e| e.of_run(&target.table.path, since)) {
+        Some(e) => e.differs = e.before != after,
+        None => *edited = Some(Edited { table: target.table.path.clone(), since, differs: before != after, before }),
+    }
+    done
+}
+
+/// Whether the running table was changed from the page and hasn't been
+/// restarted since.
+fn restart_due(shared: &Shared, snap: &Snapshot) -> bool {
+    let (Some(target), Some(since)) = (&snap.target, snap.since) else { return false };
+    relock(&shared.edited, |_| None).as_ref().is_some_and(|e| e.differs && e.of_run(&target.table.path, since))
+}
+
 /// The table Table Options is about, and whether it's up (or on its way).
 fn options_target(shared: &Shared) -> Option<(crate::fit::Target, bool)> {
     let s = shared.snapshot.lock().ok()?;
-    Some((s.fit_target.clone()?, s.state != "menu"))
+    Some((s.target.clone()?, s.state != "menu"))
 }
 
 fn options_info(shared: &Shared) -> Response {
-    let Some((target, _)) = options_target(shared) else { return text(409, "Pick a VPX 10.9 table on the wheel first") };
-    let options = relock(&shared.options, |_| Default::default()).read(&target.table);
+    let Some((target, _)) = options_target(shared) else { return text(409, "Pick a VPX 10.8 or 10.9 table on the wheel first") };
+    let options = shared.options.read(&target.table);
     json_or(options.and_then(|o| crate::tableopts::info(&backups(), &target, &o)))
+}
+
+/// Table Options' picker: the VPX tables on the wheel, and which have
+/// options.
+fn options_tables(shared: &Shared) -> Response {
+    #[derive(Serialize)]
+    struct Entry<'a> {
+        table: String,
+        title: &'a str,
+        some: bool,
+    }
+    let stops = shared.snapshot.lock().map(|s| s.tables.clone()).unwrap_or_default();
+    // The page asks again in a moment, and then most of it is known.
+    let _one = match shared.listing.try_lock() {
+        Ok(one) => one,
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return text(503, "Still reading the tables"),
+    };
+    let mut list = Vec::with_capacity(stops.len());
+    for s in stops.iter() {
+        // The first time, this reads every table's script: not during a game.
+        if shared.snapshot.lock().is_ok_and(|s| s.state != "menu") {
+            return text(409, "A table is running");
+        }
+        list.push(Entry { table: crate::tableopts::number(&s.table.path), title: &s.title, some: shared.options.has_options(&s.table) });
+    }
+    json_or(Ok(list))
+}
+
+/// Next and Previous on Table Options: turns the cabinet's wheel to the
+/// nearest table that way whose script has options.
+fn options_step(shared: &Shared, query: &str, tx: &Sender<Queued>) -> Response {
+    let Some((at, tables)) = shared.snapshot.lock().ok().filter(|s| s.state == "menu").map(|s| (s.at, s.tables.clone())) else {
+        return text(409, "A table is running");
+    };
+    let found = crate::tableopts::step_order(&tables, at, query_value(query, "dir") != Some("prev")).into_iter().find(|t| shared.options.has_options(t));
+    match found {
+        Some(table) => run_command(Command::ShowTable(crate::tableopts::number(&table.path)), tx, shared.wake.as_ref()),
+        None => text(409, "No other table on this wheel has options"),
+    }
 }
 
 /// The table a change is for: refused if the cabinet has moved on to another.
 fn options_change(shared: &Shared, query: &str, change: impl FnOnce(&crate::fit::Target, bool) -> Result<crate::tableopts::Change, String>) -> Response {
-    let Some((target, running)) = options_target(shared).filter(|(t, _)| query_value(query, "table") == Some(crate::tableopts::number(&t.table).as_str())) else {
+    let Some((target, running)) = options_target(shared).filter(|(t, _)| query_value(query, "table") == Some(crate::tableopts::number(&t.table.path).as_str())) else {
         return text(409, "The cabinet is on another table now");
     };
     json_or(changing_settings(shared, &target, || change(&target, running)))
 }
 
-/// `o.<key>=<number>` for each option to change.
+/// `o.<key>=<number>` for each option to change (its key percent-encoded).
 fn options_save(shared: &Shared, query: &str) -> Response {
-    let wanted: Option<Vec<(&str, f64)>> = query.split('&').filter_map(|kv| kv.strip_prefix("o.")).map(|kv| kv.split_once('=').and_then(|(k, v)| Some((k, v.parse().ok()?)))).collect();
+    let wanted: Option<Vec<(String, f64)>> = query.split('&').filter_map(|kv| kv.strip_prefix("o.")).map(|kv| kv.split_once('=').and_then(|(k, v)| Some((percent_decoded(k)?, v.parse().ok()?)))).collect();
     let Some(wanted) = wanted.filter(|w| !w.is_empty()) else { return text(400, "Bad options") };
     options_change(shared, query, |target, running| {
-        let options = relock(&shared.options, |_| Default::default()).read(&target.table)?;
+        let options = shared.options.read(&target.table)?;
         crate::tableopts::save(&backups(), &target.table, &options, &wanted, running)
     })
+}
+
+/// `%20` and the like as text; `None` when that makes no sense.
+fn percent_decoded(text: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut bytes = text.bytes();
+    while let Some(b) = bytes.next() {
+        out.push(if b == b'%' {
+            let digit = |b: Option<u8>| char::from(b?).to_digit(16);
+            (digit(bytes.next())? * 16 + digit(bytes.next())?) as u8
+        } else {
+            b
+        });
+    }
+    String::from_utf8(out).ok()
 }
 
 fn options_undo(shared: &Shared, query: &str) -> Response {
@@ -1141,6 +1273,7 @@ fn command_of(path: &str, query: &str) -> Option<Command> {
         "/api/restart" => Some(Command::Restart),
         "/api/shutdown" => Some(Command::Shutdown),
         "/api/fit/restart" => Some(Command::RestartTable { smaller: query_value(query, "smaller") == Some("1") }),
+        "/api/fit/start" => Some(Command::StartTable { table: query_value(query, "table")?.to_string(), smaller: query_value(query, "smaller") == Some("1") }),
         "/api/press" => match query_value(query, "button")? {
             "exit" => Some(Command::ExitGame),
             name => crate::tablekeys::TableButton::from_name(name).map(Command::Press),
@@ -1418,17 +1551,23 @@ impl crate::App {
                 }
                 // Only on the menu: during a game the real buttons belong to
                 // the table, and a tap meant for the wheel mustn't close it.
-                Command::Menu(_) if self.playing.is_some() => {
+                Command::Menu(_) | Command::StartTable { .. } | Command::ShowTable(_) if self.playing.is_some() => {
                     let _ = reply.send(Err("A game is running".into()));
                 }
                 // A table another program started (VPin Studio, say): the
                 // menu has stepped aside and mustn't launch one on top.
-                Command::Menu(_) if self.aside.is_some() => {
+                Command::Menu(_) | Command::StartTable { .. } | Command::ShowTable(_) if self.aside.is_some() => {
                     let _ = reply.send(Err("A table is running".into()));
                 }
                 Command::Menu(action) => {
                     self.act(el, action);
                     let _ = reply.send(Ok(()));
+                }
+                Command::ShowTable(table) => {
+                    let _ = reply.send(self.show_table(&table).map(|_| ()));
+                }
+                Command::StartTable { table, smaller } => {
+                    let _ = reply.send(self.start_table_from_remote(&table, smaller));
                 }
                 Command::RestartTable { smaller } => {
                     let _ = reply.send(self.restart_table_from_remote(smaller));
@@ -1484,7 +1623,10 @@ impl crate::App {
         let Some(r) = self.remote.as_mut() else { return };
         let lib = &self.lib;
         let vpx = self.source.vpx.as_ref();
-        r.publish((state, key, problem_key), || {
+        let view = &self.view;
+        // The same game in another playlist has other neighbours.
+        let place = problem_key.wrapping_mul(31) ^ self.playlist as u64;
+        r.publish((state, key, place), || {
             let item = index.and_then(|i| lib.items.get(i));
             let (game, note) = match item.map(|it| (it, &it.kind)) {
                 Some((it, crate::Kind::Game { game, emu })) => (
@@ -1508,19 +1650,25 @@ impl crate::App {
                 OTHER => "other",
                 _ => "menu",
             };
-            // A VPX 10.9 table's edges can be fitted from the page.
-            let fit_target = item.zip(vpx).and_then(|(it, v)| match &it.kind {
-                crate::Kind::Game { game, emu } if emu.id == crate::library::VPX_EMU_ID && crate::fit::supported(game.file_name.as_ref()) => Some(crate::fit::Target {
+            // A VPX table's options, and one of 10.9's own tables' edges,
+            // can be changed from the page.
+            let target = item.and_then(|it| {
+                Some(crate::fit::Target {
                     title: it.title.clone(),
-                    table: PathBuf::from(&game.file_name),
-                    main_ini: v.ini_path.clone().or_else(|| rp_config::vpx::ini_candidates(Some(&v.root)).into_iter().find(|p| p.is_file()))?,
-                }),
-                _ => None,
+                    table: it.table.clone()?,
+                    main_ini: it.vpx_table().and(vpx).and_then(|v| v.ini_path.clone().or_else(|| rp_config::vpx::ini_candidates(Some(&v.root)).into_iter().find(|p| p.is_file()))),
+                })
             });
+            let on_wheel = if state == "menu" { view.as_slice() } else { &[] };
+            let tables = on_wheel.iter().enumerate().filter_map(|(at, &i)| Some(crate::tableopts::Stop { at, title: lib.items[i].title.clone(), table: lib.items[i].table.clone()? })).collect();
             Snapshot {
                 state,
-                fit: fit_target.is_some(),
-                fit_target,
+                fit: target.as_ref().is_some_and(|t| t.main_ini.is_some()),
+                opts: target.is_some(),
+                table: target.as_ref().map(|t| crate::tableopts::number(&t.table.path)),
+                at: on_wheel.iter().position(|&i| Some(i) == index).unwrap_or(0),
+                tables: Arc::new(tables),
+                target,
                 wheel_png: game.as_ref().and(item).and_then(|it| it.wheel_png.clone()),
                 game,
                 note,
@@ -1535,6 +1683,23 @@ impl crate::App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn option_names_come_percent_encoded() {
+        assert_eq!(percent_decoded("Cab%20-%205%25%20%28a%26b%29").as_deref(), Some("Cab - 5% (a&b)"));
+        assert_eq!(percent_decoded("Free_Play").as_deref(), Some("Free_Play"));
+        assert_eq!((percent_decoded("a%2"), percent_decoded("a%zz"), percent_decoded("%ff")), (None, None, None));
+    }
+
+    #[test]
+    fn an_undone_option_leaves_the_same_settings() {
+        let own = b"[TableOverride]\r\nViewCabScaleX = 1.0";
+        let saved = rp_config::view::edit_ini(own, "TableOption", &[("LUT", Some("2"))]).unwrap();
+        assert_ne!(settings_in(own), settings_in(&saved));
+        let undone = rp_config::view::edit_ini(&saved, "TableOption", &[("LUT", None)]).unwrap();
+        assert_eq!(settings_in(own), settings_in(&undone));
+        assert_eq!(settings_in(b""), settings_in(b"[TableOption]\r\n"));
+    }
 
     #[test]
     fn only_lan_addresses() {
@@ -1590,6 +1755,8 @@ mod tests {
         assert_eq!(short_url("http://192.168.1.20:8642/?pin=42"), "192.168.1.20:8642");
         assert_eq!(command_of("/api/shutdown", ""), Some(Command::Shutdown));
         assert_eq!(command_of("/api/format", ""), None);
+        assert_eq!(command_of("/api/fit/start", "table=12&smaller=1"), Some(Command::StartTable { table: "12".into(), smaller: true }));
+        assert_eq!(command_of("/api/fit/start", "smaller=1"), None);
         assert_eq!(command_of("/api/press", "button=coin"), Some(Command::Press(crate::tablekeys::TableButton::Coin)));
         assert_eq!(command_of("/api/press", "button=exit"), Some(Command::ExitGame));
         assert_eq!(command_of("/api/press", "button=quit"), None);
