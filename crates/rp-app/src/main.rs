@@ -35,6 +35,7 @@ mod screencap;
 mod session;
 mod settings;
 mod sfx;
+mod studio;
 mod sysload;
 mod tablekeys;
 mod tableopts;

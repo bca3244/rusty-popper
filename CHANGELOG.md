@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.35] - 2026-12-22
+
+### Fixed
+- **VPin Studio's pause menu** now works for tables started from the "VPX 10.9" playlist. Rusty Popper launches those itself, without Popper's scripts, so VPin Studio was never told that a table was running. It now hears when one starts and ends, so the other things it does around a game (highscore card, play tracking, score sync) work for these tables too.
+
 ## [0.4.34] - 2026-12-22
 
 ### Added

@@ -252,7 +252,18 @@ impl App {
                     log::warn!("DOF: the menu's session didn't end in time; starting the game anyway");
                 }
             }
+            // Popper's scripts tell VPin Studio themselves; VPX 10.9's own tables have none.
+            let studio_table = (game_id < 0).then(|| studio::Table {
+                path: job.game.file_name.clone(),
+                emu_dir: job.emulator.launch_dir.as_ref().map(|d| d.display().to_string()).unwrap_or_default(),
+            });
+            if let Some(t) = &studio_table {
+                studio::started(t.clone());
+            }
             let result = job.run(&worker_ctl);
+            if let Some(t) = studio_table {
+                studio::ended(t);
+            }
             match &result {
                 // VPX 10.9 keeps its own play statistics (in the table's .info).
                 Ok(rp_launch::Outcome::Finished { .. }) if game_id < 0 => {}
