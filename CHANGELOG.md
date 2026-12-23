@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.48] - 2026-12-23
+
+### Added
+- **Phone remote → Table Sound & Volume:** a new page, below *Playfield Size & Position*, for the sound of the table on the wheel or running. It only names the table for now; a decibel meter and the table's volumes come in the next versions.
+
 ## [0.4.47] - 2026-12-23
 
 ### Fixed

@@ -113,8 +113,8 @@
   #opts select { max-width: 55%; min-width: 0; text-overflow: ellipsis; }
   #opts .changed label { color: var(--copper); }
   #opts .changed label::after { content: " •"; }
-  #opts-help, #opts-more { color: var(--dim); font-size: 14px; margin: 0 0 12px; }
-  #opts-title { font-size: 18px; font-weight: 650; margin: 0 0 4px; }
+  #opts-help, #opts-more, #sound-help { color: var(--dim); font-size: 14px; margin: 0 0 12px; }
+  #opts-title, #sound-title { font-size: 18px; font-weight: 650; margin: 0 0 4px; }
   #opts-bar { position: sticky; bottom: 0; background: var(--bg); padding: 6px 0 10px; border-top: 1px solid var(--line); }
   #opts-note { text-align: center; font-size: 14px; color: var(--dim); }
   #opts-note.err { color: #ff8a80; }
@@ -366,6 +366,10 @@
       <button id="opts-save" hidden>Save</button>
     </div>
   </section>
+  <section id="sound" hidden>
+    <p id="sound-title"></p>
+    <p id="sound-help"></p>
+  </section>
   <section id="news" hidden>
     <div id="news-list"></div>
     <p id="news-note"><a id="news-all" target="_blank" rel="noopener" hidden>Every version on GitHub</a></p>
@@ -378,6 +382,7 @@
     </div>
     <div class="set" id="table-pages" hidden>
       <button id="open-fit">Playfield Size &amp; Position</button>
+      <button id="open-sound">Table Sound &amp; Volume</button>
       <button id="open-opts">Table Options</button>
     </div>
     <div class="set">
@@ -486,6 +491,7 @@ function show(s) {
   $("open-fit").hidden = !s.fit;
   for (const el of document.querySelectorAll(".due")) el.hidden = !s.restart_due;
   showFit(s);
+  showSound(s);
   showOpts(s);
   for (const el of document.querySelectorAll(".problem")) { el.hidden = !s.problem; el.textContent = s.problem || ""; }
   if (s.settings && s.settings.style) { const first = !haveSettings; showSettings(s.settings); if (first) route(); }
@@ -552,11 +558,11 @@ function updateText(st) {
 // main view, so it can never leave the page. The "#/" keeps the address from
 // naming an element, which made Safari jump to it and fight the scroll reset.
 // #/procs (the old Pinball Processes page) now opens the merged page.
-const viewNames = { settings: "Rusty Popper Settings", perf: "Performance & Processes", live: "Live Screens", fit: "Playfield Size & Position", opts: "Table Options", news: "What's New" };
+const viewNames = { settings: "Rusty Popper Settings", perf: "Performance & Processes", live: "Live Screens", fit: "Playfield Size & Position", sound: "Table Sound & Volume", opts: "Table Options", news: "What's New" };
 function view() { const v = location.hash.replace(/^#\/?/, "").replace(/^procs$/, "perf"); return Object.keys(viewNames).includes(v) ? v : ""; }
 let shownView = "";
 function route() {
-  const v = view(), settings = v === "settings" && haveSettings, perf = v === "perf", live = v === "live", fit = v === "fit", opts = v === "opts", news = v === "news";
+  const v = view(), settings = v === "settings" && haveSettings, perf = v === "perf", live = v === "live", fit = v === "fit", sound = v === "sound", opts = v === "opts", news = v === "news";
   if (v !== shownView) say(""); // it was about the page just left
   shownView = v;
   $("settings").hidden = !settings;
@@ -564,9 +570,10 @@ function route() {
   $("live").hidden = !live;
   $("fit").hidden = !fit;
   document.querySelector("main").classList.toggle("wide", fit);
+  $("sound").hidden = !sound;
   $("opts").hidden = !opts;
   $("news").hidden = !news;
-  const sub = settings || perf || live || fit || opts || news;
+  const sub = settings || perf || live || fit || sound || opts || news;
   for (const id of ["app-name", "game", "actions"]) $(id).hidden = sub;
   $("bar").hidden = !sub;
   $("page-name").textContent = sub ? viewNames[v] : "";
@@ -609,6 +616,7 @@ $("open-perf").addEventListener("click", () => openView("perf"));
 $("open-live").addEventListener("click", () => openView("live"));
 $("open-news").addEventListener("click", () => openView("news"));
 $("open-fit").addEventListener("click", () => openView("fit"));
+$("open-sound").addEventListener("click", () => openView("sound"));
 $("open-opts").addEventListener("click", () => openView("opts"));
 
 // What's New: an update's notes (when one is on offer), then this version's
@@ -1154,6 +1162,12 @@ for (const row of document.querySelectorAll(".nudge")) {
   input.addEventListener("input", moved);
   less.addEventListener("click", () => { input.stepDown(); moved(); });
   more.addEventListener("click", () => { input.stepUp(); moved(); });
+}
+// Table Sound & Volume: the table it's for, the one on the wheel or running.
+function showSound(s) {
+  const table = s.opts && s.game ? s.game.title : "";
+  $("sound-title").textContent = table || "No VPX table selected";
+  $("sound-help").textContent = table ? "There are no sound settings here yet. They come in the next versions, and will change this table only." : "Pick a VPX 10.8 or 10.9 table on the wheel.";
 }
 // Table Options: what the table's script offers in VPX's F12 menu, with the
 // values saved for it. Changes are kept here until Save.
