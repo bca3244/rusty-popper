@@ -1621,7 +1621,7 @@ dependencies = [
 
 [[package]]
 name = "rp-config"
-version = "0.4.43"
+version = "0.4.44"
 dependencies = [
  "anyhow",
  "cfb",
@@ -1630,7 +1630,7 @@ dependencies = [
 
 [[package]]
 name = "rp-db"
-version = "0.4.43"
+version = "0.4.44"
 dependencies = [
  "anyhow",
  "jiff",
@@ -1640,7 +1640,7 @@ dependencies = [
 
 [[package]]
 name = "rp-launch"
-version = "0.4.43"
+version = "0.4.44"
 dependencies = [
  "anyhow",
  "log",
