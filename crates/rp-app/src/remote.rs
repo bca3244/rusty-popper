@@ -778,7 +778,7 @@ fn handle(req: &Req, shared: &Shared, tx: &Sender<Queued>) -> Response {
             Some(n) => screen_jpeg(shared, n, query_value(query, "full") == Some("1")),
             None => text(400, "Bad screen"),
         },
-        "/api/fit/tables" | "/api/fit/check" | "/api/fit/start" | "/api/fit.jpg" | "/api/fit/shot" | "/api/fit/apply" | "/api/fit/undo" | "/api/options" | "/api/options/save" | "/api/options/undo" | "/api/options/step" | "/api/options/tables" | "/api/options/show" if !has_header => text(403, "Missing header"),
+        "/api/fit/tables" | "/api/fit/check" | "/api/fit/start" | "/api/fit.jpg" | "/api/fit/shot" | "/api/fit/apply" | "/api/fit/undo" | "/api/options" | "/api/options/save" | "/api/options/undo" | "/api/options/step" | "/api/options/tables" | "/api/options/show" | "/api/sound" | "/api/sound/save" | "/api/sound/undo" if !has_header => text(403, "Missing header"),
         "/api/fit.jpg" if get => fit_jpeg(shared, query),
         "/api/fit/tables" if get => fit_tables(shared),
         "/api/fit/check" if get => fit_check(shared),
@@ -786,6 +786,9 @@ fn handle(req: &Req, shared: &Shared, tx: &Sender<Queued>) -> Response {
         "/api/fit/apply" if post => fit_apply(shared, query),
         "/api/fit/undo" if post => fit_undo(shared),
         "/api/options" if get => options_info(shared),
+        "/api/sound" if get => sound_info(shared),
+        "/api/sound/save" if post => sound_save(shared, query),
+        "/api/sound/undo" if post => options_change(shared, query, |target, running| crate::sound::undo(&backups(), &target.table, running)),
         "/api/options/save" if post => options_save(shared, query),
         "/api/options/undo" if post => options_undo(shared, query),
         "/api/options/tables" if get => options_tables(shared),
@@ -1288,10 +1291,25 @@ fn options_change(shared: &Shared, query: &str, change: impl FnOnce(&crate::fit:
     json_or(changing_settings(shared, &target, || change(&target, running)))
 }
 
-/// `o.<key>=<number>` for each option to change (its key percent-encoded).
+/// What a Save changes: `o.<key>=<number>` for each (its key percent-encoded).
+fn wanted(query: &str) -> Option<Vec<(String, f64)>> {
+    let list: Option<Vec<_>> = query.split('&').filter_map(|kv| kv.strip_prefix("o.")).map(|kv| kv.split_once('=').and_then(|(k, v)| Some((percent_decoded(k)?, v.parse().ok()?)))).collect();
+    list.filter(|w| !w.is_empty())
+}
+
+/// Table Sound & Volume: the table's volumes.
+fn sound_info(shared: &Shared) -> Response {
+    let Some((target, _)) = options_target(shared) else { return text(409, "Pick a VPX 10.8 or 10.9 table on the wheel first") };
+    json_or(crate::sound::info(&backups(), &target))
+}
+
+fn sound_save(shared: &Shared, query: &str) -> Response {
+    let Some(wanted) = wanted(query) else { return text(400, "Bad volumes") };
+    options_change(shared, query, |target, running| crate::sound::save(&backups(), target, &wanted, running))
+}
+
 fn options_save(shared: &Shared, query: &str) -> Response {
-    let wanted: Option<Vec<(String, f64)>> = query.split('&').filter_map(|kv| kv.strip_prefix("o.")).map(|kv| kv.split_once('=').and_then(|(k, v)| Some((percent_decoded(k)?, v.parse().ok()?)))).collect();
-    let Some(wanted) = wanted.filter(|w| !w.is_empty()) else { return text(400, "Bad options") };
+    let Some(wanted) = wanted(query) else { return text(400, "Bad options") };
     options_change(shared, query, |target, running| {
         let options = shared.options.read(&target.table)?;
         crate::tableopts::save(&backups(), &target.table, &options, &wanted, running)

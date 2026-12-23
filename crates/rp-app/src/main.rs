@@ -36,6 +36,7 @@ mod session;
 mod settings;
 mod sfx;
 mod studio;
+mod sound;
 mod sysload;
 mod tablekeys;
 mod tableopts;

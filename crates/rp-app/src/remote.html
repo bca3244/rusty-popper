@@ -106,18 +106,18 @@
   .due { margin: 12px 0 6px; padding: 10px 12px; border-radius: 10px; background: rgba(208,138,78,.14); border: 1px solid rgba(208,138,78,.45); color: var(--copper); font-size: 14px; text-align: center; }
   .due[hidden] { display: none; }
   /* Table Options: a row per F12 option, and a bar that stays in reach. */
-  #opts .row label { white-space: normal; overflow-wrap: anywhere; }
-  #opts .row { padding: 6px 0; }
-  #opts .row:first-child { border-top: 0; }
-  #opts .row.tall { display: block; }
+  #opts .row label, #sound-list .row label { white-space: normal; overflow-wrap: anywhere; }
+  #opts .row, #sound-list .row { padding: 6px 0; }
+  #opts .row:first-child, #sound-list .row:first-child { border-top: 0; }
+  #opts .row.tall, #sound-list .row.tall { display: block; }
   #opts select { max-width: 55%; min-width: 0; text-overflow: ellipsis; }
-  #opts .changed label { color: var(--copper); }
-  #opts .changed label::after { content: " •"; }
+  #opts .changed label, #sound-list .changed label { color: var(--copper); }
+  #opts .changed label::after, #sound-list .changed label::after { content: " •"; }
   #opts-help, #opts-more, #sound-help { color: var(--dim); font-size: 14px; margin: 0 0 12px; }
   #opts-title, #sound-title { font-size: 18px; font-weight: 650; margin: 0 0 4px; }
-  #opts-bar { position: sticky; bottom: 0; background: var(--bg); padding: 6px 0 10px; border-top: 1px solid var(--line); }
-  #opts-note { text-align: center; font-size: 14px; color: var(--dim); }
-  #opts-note.err { color: #ff8a80; }
+  #opts-bar, #sound-bar { position: sticky; bottom: 0; background: var(--bg); padding: 6px 0 10px; border-top: 1px solid var(--line); }
+  #opts-note, #sound-note { text-align: center; font-size: 14px; color: var(--dim); }
+  #opts-note.err, #sound-note.err { color: #ff8a80; }
   #opts [hidden], #sound [hidden] { display: none; }
   #opts-nav { display: flex; gap: 8px; margin-bottom: 8px; }
   #opts-nav button { flex: none; width: 44px; padding: 0; font-size: 20px; }
@@ -394,6 +394,14 @@
     </div>
     <p id="sound-title"></p>
     <p id="sound-help"></p>
+    <div class="card group" id="sound-list" hidden></div>
+    <button id="sound-undo" hidden>Undo Last Save</button>
+    <p class="due" hidden>Restart the table to hear your changes.</p>
+    <button id="sound-restart" class="power" hidden>Restart Table</button>
+    <div id="sound-bar">
+      <div id="sound-note" role="status"></div>
+      <button id="sound-save" hidden>Save</button>
+    </div>
   </section>
   <section id="news" hidden>
     <div id="news-list"></div>
@@ -609,6 +617,7 @@ function route() {
   loadFitPick();
   pollFit();
   if (opts) { optsPick = []; loadPick(); loadOpts(); } else optsList = null; // read afresh next time
+  if (sound) loadSound(); else soundList = null; // read afresh next time
   dbReady();
   if (news) loadNews();
   window.scrollTo(0, 0);
@@ -778,7 +787,7 @@ async function pollPerf() {
   } catch (e) { if (gen === perfGen) $("perf-note").textContent = "Cabinet not reachable"; }
   if (gen === perfGen) perfTimer = setTimeout(pollPerf, 1000);
 }
-document.addEventListener("visibilitychange", () => { if (document.hidden) dbStop(); else { pollPerf(); pollLive(); pollFit(); if (view() === "opts" && !optsChanges().length) loadOpts(); } });
+document.addEventListener("visibilitychange", () => { if (document.hidden) dbStop(); else { pollPerf(); pollLive(); pollFit(); if (view() === "opts" && !optsChanges().length) loadOpts(); if (view() === "sound" && !soundChanges().length) loadSound(); } });
 
 // Live Screens: a picture of each cabinet screen, about once a second while
 // that view is open and the phone is looking at it. The cabinet captures
@@ -1189,12 +1198,6 @@ for (const row of document.querySelectorAll(".nudge")) {
   less.addEventListener("click", () => { input.stepDown(); moved(); });
   more.addEventListener("click", () => { input.stepUp(); moved(); });
 }
-// Table Sound & Volume: the table it's for, the one on the wheel or running.
-function showSound(s) {
-  const table = s.opts && s.game ? s.game.title : "";
-  $("sound-title").textContent = table || "No VPX table selected";
-  $("sound-help").textContent = table ? "There are no sound settings for this table here yet. They come in the next versions." : "Pick a VPX 10.8 or 10.9 table on the wheel.";
-}
 // The decibel meter: the phone's microphone, weighted as the ear hears
 // (dB(A)). Browsers only give a page the microphone over https, so the plain
 // page links to the cabinet's secure address. Phones' microphones differ, and
@@ -1307,6 +1310,114 @@ $("db-adjust").querySelectorAll("button").forEach((b, i) => b.addEventListener("
   try { localStorage.setItem("rp-db-offset", dbOffset); } catch (e) {}
   dbDraw();
 }));
+// Table Sound & Volume: the volumes saved for the table on the wheel or
+// running. Changes are kept here until Save, as on Table Options.
+let soundTable = "", soundKey = "", soundState = "", soundAway = null, soundList = null, soundId = "", soundGen = 0, soundBusy = false, soundArmed = 0;
+const soundNote = (text, err) => { $("sound-note").textContent = text; $("sound-note").className = err ? "err" : ""; };
+const soundChanges = () => (soundList || []).filter((o) => !optsSame(o, o.now, o.value));
+function showSound(s) {
+  const table = s.opts && s.game ? s.game.title : "", key = s.table || "";
+  if (key === soundKey && table === soundTable && s.state === soundState) {
+    if (soundAway !== null) { soundAway = null; if (!soundBusy) soundNote(""); } // the wheel is back
+    return;
+  }
+  const other = key !== soundKey;
+  // The cabinet moved to another table: changes being made here aren't dropped for that.
+  if (other && view() === "sound" && soundChanges().length) {
+    if (soundAway !== key) soundNote("The cabinet has moved to another table. Your changes to " + soundTable + " aren't saved yet.", true);
+    soundAway = key;
+    return;
+  }
+  soundAway = null;
+  soundTable = table;
+  soundKey = key;
+  soundState = s.state;
+  if (other) { soundList = null; soundNote(""); }
+  // Read again (VPX's F12 menu may have changed them), but not over changes here.
+  if (view() === "sound" && !soundChanges().length) loadSound(); else soundButtons();
+}
+async function loadSound(saved) {
+  const gen = ++soundGen;
+  soundButtons();
+  if (!soundTable || document.hidden) return;
+  let problem = "";
+  try {
+    const r = await fitAsk("/api/sound", "", false);
+    const got = r.ok ? await r.json() : null, why = r.ok ? "" : await r.text();
+    if (gen !== soundGen) return;
+    if (got && got.table !== soundKey) return; // the next status reads again
+    if (got && !saved && soundChanges().length) { soundButtons(); return; }
+    if (got) {
+      soundId = got.table;
+      soundList = got.volumes.map((o) => ({ ...o, now: o.value }));
+      $("sound-undo").dataset.undo = got.undo ? "1" : "";
+      $("sound-list").replaceChildren(...soundList.map((o, i) => optRow(o, "vol-" + i, () => { soundNote(""); soundButtons(); })));
+    } else problem = why;
+  } catch (e) { if (gen === soundGen) problem = "Cabinet not reachable"; }
+  if (gen !== soundGen) return;
+  soundButtons();
+  if (problem) soundNote(problem, true);
+}
+function soundButtons() {
+  const n = soundChanges().length, up = soundState === "playing";
+  $("sound-title").textContent = soundTable || "No VPX table selected";
+  $("sound-help").textContent = !soundTable ? "Pick a VPX 10.8 or 10.9 table on the wheel." : !soundList ? "Reading the table's volumes…"
+    : "Saved for this table only. " + (up ? "Saved changes are heard after a restart." : "Saved changes are heard when the table starts.");
+  $("sound-list").hidden = !soundList;
+  // Just saved: it stays a moment, with its check mark.
+  const saved = !n && $("sound-save").classList.contains("done");
+  $("sound-save").hidden = !n && !saved;
+  $("sound-save").textContent = saved ? "Saved" : "Save " + (n === 1 ? "1 Change" : n + " Changes");
+  $("sound-save").disabled = soundBusy || saved;
+  $("sound-undo").hidden = !soundList || !$("sound-undo").dataset.undo;
+  $("sound-undo").disabled = soundBusy;
+  $("sound-restart").hidden = !up || !soundTable;
+  for (const el of $("sound-list").querySelectorAll("input, button")) el.disabled = soundBusy;
+}
+async function soundDo(b, path, args, wait) {
+  if (soundBusy) return;
+  soundBusy = true;
+  soundButtons();
+  soundNote(wait);
+  let done = false;
+  try {
+    // The wheel was turned meanwhile: back to the table this is for.
+    if (soundAway !== null) {
+      const back = await fitAsk("/api/options/show", "table=" + soundId, true);
+      for (let i = 0; back.ok && i < 12 && soundAway !== null; i++) { await poll1(); if (soundAway !== null) await new Promise((f) => setTimeout(f, 200)); }
+    }
+    const r = await fitAsk(path, "table=" + soundId + args, true);
+    done = r.ok;
+    soundNote(r.ok ? (await r.json()).message : await r.text(), !r.ok);
+  } catch (e) { soundNote("Couldn't reach the cabinet.", true); }
+  soundBusy = false;
+  mark(b, done, soundButtons);
+  if (done) { poll1(); await loadSound(true); } else soundButtons();
+}
+$("sound-save").addEventListener("click", () => soundDo($("sound-save"), "/api/sound/save", soundChanges().map((o) => "&o." + encodeURIComponent(o.key) + "=" + Math.round(o.now)).join(""), "Saving…"));
+$("sound-undo").addEventListener("click", () => soundDo($("sound-undo"), "/api/sound/undo", "", "Undoing…"));
+function soundDisarm() {
+  clearTimeout(soundArmed);
+  soundArmed = 0;
+  $("sound-restart").classList.remove("armed");
+  $("sound-restart").textContent = "Restart Table";
+}
+$("sound-restart").addEventListener("click", async () => {
+  if (!soundArmed) {
+    $("sound-restart").classList.add("armed");
+    $("sound-restart").textContent = "Tap Again to Restart Table";
+    soundArmed = setTimeout(soundDisarm, 4000);
+    return;
+  }
+  soundDisarm();
+  let ok = false;
+  try {
+    const r = await fitAsk("/api/fit/restart", "", true);
+    ok = r.ok;
+    soundNote(ok ? "The table is closing, then it starts again." : await r.text(), !ok);
+  } catch (e) { soundNote("Couldn't reach the cabinet.", true); }
+  mark($("sound-restart"), ok);
+});
 // Table Options: what the table's script offers in VPX's F12 menu, with the
 // values saved for it. Changes are kept here until Save.
 let optsTable = "", optsKey = "", optsAway = null, optsState = "", optsList = null, optsId = "", optsGen = 0, optsBusy = false, optsArmed = 0;
@@ -1390,52 +1501,54 @@ function optsText(o) {
   while (digits < 3 && Math.abs(step * 10 ** digits - Math.round(step * 10 ** digits)) > 1e-3) digits++;
   return (o.now * scale).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits }) + (o.unit === 1 ? "%" : o.unit === 2 ? "°" : "");
 }
+// A row for one option: a switch, a list or a slider. `edited` runs after each change.
+function optRow(o, id, edited) {
+  const row = document.createElement("div"), label = document.createElement("label");
+  row.className = "row";
+  label.textContent = o.label;
+  label.htmlFor = id;
+  let input;
+  const mark = () => { row.classList.toggle("changed", !optsSame(o, o.now, o.value)); };
+  const set = (v) => { o.now = v; mark(); edited(); };
+  if (o.kind === "toggle") {
+    input = document.createElement("input");
+    input.type = "checkbox";
+    o.show = () => { input.checked = o.now !== 0; mark(); };
+    input.addEventListener("change", () => set(input.checked ? 1 : 0));
+    row.append(label, input);
+  } else if (o.kind === "choice") {
+    input = document.createElement("select");
+    o.choices.forEach((c, k) => input.add(new Option(c || String(o.min + k), String(o.min + k))));
+    o.show = () => { input.value = String(o.now); mark(); };
+    input.addEventListener("change", () => set(Number(input.value)));
+    row.append(label, input);
+  } else {
+    const line = document.createElement("div"), less = document.createElement("button"), more = document.createElement("button"), out = document.createElement("output");
+    row.classList.add("tall");
+    line.className = "nudge";
+    input = document.createElement("input");
+    input.type = "range";
+    input.min = o.min;
+    input.max = o.max;
+    input.step = o.step;
+    less.textContent = "−";
+    more.textContent = "+";
+    less.setAttribute("aria-label", o.label + ": less");
+    more.setAttribute("aria-label", o.label + ": more");
+    o.show = () => { input.value = o.now; out.textContent = optsText(o); mark(); };
+    const moved = () => { set(Number(input.value)); out.textContent = optsText(o); };
+    input.addEventListener("input", moved);
+    less.addEventListener("click", () => { input.stepDown(); moved(); });
+    more.addEventListener("click", () => { input.stepUp(); moved(); });
+    line.append(less, input, more, out);
+    row.append(label, line);
+  }
+  input.id = id;
+  o.show();
+  return row;
+}
 function optsDraw() {
-  const rows = optsList.map((o, i) => {
-    const row = document.createElement("div"), label = document.createElement("label"), id = "opt-" + i;
-    row.className = "row";
-    label.textContent = o.label;
-    label.htmlFor = id;
-    let input;
-    const mark = () => { row.classList.toggle("changed", !optsSame(o, o.now, o.value)); };
-    const set = (v) => { o.now = v; mark(); optsNote(""); optsButtons(); };
-    if (o.kind === "toggle") {
-      input = document.createElement("input");
-      input.type = "checkbox";
-      o.show = () => { input.checked = o.now !== 0; mark(); };
-      input.addEventListener("change", () => set(input.checked ? 1 : 0));
-      row.append(label, input);
-    } else if (o.kind === "choice") {
-      input = document.createElement("select");
-      o.choices.forEach((c, k) => input.add(new Option(c || String(o.min + k), String(o.min + k))));
-      o.show = () => { input.value = String(o.now); mark(); };
-      input.addEventListener("change", () => set(Number(input.value)));
-      row.append(label, input);
-    } else {
-      const line = document.createElement("div"), less = document.createElement("button"), more = document.createElement("button"), out = document.createElement("output");
-      row.classList.add("tall");
-      line.className = "nudge";
-      input = document.createElement("input");
-      input.type = "range";
-      input.min = o.min;
-      input.max = o.max;
-      input.step = o.step;
-      less.textContent = "−";
-      more.textContent = "+";
-      less.setAttribute("aria-label", o.label + ": less");
-      more.setAttribute("aria-label", o.label + ": more");
-      o.show = () => { input.value = o.now; out.textContent = optsText(o); mark(); };
-      const moved = () => { set(Number(input.value)); out.textContent = optsText(o); };
-      input.addEventListener("input", moved);
-      less.addEventListener("click", () => { input.stepDown(); moved(); });
-      more.addEventListener("click", () => { input.stepUp(); moved(); });
-      line.append(less, input, more, out);
-      row.append(label, line);
-    }
-    input.id = id;
-    o.show();
-    return row;
-  });
+  const rows = optsList.map((o, i) => optRow(o, "opt-" + i, () => { optsNote(""); optsButtons(); }));
   $("opts-list").replaceChildren(...rows);
 }
 // On the wheel, the table's name is a list of the tables there, with Previous

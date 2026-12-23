@@ -67,6 +67,12 @@ pub struct TableOption {
 }
 
 impl TableOption {
+    /// A volume of VPX's own: a whole percentage, 0 to 100, under this name
+    /// in either version's `.ini`.
+    pub fn volume(key: &str, label: &str, default: f64) -> TableOption {
+        TableOption { key: key.into(), label: label.into(), kind: Kind::Whole, min: 0.0, max: 100.0, step: 1.0, default: default.clamp(0.0, 100.0), unit: 1, format: Format::V10_9, off_on: (0.0, 1.0) }
+    }
+
     /// What `saved` (the `.ini`'s text) means to VPX; its default when
     /// there's none or it makes no sense.
     pub fn value(&self, saved: Option<&str>) -> f64 {
