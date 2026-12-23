@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.35] - 2026-12-22
+
+### Fixed
+- **Phone remote → Fit Table Edges → Horizontal Stretch** looked as if it did nothing: the picture now widens or narrows as you move the slider, and *Apply* reports the width it saved as well as the length. (The width was saved before too, and shows once the table is restarted.)
+
 ## [0.4.34] - 2026-12-22
 
 ### Added
