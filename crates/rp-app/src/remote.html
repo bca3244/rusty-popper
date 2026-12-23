@@ -90,6 +90,10 @@
   .end .cut { position: absolute; left: 0; right: 0; background: rgba(8,10,14,.72); }
   #end-top .cut { top: 0; border-bottom: 2px solid var(--copper); }
   #end-bottom .cut { bottom: 0; border-top: 2px solid var(--copper); }
+  /* The line itself can be dragged: a finger-high band around it, with a grip. */
+  .end .line { position: absolute; left: 0; right: 0; height: 48px; margin-top: -24px; cursor: ns-resize; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  .end .line::after { content: "↕\FE0E"; position: absolute; right: 12px; top: 11px; width: 48px; height: 26px; border-radius: 13px; background: var(--copper); color: #1b1f27; font-size: 18px; font-weight: 700; line-height: 26px; text-align: center; box-shadow: 0 1px 6px rgba(0,0,0,.6); transition: transform .12s; }
+  .end .line.held::after { transform: scale(1.2); }
   .nudge { display: flex; align-items: center; gap: 8px; min-height: 48px; }
   .nudge button { width: 44px; min-height: 40px; margin: 0; padding: 0; flex: none; }
   .nudge output { min-width: 3.6em; text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
@@ -272,9 +276,9 @@
       <p id="fit-title"></p>
       <p id="fit-help"></p>
       <div id="fit-edit" hidden>
-        <div class="end" id="end-top"><img alt="Top of the playfield screen"><div class="cut"></div></div>
+        <div class="end" id="end-top"><img alt="Top of the playfield screen"><div class="cut"></div><div class="line" data-for="fit-top" aria-hidden="true"></div></div>
         <div class="nudge" data-for="fit-top"><button aria-label="Top edge up">−</button><input type="range" id="fit-top" aria-label="Top edge" min="-6" max="22" step="0.1"><button aria-label="Top edge down">+</button><output></output></div>
-        <div class="end" id="end-bottom"><img alt="Bottom of the playfield screen"><div class="cut"></div></div>
+        <div class="end" id="end-bottom"><img alt="Bottom of the playfield screen"><div class="cut"></div><div class="line" data-for="fit-bottom" aria-hidden="true"></div></div>
         <div class="nudge" data-for="fit-bottom"><button aria-label="Bottom edge up">−</button><input type="range" id="fit-bottom" aria-label="Bottom edge" min="78" max="106" step="0.1"><button aria-label="Bottom edge down">+</button><output></output></div>
         <h2>Horizontal Stretch</h2>
         <div class="nudge" data-for="fit-stretch"><button aria-label="Narrower">−</button><input type="range" id="fit-stretch" aria-label="Horizontal stretch" min="80" max="120" step="0.5"><button aria-label="Wider">+</button><output></output></div>
@@ -813,7 +817,7 @@ function clearFit() {
 function fitButtons() {
   const up = fitState === "playing";
   $("fit-title").textContent = fitTable || "No VPX table selected";
-  $("fit-help").textContent = fitProblem ? fitProblem : fitId ? "Move each line to where the screen should end. The dark part is cut off. Apply saves it, and the table shows it after a restart." + (fitTrial ? " The lines start where your saved view ends. If you don't Apply, that view comes back when the table closes." : "")
+  $("fit-help").textContent = fitProblem ? fitProblem : fitId ? "Drag each line, or use the slider under it, to where the screen should end. The dark part is cut off. Apply saves it, and the table shows it after a restart." + (fitTrial ? " The lines start where your saved view ends. If you don't Apply, that view comes back when the table closes." : "")
     : !fitTable ? "Pick a VPX 10.8 or 10.9 table on the wheel." : up ? "Getting a picture of the table…" : fitState === "menu" ? "Start this table to see it here and set its size and position. If it already runs past the screen's edges, start it 10% smaller to see what's beyond them. That's for one run only." : "Wait for the table to load.";
   $("fit-apply").disabled = fitBusy;
   $("fit-undo").disabled = fitBusy;
@@ -831,6 +835,8 @@ function fitDraw() {
   $("end-top").querySelector(".cut").style.height = pct(top - $("fit-top").min);
   $("end-bottom").querySelector("img").style.bottom = pct($("fit-bottom").max - 100);
   $("end-bottom").querySelector(".cut").style.height = pct($("fit-bottom").max - bottom);
+  $("end-top").querySelector(".line").style.top = pct(top - $("fit-top").min);
+  $("end-bottom").querySelector(".line").style.top = pct(bottom - $("fit-bottom").min);
   // The picture was taken with the stretch the run started with: it's drawn
   // with the one now set.
   for (const img of document.querySelectorAll(".end img")) img.style.transform = "scaleX(" + fitStretch / fitShown + ")";
@@ -903,6 +909,29 @@ for (const id of ["fit-top", "fit-bottom", "fit-stretch"]) $(id).addEventListene
 for (const ev of ["pointerup", "pointercancel"]) window.addEventListener(ev, (e) => { if (e.pointerId === fitHeld) fitRelease(); });
 window.addEventListener("blur", fitRelease);
 for (const ev of ["touchend", "touchcancel"]) window.addEventListener(ev, (e) => { if (!e.touches.length) fitRelease(); });
+// The lines can be dragged on the picture too. Each moves by as much as the
+// finger does, from where it was, and takes its slider along.
+for (const line of document.querySelectorAll(".end .line")) {
+  const input = $(line.dataset.for);
+  let from = null;
+  const drop = () => { from = null; line.classList.remove("held"); };
+  line.addEventListener("pointerdown", (e) => {
+    if (fitHeld !== null || e.button) return;
+    e.preventDefault();
+    line.setPointerCapture(e.pointerId);
+    fitHeld = e.pointerId;
+    from = { y: e.clientY, value: Number(input.value), run: fitRun };
+    line.classList.add("held");
+  });
+  line.addEventListener("pointermove", (e) => {
+    if (!from || e.pointerId !== fitHeld) return;
+    // The table was restarted under the finger: its lines start afresh.
+    if (from.run !== fitRun) { drop(); return; }
+    input.value = from.value + (e.clientY - from.y) / line.parentElement.clientHeight * FIT_SPAN;
+    fitDraw();
+  });
+  line.addEventListener("lostpointercapture", drop);
+}
 // One request at a time, its button greyed out meanwhile.
 async function fitDo(b, path, args, wait, done) {
   if (fitBusy) return;

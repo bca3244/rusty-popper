@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.40] - 2026-12-23
+
+### Added
+- **Phone remote → Playfield Size & Position:** the top and bottom lines can be dragged up and down right on the picture, by the grip or anywhere along the line. The sliders and the − and + buttons are still there and move with them.
+
 ## [0.4.39] - 2026-12-23
 
 ### Added
