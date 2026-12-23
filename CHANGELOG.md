@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.47] - 2026-12-23
+
+### Fixed
+- **Phone remote → Playfield Size & Position:** *Apply* and *Undo Last Apply* now stay saved on every table. VPX sometimes writes a table's settings file as the table closes (Rush and Teenage Mutant Ninja Turtles did each time), with the view it started with, which wiped out what was just applied. Rusty Popper now notices that and saves your view again before the table restarts. A view you change in VPX's own F12 menu still stays as you set it there.
+
 ## [0.4.46] - 2026-12-23
 
 ### Fixed

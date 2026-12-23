@@ -17,6 +17,10 @@
 //! picture. Its trial starts it with a standard Window mode view instead;
 //! Apply then saves a whole view of that kind.
 //!
+//! VPX may write a table's settings file from its own memory as the table
+//! closes, with the view it started with. So a view saved here is noted, and
+//! `end_trial` saves it again after the table closed if that happened.
+//!
 //! The rest runs on the web server's request threads: small files
 //! only, and nothing the menu needs.
 
@@ -102,6 +106,33 @@ impl Trial {
             None => KEYS.iter().zip(&self.small).all(|(k, v)| same(k, v)),
         }
     }
+}
+
+/// A view saved by Apply or Undo, until the table has closed: VPX may put
+/// the one it started with back.
+#[derive(Debug, Serialize, Deserialize)]
+struct Saved {
+    table: PathBuf,
+    ini: PathBuf,
+    /// What the file had for every view setting before.
+    was: Edits,
+    now: Edits,
+}
+
+impl Saved {
+    /// Whether `ini` has the view from before again. One that was changed in
+    /// VPX's F12 menu meanwhile is neither that nor ours, and stays.
+    fn lost(&self, ini: &Ini) -> bool {
+        let has = |k: &str| ini.get(VIEW_SECTION, k);
+        let as_now = self.now.iter().all(|(k, v)| same(has(k), v.as_deref()));
+        !as_now && self.was.iter().all(|(k, v)| has(k).is_none() || same(has(k), v.as_deref()))
+    }
+}
+
+/// Whether two of a file's values come to the same (`None`: not there).
+fn same(a: Option<&str>, b: Option<&str>) -> bool {
+    let n = |v: Option<&str>| v?.parse::<f64>().ok();
+    a == b || n(a).zip(n(b)).is_some_and(|(a, b)| (a - b).abs() < 1e-5)
 }
 
 /// The three values Apply changes, as edits.
@@ -306,8 +337,9 @@ impl Shot {
         if after != before {
             replace(&path, &after).map_err(|e| format!("Couldn't write the table's settings: {e}"))?;
         }
-        if let Some(t) = trial {
-            keep_own(backups, t, &values);
+        match trial {
+            Some(t) => keep_own(backups, t, &values),
+            None => note_saved(backups, &self.target.table.path, &path, &before, new),
         }
         log::info!("Playfield Size & Position: {}: scale {} x {}, vertical offset {} (was {:.6} x {:.6}, {:.6})", path.display(), values[0], values[1], values[2], self.own.scale_x, self.own.scale_y, self.own.vofs);
         let message = if self.standard {
@@ -338,7 +370,8 @@ pub fn undo(backups: &Path, target: &Target) -> Result<Change, String> {
         None => as_in(&old, ALL_KEYS),
     };
     let path = target.table.ini();
-    put_back(&path, &edited(&bytes_of(&path)?, &back)?).map_err(|e| format!("Couldn't write the table's settings: {e}"))?;
+    let before = bytes_of(&path)?;
+    put_back(&path, &edited(&before, &back)?).map_err(|e| format!("Couldn't write the table's settings: {e}"))?;
     if let Some(mut t) = trial_of(backups, &target.table.path) {
         match &own {
             Some(v) => keep_own(backups, t, v),
@@ -348,6 +381,8 @@ pub fn undo(backups: &Path, target: &Target) -> Result<Change, String> {
                 note(backups, &t);
             }
         }
+    } else {
+        note_saved(backups, &target.table.path, &path, &before, back);
     }
     // Kept, but no longer the one to go back to.
     std::fs::rename(&kept, kept.with_extension("ini.undone")).map_err(|e| format!("Undone, but the backup couldn't be renamed: {e}"))?;
@@ -391,6 +426,51 @@ fn write_trial(backups: &Path, t: &Trial) -> std::io::Result<()> {
 fn forget_trial(backups: &Path) {
     if let Err(e) = std::fs::remove_file(trial_file(backups)) {
         log::warn!("Playfield Size & Position: {}: {e}", trial_file(backups).display());
+    }
+}
+
+fn saved_file(backups: &Path) -> PathBuf {
+    backups.join("table-views").join("saved.json")
+}
+
+/// Notes the view `now`, just saved over the one in `before`. Saved more than
+/// once in a run, what the table started with stays noted.
+fn note_saved(backups: &Path, table: &Path, ini: &Path, before: &[u8], now: Edits) {
+    let noted = std::fs::read(saved_file(backups)).ok().and_then(|b| serde_json::from_slice::<Saved>(&b).ok()).filter(|s| s.table == table);
+    let was = noted.map_or_else(|| as_in(&Ini::parse(&String::from_utf8_lossy(before)), ALL_KEYS), |s| s.was);
+    let saved = Saved { table: table.to_path_buf(), ini: ini.to_path_buf(), was, now };
+    let write = || std::fs::create_dir_all(backups.join("table-views")).and_then(|()| replace(&saved_file(backups), &serde_json::to_vec(&saved)?));
+    if let Err(e) = write() {
+        log::warn!("Playfield Size & Position: {}: {e}", saved_file(backups).display());
+        // An older note would undo what was just saved.
+        let _ = std::fs::remove_file(saved_file(backups));
+    }
+}
+
+/// Saves a noted view again if VPX put the one from before back. Tried again
+/// later, as `end_trial` is, if the file can't be read or written now.
+fn save_again(backups: &Path) {
+    let file = saved_file(backups);
+    let Ok(note) = std::fs::read(&file) else { return };
+    if let Ok(s) = serde_json::from_slice::<Saved>(&note) {
+        let again = || -> Result<bool, String> {
+            if !s.lost(&ini_of(&s.ini)?) {
+                return Ok(false);
+            }
+            put_back(&s.ini, &edited(&bytes_of(&s.ini)?, &s.now)?).map_err(|e| e.to_string())?;
+            Ok(true)
+        };
+        match again() {
+            Ok(false) => {}
+            Ok(true) => log::info!("Playfield Size & Position: {}: saved again after VPX wrote its own", s.ini.display()),
+            Err(e) => {
+                log::warn!("Playfield Size & Position: {}: couldn't check the saved view yet: {e}", s.ini.display());
+                return;
+            }
+        }
+    }
+    if let Err(e) = std::fs::remove_file(&file) {
+        log::warn!("Playfield Size & Position: {}: {e}", file.display());
     }
 }
 
@@ -447,9 +527,15 @@ pub fn start_trial(backups: &Path, target: &Target) -> Result<(), String> {
 /// Ends a trial, if one is on: the table's own view goes back into its
 /// settings file, unless another was saved there meanwhile (in VPX's F12
 /// menu, say). Tried again at the next table's end, or the next start, if
-/// the file can't be written now.
+/// the file can't be written now. A view saved during any other run is saved
+/// again if VPX wrote its own as it closed.
 pub fn end_trial(backups: &Path) {
     let _writing = writing();
+    own_view_back(backups);
+    save_again(backups);
+}
+
+fn own_view_back(backups: &Path) {
     let Some(t) = trial(backups) else {
         // Unreadable: it can't help any more, and mustn't block the next one.
         if trial_file(backups).is_file() {
@@ -673,6 +759,57 @@ mod tests {
         end_trial(&backups);
         assert_eq!(std::fs::read_to_string(&ini).unwrap(), f12);
         assert!(!trial_file(&backups).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_view_saved_during_a_game_outlives_it() {
+        let root = std::env::temp_dir().join(format!("rp-fit-saved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let (target, ini, backups) = (target(&root, "T"), root.join("T.ini"), root.join("backups"));
+        let now = || std::fs::read_to_string(&ini).unwrap();
+        let shot = Shot::new(1, target.clone(), view(), Vec::new(), &backups);
+        // Applied twice, and VPX wrote what it started with as it closed,
+        // with an option changed meanwhile: the last Apply goes back in.
+        std::fs::write(&ini, INI).unwrap();
+        shot.apply(&backups, 0.05, 0.9, 100.0).unwrap();
+        shot.apply(&backups, 0.04, 0.95, 110.0).unwrap();
+        let applied = now();
+        std::fs::write(&ini, INI.replace("Volume = 5", "Volume = 9")).unwrap();
+        end_trial(&backups);
+        assert_eq!(now(), applied.replace("Volume = 5", "Volume = 9"));
+        assert!(!saved_file(&backups).exists());
+        // Undone in the next run, and VPX wrote the applied one back.
+        std::fs::write(&ini, &applied).unwrap();
+        undo(&backups, &target).unwrap();
+        let undone = now();
+        std::fs::write(&ini, &applied).unwrap();
+        end_trial(&backups);
+        assert!(undone != applied && now() == undone);
+        // VPX wrote nothing: as applied. Later edits by hand stay.
+        std::fs::write(&ini, INI).unwrap();
+        shot.apply(&backups, 0.04, 0.95, 110.0).unwrap();
+        end_trial(&backups);
+        assert_eq!(now(), applied);
+        std::fs::write(&ini, INI).unwrap();
+        end_trial(&backups);
+        assert_eq!(now(), INI);
+        // Another view, or window, saved in F12 meanwhile stays.
+        for f12 in [INI.replace("1.069539", "1.2"), format!("{INI}ViewCabWindowTop = 300\r\n")] {
+            std::fs::write(&ini, INI).unwrap();
+            shot.apply(&backups, 0.04, 0.95, 100.0).unwrap();
+            std::fs::write(&ini, &f12).unwrap();
+            end_trial(&backups);
+            assert_eq!(now(), f12);
+        }
+        // No settings file at the start, and VPX took ours away.
+        std::fs::remove_file(&ini).unwrap();
+        shot.apply(&backups, 0.04, 0.95, 100.0).unwrap();
+        let applied = now();
+        std::fs::remove_file(&ini).unwrap();
+        end_trial(&backups);
+        assert_eq!(now(), applied);
         let _ = std::fs::remove_dir_all(&root);
     }
 
