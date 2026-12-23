@@ -113,6 +113,10 @@ jobs:
           # the exe. (Paths here have no spaces, which RUSTFLAGS can't hold.)
           $env:RUSTFLAGS = "--remap-path-prefix=$cargoHome=cargo --remap-path-prefix=$rustupHome=rustup --remap-path-prefix=$($env:GITHUB_WORKSPACE)=rusty-popper"
           Write-Host "RUSTFLAGS=$env:RUSTFLAGS"
+          # The same for C code in crates (aws-lc, the TLS library's crypto), whose
+          # error messages carry paths too: MSVC's flag that cuts this prefix off.
+          $env:CFLAGS = "/d1trimfile:$cargoHome\"
+          Write-Host "CFLAGS=$env:CFLAGS"
           cargo build --release --locked -p rusty-popper
           if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
           "CARGO_HOME_DIR=$cargoHome" >> $env:GITHUB_ENV
