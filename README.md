@@ -143,6 +143,7 @@ Rusty Popper can show the tables of Visual Pinball X 10.9 (Beta 2 or later, `VPi
 - **Without Popper:** the screens are the ones VPX uses (playfield, backglass, score view for the `(ScoreView)` or `(FullDMD)` media, topper), and the buttons come from VPX's input setup: flippers move the wheel, magna-saves jump by letter, Start (or Launch Ball) plays, and Exit opens the menu. While a table runs, VPX's own Exit button closes it.
 - **With Popper:** Popper's Home stays exactly as Popper shows it, with one more playlist, "VPX 10.9", holding the 10.9 tables A-Z. Popper's button setup and screens are used, and its Exit button closes a 10.9 table too.
 - **Launching:** `<VPinballX exe> -Play "<table>"`. VPX keeps its own play statistics (in the table's `.info`), so 10.9 plays aren't written to Popper's database.
+- **VPin Studio:** if its server is running on the cabinet (on its usual port, 8089), Rusty Popper tells it when a 10.9 table starts and ends, as Popper's own launch scripts do, so its pause menu, highscore cards and score sync work for these tables too.
 - **When a table won't start:** if a 10.9 table closes within half a minute of launching (or never comes up) and VPX's log (`vpinball.log`, beside its settings) recorded an error, such as a script error, the wheel says which for a few seconds ("Couldn't start AC/DC" and, below it, "Runtime error on line 1019 …"), and the phone remote shows it under the game for two minutes. Errors VPX logs at every start (a missing `ledcontrol.vbs`, say) are left out.
 
 ## Updating
@@ -261,6 +262,7 @@ crates/
     sfx.rs        menu sounds
     gameaudio.rs  game audio on the wheel
     dof.rs        optional DOF output
+    studio.rs     tells VPin Studio when a VPX 10.9 table starts and ends
     errscreen.rs  the full-screen "couldn't start" notice
     updater.rs    update check, install and rollback
     news.rs       release notes for the What's New card and page
