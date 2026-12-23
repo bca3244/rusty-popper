@@ -157,49 +157,133 @@ impl CabView {
         Ok(v)
     }
 
-    /// The view `table` (a `.vpx`) starts with, from its own settings file
-    /// over VPX's (`main`). Says in plain words why when it can't be fitted.
+    /// The view `table` (a `.vpx`) starts with: its own settings file, over
+    /// VPX's (`main`), over what's stored in the table, as VPX takes it. Says
+    /// in plain words why when it can't be fitted; [`OldView`] when only its
+    /// kind is the problem, which [`CabView::standard`] gets around.
     pub fn read(table: &Path, format: Format, table_ini: &Ini, main: &Ini) -> Result<CabView> {
-        let get = |section: &str, key: &str| table_ini.get(section, key).or_else(|| main.get(section, key));
-        // 10.8 takes a decimal comma too.
-        let parsed = |v: &str| if format == Format::V10_8 { v.replacen(',', ".", 1).parse::<f64>().ok() } else { v.parse::<f64>().ok() };
-        let num = |section: &str, key: &str, default: f64| -> Result<f64> {
-            match get(section, key) {
-                Some(v) => parsed(v).filter(|v| v.is_finite()).with_context(|| format!("{key} = {v} isn't a number")),
-                None => Ok(default),
-            }
-        };
-        if num("Player", "BGSet", 0.0)? != 1.0 {
-            bail!("VPX isn't set to its Cabinet view (F12, View Mode)");
+        let s = Settings { format, table: table_ini, main };
+        s.check()?;
+        let stored = s.stored(table)?;
+        if s.num(VIEW_SECTION, "ViewCabMode", stored.mode.unwrap_or(0.0))? != WINDOW_MODE {
+            return Err(OldView.into());
         }
-        if format == Format::V10_9 && num("Player", "CabinetAutofitMode", 0.0)? != 0.0 {
-            bail!("VPX's Cabinet Autofit is on, which replaces each table's own view. Turn it off first");
-        }
-        let own = |key: &str| table_ini.get(VIEW_SECTION, key).and_then(parsed).filter(|v| v.is_finite());
-        let (Some(scale_x), Some(scale_y), Some(vofs), Some(window_top), Some(window_bottom)) = (own("ViewCabScaleX"), own("ViewCabScaleY"), own("ViewCabVOfs"), own("ViewCabWindowTop"), own("ViewCabWindowBot")) else {
-            bail!("This table has no saved cabinet view yet. In the table, press F12 and save its view once");
-        };
-        if num(VIEW_SECTION, "ViewCabMode", 2.0)? != 2.0 {
-            bail!("This table's cabinet view isn't in Window mode");
-        }
-        if num(VIEW_SECTION, "ViewCabRotation", 0.0)? != 0.0 {
+        if s.num(VIEW_SECTION, "ViewCabRotation", stored.rotation.unwrap_or(0.0))? != 0.0 {
             bail!("This table's view is rotated, which isn't supported");
         }
-        let (top, bottom) = table_ends(table)?;
+        s.view(
+            &stored,
+            [
+                s.num(VIEW_SECTION, "ViewCabScaleX", stored.scale_x.unwrap_or(1.0))?,
+                s.num(VIEW_SECTION, "ViewCabScaleY", stored.scale_y.unwrap_or(1.0))?,
+                s.num(VIEW_SECTION, "ViewCabVOfs", stored.vofs.unwrap_or(0.0))?,
+            ],
+            s.num(VIEW_SECTION, "ViewCabWindowTop", stored.window_top.unwrap_or(20.0 * CM))?,
+            s.num(VIEW_SECTION, "ViewCabWindowBot", stored.window_bottom.unwrap_or(7.5 * CM))?,
+        )
+    }
+
+    /// A Window mode view for a table that has another kind: the playfield's
+    /// near end on the screen's bottom edge, and the usual height of the
+    /// glass at its far end (20 cm, VPX's own default) on the top edge.
+    pub fn standard(table: &Path, format: Format, table_ini: &Ini, main: &Ini) -> Result<CabView> {
+        let s = Settings { format, table: table_ini, main };
+        s.check()?;
+        s.view(&s.stored(table)?, [1.0, 1.0, 0.0], 20.0 * CM, 0.0)
+    }
+
+    /// Everything a table's settings file must say to be shown in this view,
+    /// whatever kind of view the table has itself.
+    pub fn settings(&self) -> Vec<(&'static str, String)> {
+        let n = |v: f64| format!("{v:.6}");
+        vec![
+            ("ViewCabMode", "2".into()),
+            ("ViewCabScaleX", n(self.scale_x)),
+            ("ViewCabScaleY", n(self.scale_y)),
+            ("ViewCabScaleZ", n(1.0)),
+            ("ViewCabRotation", n(0.0)),
+            ("ViewCabHOfs", n(0.0)),
+            ("ViewCabVOfs", n(self.vofs)),
+            ("ViewCabWindowTop", n(self.window_top)),
+            ("ViewCabWindowBot", n(self.window_bottom)),
+        ]
+    }
+}
+
+/// `ViewCabMode` for VPX's Window mode; the older kinds are 0 and 1.
+const WINDOW_MODE: f64 = 2.0;
+
+/// The table has a view of one of VPX's older kinds (Legacy or Camera), as
+/// every table made before 10.8 does until a Window mode view is saved for it.
+/// Where that shows a point depends on every part of the table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OldView;
+
+impl std::fmt::Display for OldView {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("This table still has VPX's older kind of view, which can't be adjusted here")
+    }
+}
+
+impl std::error::Error for OldView {}
+
+/// The settings a table starts with: its own file over VPX's.
+struct Settings<'a> {
+    format: Format,
+    table: &'a Ini,
+    main: &'a Ini,
+}
+
+impl Settings<'_> {
+    fn num(&self, section: &str, key: &str, default: f64) -> Result<f64> {
+        let Some(v) = self.table.get(section, key).or_else(|| self.main.get(section, key)) else { return Ok(default) };
+        // 10.8 takes a decimal comma too.
+        let n = if self.format == Format::V10_8 { v.replacen(',', ".", 1).parse::<f64>() } else { v.parse() };
+        n.ok().filter(|n| n.is_finite()).with_context(|| format!("{key} = {v} isn't a number"))
+    }
+
+    /// Whether VPX goes by the table's cabinet view at all.
+    fn check(&self) -> Result<()> {
+        if self.num("Player", "BGSet", 0.0)? != 1.0 {
+            bail!("VPX isn't set to its Cabinet view (F12, View Mode)");
+        }
+        if self.format == Format::V10_9 && self.num("Player", "CabinetAutofitMode", 0.0)? != 0.0 {
+            bail!("VPX's Cabinet Autofit is on, which replaces each table's own view. Turn it off first");
+        }
+        Ok(())
+    }
+
+    /// Reads `table`'s own data. Refused when VPX takes the view from an old
+    /// `.pov` file beside it instead.
+    fn stored(&self, table: &Path) -> Result<Stored> {
+        let has_view = |ini: &Ini| ini.keys(&VIEW_SECTION.to_ascii_uppercase()).any(|k| ["viewcab", "viewdt", "viewfss"].iter().any(|p| k.starts_with(p)));
+        let (own, auto) = match self.format {
+            Format::V10_8 => (!has_view(self.table), !has_view(self.table) && !has_view(self.main)),
+            // Only while the table has no settings file.
+            Format::V10_9 => (self.table.is_empty(), !has_view(self.table)),
+        };
+        if (own && table.with_extension("pov").is_file()) || (auto && table.with_file_name("autopov.pov").is_file()) {
+            bail!("This table's view is still in an old .pov file. With the table running, press F12, flip to the Point of View page and press Start to save it. Then restart the table");
+        }
+        Ok(stored_in(&game_data(table)?))
+    }
+
+    fn view(&self, stored: &Stored, [scale_x, scale_y, vofs]: [f64; 3], window_top: f64, window_bottom: f64) -> Result<CabView> {
+        let old = self.format == Format::V10_8;
         let v = CabView {
-            top,
-            bottom,
+            top: stored.top.unwrap_or(0.0),
+            bottom: stored.bottom.context("The table file doesn't say how long the table is")?,
             scale_x,
             scale_y,
             vofs,
             window_top,
             window_bottom,
             // (10.8 has no size of its own to go by.)
-            screen: num("Player", "ScreenWidth", if format == Format::V10_8 { 0.0 } else { 95.89 })?,
-            inclination: num("Player", "ScreenInclination", 0.0)?,
-            player_y: num("Player", "ScreenPlayerY", if format == Format::V10_8 { 0.0 } else { -10.0 })?,
-            player_z: num("Player", "ScreenPlayerZ", 70.0)?,
-            format,
+            screen: self.num("Player", "ScreenWidth", if old { 0.0 } else { 95.89 })?,
+            inclination: self.num("Player", "ScreenInclination", 0.0)?,
+            player_y: self.num("Player", "ScreenPlayerY", if old { 0.0 } else { -10.0 })?,
+            player_z: self.num("Player", "ScreenPlayerZ", 70.0)?,
+            format: self.format,
         };
         if v.screen <= 1.0 {
             bail!("VPX doesn't know your screen's size. Set it in VPX first");
@@ -224,10 +308,19 @@ impl Plane {
     }
 }
 
-/// A `.vpx` table's far and near ends (its `TOPX` and `BOTM`), in VPX units.
-pub fn table_ends(table: &Path) -> Result<(f64, f64)> {
-    let (top, bottom) = ends_in(&game_data(table)?);
-    Ok((top.unwrap_or(0.0), bottom.context("The table file doesn't say how long the table is")?))
+/// What a `.vpx` says about itself: its far and near ends, in VPX units, and
+/// the cabinet view its maker stored in it.
+#[derive(Debug, Default, PartialEq)]
+struct Stored {
+    top: Option<f64>,
+    bottom: Option<f64>,
+    mode: Option<f64>,
+    rotation: Option<f64>,
+    scale_x: Option<f64>,
+    scale_y: Option<f64>,
+    vofs: Option<f64>,
+    window_top: Option<f64>,
+    window_bottom: Option<f64>,
 }
 
 /// A `.vpx` table's own data: its settings and script.
@@ -239,18 +332,24 @@ pub(crate) fn game_data(table: &Path) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-/// `TOPX` and `BOTM` in a table's GameData.
-fn ends_in(data: &[u8]) -> (Option<f64>, Option<f64>) {
+fn stored_in(data: &[u8]) -> Stored {
     let float = |body: &[u8]| body.first_chunk().map(|b| f64::from(f32::from_le_bytes(*b))).filter(|v| v.is_finite());
-    let (mut top, mut bottom) = (None, None);
+    let mut s = Stored::default();
     for (tag, body) in records(data) {
         match &tag {
-            b"TOPX" => top = float(body),
-            b"BOTM" => bottom = float(body),
+            b"TOPX" => s.top = float(body),
+            b"BOTM" => s.bottom = float(body),
+            b"VSM1" => s.mode = body.first_chunk().map(|b| f64::from(i32::from_le_bytes(*b))),
+            b"ROTF" => s.rotation = float(body),
+            b"SCFX" => s.scale_x = float(body),
+            b"SCFY" => s.scale_y = float(body),
+            b"VOF1" => s.vofs = float(body),
+            b"WTZ1" => s.window_top = float(body),
+            b"WBZ1" => s.window_bottom = float(body),
             _ => {}
         }
     }
-    (top, bottom)
+    s
 }
 
 /// GameData's records: a length (the tag and data), a four-letter tag and
@@ -270,15 +369,6 @@ pub(crate) fn records(data: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
         at = if &tag == b"ENDB" { usize::MAX } else { next };
         Some((tag, data.get(from..next.min(data.len())).unwrap_or_default()))
     })
-}
-
-/// `bytes` (an `.ini`) with each `key` of `section` set to its value, and
-/// every other byte as it was. `None` if the section lacks one of the keys
-/// or the file isn't plain text (UTF-16).
-pub fn set_ini_values(bytes: &[u8], section: &str, values: &[(&str, String)]) -> Option<Vec<u8>> {
-    let edits: Vec<(&str, Option<&str>)> = values.iter().map(|(k, v)| (*k, Some(v.as_str()))).collect();
-    let (out, found) = edited(bytes, section, &edits)?;
-    found.iter().all(|&f| f).then_some(out)
 }
 
 /// `bytes` (an `.ini`, or nothing yet) with each `key` of `section` set to
@@ -437,6 +527,51 @@ mod tests {
         assert!(v.fitted(f64::NAN, 1.0, 1.0).is_err());
     }
 
+    fn write_table(name: &str, data: &[u8]) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("{name}-{}.vpx", std::process::id()));
+        let mut f = cfb::create(&path).unwrap();
+        f.create_storage("/GameStg").unwrap();
+        std::io::Write::write_all(&mut f.create_stream("/GameStg/GameData").unwrap(), data).unwrap();
+        f.flush().unwrap();
+        path
+    }
+
+    #[test]
+    fn starts_from_the_view_stored_in_the_table() {
+        // As Agentic has it, on the cabinet it was reported from.
+        let float = |tag: &[u8; 4], v: f32| record(tag, &v.to_le_bytes());
+        let data = |mode: i32, rotation: f32| [record(b"VSM1", &mode.to_le_bytes()), float(b"ROTF", rotation), float(b"SCFX", 1.25), float(b"SCFY", 1.125), float(b"VOF1", -2.0), float(b"WTZ1", 370.5), float(b"WBZ1", 139.0), float(b"TOPX", 0.0), float(b"BOTM", 2162.0), record(b"ENDB", b"")].concat();
+        let main = Ini::parse("[Player]\nBGSet = 1\nScreenWidth = 61.8\nScreenInclination = 12.5\nScreenPlayerY = -5\nScreenPlayerZ = 80\n[TableOverride]\nOverrideEmissionScale = 0\n");
+        let own = Ini::parse("[TableOption]\nReplay = 2.000000\n");
+        let path = write_table("rp-view-stored", &data(0, 270.0));
+        let e = CabView::read(&path, Format::V10_8, &own, &main).unwrap_err();
+        assert!(e.is::<OldView>(), "{e}");
+
+        // A view it can be shown in instead: the playfield's ends on the
+        // screen's edges, and what's written gives that same view.
+        let v = CabView::standard(&path, Format::V10_8, &own, &main).unwrap();
+        assert!((v.screen_pos(2162.0, 0.0) - 1.0).abs() < 1e-9 && v.screen_pos(0.0, v.window_top).abs() < 1e-9);
+        assert_eq!((v.screen, v.player_z), (61.8, 80.0));
+        let text: String = v.settings().iter().map(|(k, v)| format!("{k} = {v}\n")).collect();
+        let back = CabView::read(&path, Format::V10_8, &Ini::parse(&format!("[TableOverride]\n{text}")), &main).unwrap();
+        assert!((back.window_top - v.window_top).abs() < 1e-5 && back == CabView { window_top: back.window_top, ..v });
+
+        // Stored as a Window mode view: that's the one VPX shows. Its own
+        // file comes first, then VPX's.
+        let path = write_table("rp-view-stored", &data(2, 0.0));
+        let v = CabView::read(&path, Format::V10_8, &own, &main).unwrap();
+        assert_eq!((v.scale_x, v.scale_y, v.vofs, v.window_top, v.window_bottom), (1.25, 1.125, -2.0, 370.5, 139.0));
+        let v = CabView::read(&path, Format::V10_8, &Ini::parse("[TableOverride]\nViewCabScaleX = 1.5\n"), &main).unwrap();
+        assert_eq!((v.scale_x, v.scale_y), (1.5, 1.125));
+        // VPX goes by a .pov beside it until a view is saved.
+        std::fs::write(path.with_extension("pov"), "").unwrap();
+        for r in [CabView::read(&path, Format::V10_8, &own, &main), CabView::standard(&path, Format::V10_8, &own, &main)] {
+            assert!(r.unwrap_err().to_string().contains(".pov"));
+        }
+        let _ = std::fs::remove_file(path.with_extension("pov"));
+        let _ = std::fs::remove_file(path);
+    }
+
     fn record(tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
         [&(4 + data.len() as u32).to_le_bytes()[..], tag, data].concat()
     }
@@ -445,32 +580,24 @@ mod tests {
     fn reads_the_table_length() {
         let script = b"BOTM not this one";
         let data = [record(b"LEFT", &0f32.to_le_bytes()), record(b"TOPX", &0f32.to_le_bytes()), [&record(b"CODE", b"")[..], &(script.len() as u32).to_le_bytes(), script].concat(), record(b"BOTM", &2162.5f32.to_le_bytes()), record(b"ENDB", b"")].concat();
-        assert_eq!(ends_in(&data), (Some(0.0), Some(2162.5)));
+        assert_eq!(stored_in(&data), Stored { top: Some(0.0), bottom: Some(2162.5), ..Stored::default() });
         // Cut short or nonsense: no answer, and no panic.
         for n in 0..data.len() {
-            let _ = ends_in(&data[..n]);
+            let _ = stored_in(&data[..n]);
         }
-        assert_eq!(ends_in(&[0xFF; 64]), (None, None));
+        assert_eq!(stored_in(&[0xFF; 64]), Stored::default());
 
-        let path = std::env::temp_dir().join(format!("rp-view-{}.vpx", std::process::id()));
-        let mut f = cfb::create(&path).unwrap();
-        f.create_storage("/GameStg").unwrap();
-        std::io::Write::write_all(&mut f.create_stream("/GameStg/GameData").unwrap(), &data).unwrap();
-        f.flush().unwrap();
-        drop(f);
-        assert_eq!(table_ends(&path).unwrap(), (0.0, 2162.5));
-
+        let path = write_table("rp-view", &data);
         let main = Ini::parse("[Player]\nBGSet=1\nCabinetAutofitMode=0\nScreenWidth=105.4\nScreenInclination=12.5\nScreenPlayerY=7.6\nScreenPlayerZ=76.2\n[TableOverride]\nViewCabMode=2\nViewCabScaleX=\n");
         let own = "[Player]\nScreenPlayerZ=80\n[TableOverride]\nViewCabScaleX=1.1\nViewCabScaleY=1.2\nViewCabVOfs=-3\nViewCabWindowTop=370\nViewCabWindowBot=0.6\n";
         let v = CabView::read(&path, Format::V10_9, &Ini::parse(own), &main).unwrap();
         assert_eq!((v.scale_x, v.scale_y, v.vofs, v.player_y, v.player_z, v.bottom), (1.1, 1.2, -3.0, 7.6, 80.0, 2162.5));
         let why = |own: &str, main: &Ini| CabView::read(&path, Format::V10_9, &Ini::parse(own), main).unwrap_err().to_string();
-        assert!(why("", &main).contains("no saved cabinet view"));
         assert!(why(own, &Ini::default()).contains("Cabinet view"));
         assert!(why(&own.replace("[Player]", "[Player]\nCabinetAutofitMode=1"), &main).contains("Autofit"));
-        assert!(why(&own.replace("ViewCabVOfs", "ViewCabMode=1\nViewCabVOfs"), &main).contains("Window mode"));
+        assert!(why(&own.replace("ViewCabVOfs", "ViewCabMode=1\nViewCabVOfs"), &main).contains("older kind"));
         // VPX 10.8: no Autofit, and no screen size unless it was set.
-        let old = |main: &str| CabView::read(&path, Format::V10_8, &Ini::parse(own), &Ini::parse(main));
+        let old = |main: &str| CabView::read(&path, Format::V10_8, &Ini::parse(own), &Ini::parse(&format!("{main}[TableOverride]\nViewCabMode=2\n")));
         let v = old("[Player]\nBGSet=1\nCabinetAutofitMode=1\nScreenWidth=61,8\n").unwrap();
         assert_eq!((v.screen, v.player_y, v.player_z, v.format), (61.8, 0.0, 80.0, Format::V10_8));
         assert!(old("[Player]\nBGSet=1\n").unwrap_err().to_string().contains("screen's size"));
@@ -497,9 +624,7 @@ mod tests {
     #[test]
     fn changes_only_the_named_values() {
         let ini = b"\xEF\xBB\xBF[Player]\r\nViewCabScaleX = 9\r\n[TableOverride]\r\n; ViewCabScaleX = 8\r\nViewCabScaleX = 1.069539\r\nviewcabvofs=\r\nName = caf\xE9\r\n[Other]\r\nViewCabVOfs = 7";
-        let out = set_ini_values(ini, VIEW_SECTION, &[("ViewCabScaleX", "1.2".into()), ("ViewCabVOfs", "-3.5".into())]).unwrap();
+        let out = edit_ini(ini, VIEW_SECTION, &[("ViewCabScaleX", Some("1.2")), ("ViewCabVOfs", Some("-3.5"))]).unwrap();
         assert_eq!(out, b"\xEF\xBB\xBF[Player]\r\nViewCabScaleX = 9\r\n[TableOverride]\r\n; ViewCabScaleX = 8\r\nViewCabScaleX = 1.2\r\nviewcabvofs=-3.5\r\nName = caf\xE9\r\n[Other]\r\nViewCabVOfs = 7");
-        assert_eq!(set_ini_values(ini, VIEW_SECTION, &[("ViewCabScaleY", "1".into())]), None);
-        assert_eq!(set_ini_values(b"\xFF\xFE[\0", VIEW_SECTION, &[]), None);
     }
 }

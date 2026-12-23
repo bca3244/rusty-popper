@@ -97,7 +97,7 @@
   .nudge { display: flex; align-items: center; gap: 8px; min-height: 48px; }
   .nudge button { width: 44px; min-height: 40px; margin: 0; padding: 0; flex: none; }
   .nudge output { min-width: 3.6em; text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
-  #fit-edit[hidden], #fit-restart[hidden], #fit-start[hidden], #fit-small[hidden], #fit-undo[hidden] { display: none; }
+  #fit-edit[hidden], #fit-restart[hidden], #fit-start[hidden], #fit-small[hidden], #fit-switch[hidden], #fit-pick[hidden], #fit-title[hidden], #fit-undo[hidden] { display: none; }
   /* Something was saved for the running table that only a restart shows. */
   .due { margin: 12px 0 6px; padding: 10px 12px; border-radius: 10px; background: rgba(208,138,78,.14); border: 1px solid rgba(208,138,78,.45); color: var(--copper); font-size: 14px; text-align: center; }
   .due[hidden] { display: none; }
@@ -117,7 +117,7 @@
   #opts [hidden] { display: none; }
   #opts-top { display: flex; gap: 8px; margin-bottom: 12px; }
   #opts-top .back { margin: 0 auto 0 0; }
-  #opts #opts-pick:not([hidden]) { display: block; width: 100%; max-width: none; margin: 0 0 8px; font-size: 18px; font-weight: 650; }
+  #opts #opts-pick:not([hidden]), #fit-pick:not([hidden]) { display: block; width: 100%; max-width: none; margin: 0 0 8px; font-size: 18px; font-weight: 650; }
   main.wide { max-width: 760px; }
   .meter { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: baseline; margin: 8px 0 10px; }
   .meter span { overflow-wrap: anywhere; }
@@ -274,6 +274,8 @@
     <button class="small back">‹ Back</button>
     <div class="card">
       <p id="fit-title"></p>
+      <select id="fit-pick" aria-label="Table" hidden></select>
+      <button id="fit-switch" class="power" hidden></button>
       <p id="fit-help"></p>
       <div id="fit-edit" hidden>
         <div class="end" id="end-top"><img alt="Top of the playfield screen"><div class="cut"></div><div class="line" data-for="fit-top" aria-hidden="true"></div></div>
@@ -514,6 +516,8 @@ function route() {
   if (perf) pollPerf();
   placeButtons();
   pollLive(); // starts, or stops, the pictures
+  fitPick = [];
+  loadFitPick();
   pollFit();
   if (opts) { optsPick = []; loadPick(); loadOpts(); } else optsList = null; // read afresh next time
   if (news) loadNews();
@@ -793,6 +797,8 @@ async function showLive(l, gen) {
 // its ends is allowed (dark: the picture can't show what's there).
 const FIT_SPAN = 28.125; // percent of a 9:16 picture's length each end shows (half a square)
 let fitTable = "", fitKey = "", fitState = "", fitId = 0, fitRun = 0, fitProblem = "", fitTimer = 0, fitGen = 0, fitHeld = null, fitTrial = false, fitStretch = 100, fitShown = 100, fitUrl = "", fitArmed = 0, fitBusy = false;
+// Its own view is of VPX's older kind; and a standard one stands in for it.
+let fitOld = false, fitStandard = false;
 const fitAsk = (path, args, post) => fetch(path + q + (q ? "&" : "?") + args, { method: post ? "POST" : "GET", cache: "no-store", headers: { "X-Rusty-Popper": "1" }, signal: within(20000) });
 function showFit(s) {
   const table = s.fit && s.game ? s.game.title : "", key = s.table || "";
@@ -804,21 +810,30 @@ function showFit(s) {
   fitDisarm();
   // Only a running table is shown, and only as it is in this run.
   if (other || s.state !== "playing") clearFit();
+  if (other) fitOld = false;
   fitProblem = "";
+  loadFitPick();
   fitButtons();
   pollFit();
 }
 function clearFit() {
   fitId = fitRun = 0;
-  fitTrial = false;
+  fitTrial = fitStandard = false;
   $("fit-edit").hidden = true;
   $("fit-undo").hidden = true;
 }
 function fitButtons() {
-  const up = fitState === "playing";
+  const up = fitState === "playing", picking = fitPick.length > 0 && (up || fitState === "menu");
+  const wanted = picking && up && fitPick.find((t) => t.table === $("fit-pick").value && t.table !== fitKey);
+  $("fit-title").hidden = picking;
+  $("fit-pick").hidden = !picking;
+  $("fit-pick").disabled = fitMoving || fitBusy;
+  $("fit-switch").hidden = !wanted;
+  if (wanted && fitArmedBtn !== $("fit-switch")) $("fit-switch").textContent = switchLabel();
   $("fit-title").textContent = fitTable || "No VPX table selected";
-  $("fit-help").textContent = fitProblem ? fitProblem : fitId ? "Drag each line, or use the slider under it, to where the screen should end. The dark part is cut off. Apply saves it, and the table shows it after a restart." + (fitTrial ? " The lines start where your saved view ends. If you don't Apply, that view comes back when the table closes." : "")
-    : !fitTable ? "Pick a VPX 10.8 or 10.9 table on the wheel." : up ? "Getting a picture of the table…" : fitState === "menu" ? "Start this table to see it here and set its size and position. If it already runs past the screen's edges, start it 10% smaller to see what's beyond them. That's for one run only." : "Wait for the table to load.";
+  $("fit-help").textContent = fitProblem ? fitProblem : fitId ? "Drag each line, or use the slider under it, to where the screen should end. The dark part is cut off. Apply saves it, and the table shows it after a restart." + (fitStandard ? " The lines start where the whole table just fits. If you don't Apply, the table's own view comes back when it closes." : fitTrial ? " The lines start where your saved view ends. If you don't Apply, that view comes back when the table closes." : "")
+    : !fitTable ? (picking ? "Pick a table." : "Pick a VPX 10.8 or 10.9 table on the wheel.")
+    : fitOld && (up || fitState === "menu") ? "This table still has VPX's older kind of view, which can't be adjusted here. " + (up ? "Restart" : "Start") + " it with a standard cabinet view, then set its size and position. That's for one run only: if you don't Apply, the table's own view comes back when it closes." : up ? "Getting a picture of the table…" : fitState === "menu" ? "Start this table to see it here and set its size and position. If it already runs past the screen's edges, start it 10% smaller to see what's beyond them. That's for one run only." : "Wait for the table to load.";
   $("fit-apply").disabled = fitBusy;
   $("fit-undo").disabled = fitBusy;
   $("fit-restart").hidden = !up || !fitTable;
@@ -826,7 +841,7 @@ function fitButtons() {
   // What's past the screen's edges can't be marked: a smaller run shows it.
   $("fit-small").hidden = !fitTable || fitTrial || !(up || fitState === "menu");
   $("fit-small").classList.toggle("power", up); // ends the game being played
-  if (!fitArmed) $("fit-small").textContent = smallLabel();
+  if (fitArmedBtn !== $("fit-small")) $("fit-small").textContent = smallLabel();
 }
 function fitDraw() {
   const top = Number($("fit-top").value), bottom = Number($("fit-bottom").value), pct = (v) => v / FIT_SPAN * 100 + "%";
@@ -855,6 +870,8 @@ async function fitShow(info, gen) {
   if (!info.id && fitState === "playing") clearFit();
   $("fit-undo").hidden = !info.undo;
   fitTrial = info.trial;
+  fitStandard = info.standard;
+  fitOld = false;
   if (info.id && info.id !== fitId) {
     const r = await fitAsk("/api/fit.jpg", "run=" + info.run + "&id=" + info.id);
     if (!r.ok) return; // replaced meanwhile: the next one comes soon
@@ -885,6 +902,17 @@ async function pollFit() {
   if (view() !== "fit" || document.hidden) return;
   const started = Date.now(), up = fitState === "playing";
   fitButtons();
+  if (fitTable && fitState === "menu") {
+    // Not started yet: says now if its view can't be used.
+    try {
+      const r = await fitAsk("/api/fit/check", "", false), why = r.ok ? "" : await r.text();
+      if (gen !== fitGen) return;
+      fitOld = r.status === 422;
+      fitProblem = r.status === 410 ? why : "";
+      fitButtons();
+    } catch (e) { /* starting it will say */ }
+    return;
+  }
   if (!fitTable || !up) return; // the next status with a running table starts it again
   if (fitHeld === null && !fitBusy) {
     try {
@@ -895,8 +923,11 @@ async function pollFit() {
         const why = await r.text();
         if (gen !== fitGen) return;
         // 410: lines on this run's picture would give the wrong view.
-        if (r.status === 410) clearFit();
-        fitProblem = r.status === 410 || !fitId ? why : "";
+        if (r.status === 410 || r.status === 422) clearFit();
+        fitOld = r.status === 422;
+        fitProblem = fitOld ? "" : r.status === 410 || !fitId ? why : "";
+        // Only another start changes that, so there's no hurry.
+        if (fitOld) { fitButtons(); fitTimer = setTimeout(pollFit, 30000); return; }
       }
     } catch (e) { if (gen === fitGen && !fitId) fitProblem = "Cabinet not reachable"; }
     if (gen !== fitGen) return;
@@ -972,15 +1003,16 @@ async function fitStart(b, smaller) {
 $("fit-start").addEventListener("click", () => fitStart($("fit-start"), false));
 // Restarting ends the game being played, so it takes a second tap.
 let fitArmedBtn = null;
-const smallLabel = () => fitState === "menu" ? "Start 10% Smaller" : "Shrink 10% & Restart";
-const fitLabel = (b) => b.id === "fit-small" ? smallLabel() : "Restart Table";
+const smallLabel = () => fitOld ? (fitState === "menu" ? "Start" : "Restart") + " with a Standard View" : fitState === "menu" ? "Start 10% Smaller" : "Shrink 10% & Restart";
+const switchLabel = () => "Exit & Start " + ($("fit-pick").selectedOptions[0] || {}).textContent;
+const fitLabel = (b) => b.id === "fit-small" ? smallLabel() : b.id === "fit-switch" ? switchLabel() : "Restart Table";
 function fitDisarm() {
   clearTimeout(fitArmed);
   fitArmed = 0;
   if (fitArmedBtn) { fitArmedBtn.classList.remove("armed"); fitArmedBtn.textContent = fitLabel(fitArmedBtn); }
   fitArmedBtn = null;
 }
-for (const b of [$("fit-restart"), $("fit-small")]) b.addEventListener("click", async () => {
+for (const b of [$("fit-restart"), $("fit-small"), $("fit-switch")]) b.addEventListener("click", async () => {
   if (fitState === "menu") { fitStart(b, true); return; }
   if (fitArmedBtn !== b) {
     fitDisarm();
@@ -991,12 +1023,56 @@ for (const b of [$("fit-restart"), $("fit-small")]) b.addEventListener("click", 
     return;
   }
   fitDisarm();
-  const small = b.id === "fit-small";
+  const other = b.id === "fit-switch";
   try {
-    const r = await fitAsk("/api/fit/restart", small ? "smaller=1" : "", true);
-    say(r.ok ? "The table is closing, then it starts again. Its picture shows up here by itself." : await r.text(), !r.ok);
+    const r = await fitAsk("/api/fit/restart", other ? "table=" + $("fit-pick").value : b.id === "fit-small" ? "smaller=1" : "", true);
+    say(r.ok ? "The table is closing, then " + (other ? "the other one" : "it") + " starts" + (other ? "" : " again") + ". Its picture shows up here by itself." : await r.text(), !r.ok);
     mark(b, r.ok);
   } catch (e) { say("Couldn't reach the cabinet.", true); mark(b, false); }
+});
+// The table's name is a list of the tables on the wheel. With none running,
+// picking one turns the cabinet's wheel to it. During a game it's offered as
+// the next one: that ends the game, so it takes its own button and two taps.
+let fitPick = [], fitPickGen = 0, fitPickTimer = 0, fitMoving = false;
+async function loadFitPick() {
+  const gen = ++fitPickGen;
+  clearTimeout(fitPickTimer);
+  if (view() !== "fit" || (fitState !== "menu" && fitState !== "playing")) return;
+  if (!fitPick.length || (fitKey && !fitPick.some((t) => t.table === fitKey))) {
+    try {
+      const r = await fitAsk("/api/fit/tables", "", false);
+      if (!r.ok) throw new Error();
+      const got = await r.json();
+      if (gen !== fitPickGen) return;
+      fitPick = got;
+      const none = new Option("Pick a table", "");
+      none.hidden = none.disabled = true;
+      $("fit-pick").replaceChildren(none, ...got.map((t) => new Option(t.title, t.table)));
+    } catch (e) {
+      if (gen === fitPickGen) fitPickTimer = setTimeout(loadFitPick, 3000);
+      return;
+    }
+  }
+  $("fit-pick").value = fitKey;
+  fitButtons();
+}
+$("fit-pick").addEventListener("change", async () => {
+  fitDisarm();
+  if (fitState !== "menu" || fitMoving) { fitButtons(); return; }
+  const from = fitKey;
+  fitMoving = true;
+  fitButtons();
+  let ok = false;
+  try {
+    const r = await fitAsk("/api/options/show", "table=" + $("fit-pick").value, true);
+    ok = r.ok;
+    say(ok ? "" : await r.text(), !ok);
+  } catch (e) { say("Couldn't reach the cabinet.", true); }
+  // The wheel takes a moment to get there.
+  for (let i = 0; ok && i < 12 && fitKey === from; i++) { await poll1(); if (fitKey === from) await new Promise((f) => setTimeout(f, 200)); }
+  fitMoving = false;
+  $("fit-pick").value = fitKey;
+  fitButtons();
 });
 for (const row of document.querySelectorAll(".nudge")) {
   const input = $(row.dataset.for), [less, more] = row.querySelectorAll("button");

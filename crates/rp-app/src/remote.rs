@@ -130,8 +130,8 @@ pub enum Command {
     /// Left / Right Magna-Save), as the real button would.
     Menu(crate::input::Action),
     /// Close the running table and start it again (Playfield Size & Position), 10%
-    /// smaller for that run if so asked.
-    RestartTable { smaller: bool },
+    /// smaller for that run if so asked; or `table` instead of it.
+    RestartTable { table: Option<String>, smaller: bool },
     /// Start the VPX table on the wheel (named by its number, in case
     /// the wheel has moved on), 10% smaller for that run if so asked.
     StartTable { table: String, smaller: bool },
@@ -254,7 +254,7 @@ pub struct Snapshot {
     pub table: Option<String>,
     #[serde(skip)]
     pub target: Option<crate::fit::Target>,
-    /// The game's place on the wheel, and every table there that may have options.
+    /// The game's place on the wheel, and every VPX 10.8 or 10.9 table there.
     #[serde(skip)]
     pub at: usize,
     #[serde(skip)]
@@ -715,8 +715,10 @@ fn handle(req: &Req, shared: &Shared, tx: &Sender<Queued>) -> Response {
             Some(n) => screen_jpeg(shared, n, query_value(query, "full") == Some("1")),
             None => text(400, "Bad screen"),
         },
-        "/api/fit/start" | "/api/fit.jpg" | "/api/fit/shot" | "/api/fit/apply" | "/api/fit/undo" | "/api/options" | "/api/options/save" | "/api/options/undo" | "/api/options/step" | "/api/options/tables" | "/api/options/show" if !has_header => text(403, "Missing header"),
+        "/api/fit/tables" | "/api/fit/check" | "/api/fit/start" | "/api/fit.jpg" | "/api/fit/shot" | "/api/fit/apply" | "/api/fit/undo" | "/api/options" | "/api/options/save" | "/api/options/undo" | "/api/options/step" | "/api/options/tables" | "/api/options/show" if !has_header => text(403, "Missing header"),
         "/api/fit.jpg" if get => fit_jpeg(shared, query),
+        "/api/fit/tables" if get => fit_tables(shared),
+        "/api/fit/check" if get => fit_check(shared),
         "/api/fit/shot" if post => fit_shot(shared),
         "/api/fit/apply" if post => fit_apply(shared, query),
         "/api/fit/undo" if post => fit_undo(shared),
@@ -812,6 +814,7 @@ fn reason(code: u16) -> &'static str {
         403 => "Forbidden",
         404 => "Not Found",
         409 => "Conflict",
+        422 => "Unprocessable Content",
         413 => "Content Too Large",
         429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
@@ -947,10 +950,41 @@ fn fit_jpeg(shared: &Shared, query: &str) -> Response {
     }
 }
 
+fn unfit(why: &crate::fit::Unfit) -> Response {
+    match why {
+        crate::fit::Unfit::Old => text(422, "This table still has VPX's older kind of view"),
+        crate::fit::Unfit::Other(why) => text(410, why),
+    }
+}
+
+/// Before the table on the wheel is started: whether its view can be fitted
+/// (answered as `fit_shot` would).
+fn fit_check(shared: &Shared) -> Response {
+    let Some(target) = fit_target(shared) else { return text(409, "Pick a VPX 10.8 or 10.9 table on the wheel first") };
+    match crate::fit::view_of(&target) {
+        Ok(_) => text(200, "OK"),
+        Err(why) => unfit(&why),
+    }
+}
+
+/// Playfield Size & Position's picker: the VPX tables on the wheel, also
+/// while one is running.
+fn fit_tables(shared: &Shared) -> Response {
+    #[derive(Serialize)]
+    struct Entry<'a> {
+        table: String,
+        title: &'a str,
+    }
+    let stops = shared.snapshot.lock().map(|s| s.tables.clone()).unwrap_or_default();
+    let list: Vec<Entry> = stops.iter().map(|s| Entry { table: crate::tableopts::number(&s.table.path), title: &s.title }).collect();
+    json_or(Ok(list))
+}
+
 /// A new picture of the running table, unless the last is only just taken
 /// (two phones looking). The run's first picture reads the view it was
 /// started with; the later ones keep it. "Gone" (410) means that view can't
-/// be used, so neither can marks made on it; other refusals may pass.
+/// be used, so neither can marks made on it; 422 that a start with a standard
+/// view gets around it. Other refusals may pass.
 fn fit_shot(shared: &Shared) -> Response {
     let running = |shared: &Shared| {
         let s = shared.snapshot.lock().ok()?;
@@ -972,7 +1006,7 @@ fn fit_shot(shared: &Shared) -> Response {
             }
             None => match crate::fit::running_view(&target, since) {
                 Ok(v) => Some(v),
-                Err(why) => return text(410, &why),
+                Err(why) => return unfit(&why),
             },
         }
     };
@@ -1007,11 +1041,11 @@ fn fit_shot(shared: &Shared) -> Response {
     let mut shot = relock(&shared.fit, |_| None);
     // The settings may have been changed while the picture was taken.
     let good = match shot.as_ref().filter(|s| s.of_run(&target, started)) {
-        Some(s) => s.check(since),
+        Some(s) => s.check(since).map_err(crate::fit::Unfit::Other),
         None => crate::fit::running_view(&target, since).map(|_| ()),
     };
     if let Err(why) = good {
-        return text(410, &why);
+        return unfit(&why);
     }
     json_or((|| {
         match (shot.as_mut().filter(|s| s.of_run(&target, started)), view) {
@@ -1272,7 +1306,7 @@ fn command_of(path: &str, query: &str) -> Option<Command> {
         "/api/exit" => Some(Command::Exit),
         "/api/restart" => Some(Command::Restart),
         "/api/shutdown" => Some(Command::Shutdown),
-        "/api/fit/restart" => Some(Command::RestartTable { smaller: query_value(query, "smaller") == Some("1") }),
+        "/api/fit/restart" => Some(Command::RestartTable { table: query_value(query, "table").map(str::to_string), smaller: query_value(query, "smaller") == Some("1") }),
         "/api/fit/start" => Some(Command::StartTable { table: query_value(query, "table")?.to_string(), smaller: query_value(query, "smaller") == Some("1") }),
         "/api/press" => match query_value(query, "button")? {
             "exit" => Some(Command::ExitGame),
@@ -1569,8 +1603,8 @@ impl crate::App {
                 Command::StartTable { table, smaller } => {
                     let _ = reply.send(self.start_table_from_remote(&table, smaller));
                 }
-                Command::RestartTable { smaller } => {
-                    let _ = reply.send(self.restart_table_from_remote(smaller));
+                Command::RestartTable { table, smaller } => {
+                    let _ = reply.send(self.restart_table_from_remote(table.as_deref(), smaller));
                 }
                 Command::Hold(button, op) => {
                     let _ = reply.send(self.hold_table_button(button, op));
@@ -1654,14 +1688,13 @@ impl crate::App {
                 let table = it.table.clone()?;
                 Some(crate::fit::Target { title: it.title.clone(), main_ini: table.main_ini(), table })
             });
-            let on_wheel = if state == "menu" { view.as_slice() } else { &[] };
-            let tables = on_wheel.iter().enumerate().filter_map(|(at, &i)| Some(crate::tableopts::Stop { at, title: lib.items[i].title.clone(), table: lib.items[i].table.clone()? })).collect();
+            let tables = view.iter().enumerate().filter_map(|(at, &i)| Some(crate::tableopts::Stop { at, title: lib.items[i].title.clone(), table: lib.items[i].table.clone()? })).collect();
             Snapshot {
                 state,
                 fit: target.as_ref().is_some_and(|t| t.main_ini.is_some()),
                 opts: target.is_some(),
                 table: target.as_ref().map(|t| crate::tableopts::number(&t.table.path)),
-                at: on_wheel.iter().position(|&i| Some(i) == index).unwrap_or(0),
+                at: view.iter().position(|&i| Some(i) == index).unwrap_or(0),
                 tables: Arc::new(tables),
                 target,
                 wheel_png: game.as_ref().and(item).and_then(|it| it.wheel_png.clone()),
