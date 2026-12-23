@@ -15,6 +15,10 @@
   main { max-width: 480px; margin: 0 auto; padding: 16px; }
   h1 { font-size: 15px; letter-spacing: .12em; text-transform: uppercase; color: var(--copper); margin: 4px 0 14px; display: flex; justify-content: space-between; }
   h1 small { color: var(--dim); letter-spacing: 0; text-transform: none; font-weight: 400; }
+  /* A sub-page's top line: Back and the page's name, in place of the app's. */
+  #bar { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+  #bar[hidden], h1[hidden] { display: none; }
+  #bar h1 { display: block; flex: 1; min-width: 0; margin: 0; font-size: clamp(14px, 4.5vw, 18px); line-height: 1.2; letter-spacing: 0; text-transform: none; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
   .state { font-size: 13px; text-transform: uppercase; letter-spacing: .1em; color: var(--dim); }
   .state.live { color: #7fd17f; }
@@ -64,7 +68,6 @@
   input[type=checkbox]:checked::after { left: 23px; }
   #update-status { color: var(--dim); font-size: 14px; }
   button.small { width: auto; min-height: 40px; padding: 0 16px; margin: 0; white-space: nowrap; }
-  button.back { margin: 0 0 12px; }
   /* The main page's buttons: evenly spaced, with one wider gap between groups. */
   #actions .set button { margin: 0; }
   #actions .set { display: grid; gap: 10px; }
@@ -115,9 +118,11 @@
   #opts-note { text-align: center; font-size: 14px; color: var(--dim); }
   #opts-note.err { color: #ff8a80; }
   #opts [hidden] { display: none; }
-  #opts-top { display: flex; gap: 8px; margin-bottom: 12px; }
-  #opts-top .back { margin: 0 auto 0 0; }
-  #opts #opts-pick:not([hidden]), #fit-pick:not([hidden]) { display: block; width: 100%; max-width: none; margin: 0 0 8px; font-size: 18px; font-weight: 650; }
+  #opts-nav { display: flex; gap: 8px; margin-bottom: 8px; }
+  #opts-nav button { flex: none; width: 44px; padding: 0; font-size: 20px; }
+  #opts #opts-pick, #fit-pick { width: 100%; max-width: none; font-size: 18px; font-weight: 650; }
+  #opts #opts-pick { font-size: 16px; }
+  #fit-pick:not([hidden]) { display: block; margin: 0 0 8px; }
   main.wide { max-width: 760px; }
   .meter { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: baseline; margin: 8px 0 10px; }
   .meter span { overflow-wrap: anywhere; }
@@ -160,7 +165,8 @@
 </head>
 <body>
 <main>
-  <h1>Rusty Popper <small id="ver"></small></h1>
+  <h1 id="app-name">Rusty Popper <small id="ver"></small></h1>
+  <div id="bar" hidden><button class="small" id="back">‹ Back</button><h1 id="page-name"></h1></div>
   <section class="card" id="game">
     <div id="state" class="state">Connecting…</div>
     <img id="wheel" alt="" hidden>
@@ -195,7 +201,6 @@
     </div>
   </section>
   <section id="settings" hidden>
-    <button class="small back" id="back">‹ Back</button>
     <div class="card group">
       <h2>Layout</h2>
       <div class="row"><label for="style">Style</label>
@@ -242,7 +247,6 @@
     </div>
   </section>
   <section id="perf" hidden>
-    <button class="small back">‹ Back</button>
     <div class="card group meters">
       <h2>CPU</h2>
       <div id="perf-cpu"></div>
@@ -265,13 +269,11 @@
     <p id="perf-note">Reading…</p>
   </section>
   <section id="live" hidden>
-    <button class="small back">‹ Back</button>
     <p id="live-warn">Taking these pictures may slow a game down a little while this page is open. Nothing is captured once you leave it.</p>
     <div id="live-list"></div>
     <p id="live-note">Reading…</p>
   </section>
   <section id="fit" hidden>
-    <button class="small back">‹ Back</button>
     <div class="card">
       <p id="fit-title"></p>
       <select id="fit-pick" aria-label="Table" hidden></select>
@@ -296,13 +298,12 @@
     </div>
   </section>
   <section id="opts" hidden>
-    <div id="opts-top">
-      <button class="small back">‹ Back</button>
-      <button class="small" id="opts-prev" hidden>‹ Previous</button>
-      <button class="small" id="opts-next" hidden>Next ›</button>
-    </div>
     <p id="opts-title"></p>
-    <select id="opts-pick" aria-label="Table" hidden></select>
+    <div id="opts-nav" hidden>
+      <button class="small" id="opts-prev" aria-label="Previous table">‹</button>
+      <select id="opts-pick" aria-label="Table"></select>
+      <button class="small" id="opts-next" aria-label="Next table">›</button>
+    </div>
     <p id="opts-help"></p>
     <div class="card group" id="opts-list" hidden></div>
     <p id="opts-more" hidden>This table has more options than are listed here (DIP switches or ROM volume, say). Those are in its F12 menu.</p>
@@ -316,7 +317,6 @@
     </div>
   </section>
   <section id="news" hidden>
-    <button class="small back">‹ Back</button>
     <div id="news-list"></div>
     <p id="news-note"><a id="news-all" target="_blank" rel="noopener" hidden>Every version on GitHub</a></p>
   </section>
@@ -501,8 +501,8 @@ function updateText(st) {
 // main view, so it can never leave the page. The "#/" keeps the address from
 // naming an element, which made Safari jump to it and fight the scroll reset.
 // #/procs (the old Pinball Processes page) now opens the merged page.
-const views = ["settings", "perf", "live", "fit", "opts", "news"];
-function view() { const v = location.hash.replace(/^#\/?/, "").replace(/^procs$/, "perf"); return views.includes(v) ? v : ""; }
+const viewNames = { settings: "Rusty Popper Settings", perf: "Performance & Processes", live: "Live Screens", fit: "Playfield Size & Position", opts: "Table Options", news: "What's New" };
+function view() { const v = location.hash.replace(/^#\/?/, "").replace(/^procs$/, "perf"); return Object.keys(viewNames).includes(v) ? v : ""; }
 let shownView = "";
 function route() {
   const v = view(), settings = v === "settings" && haveSettings, perf = v === "perf", live = v === "live", fit = v === "fit", opts = v === "opts", news = v === "news";
@@ -515,7 +515,10 @@ function route() {
   document.querySelector("main").classList.toggle("wide", fit);
   $("opts").hidden = !opts;
   $("news").hidden = !news;
-  for (const id of ["game", "actions"]) $(id).hidden = settings || perf || live || fit || opts || news;
+  const sub = settings || perf || live || fit || opts || news;
+  for (const id of ["app-name", "game", "actions"]) $(id).hidden = sub;
+  $("bar").hidden = !sub;
+  $("page-name").textContent = sub ? viewNames[v] : "";
   if (perf) pollPerf();
   placeButtons();
   pollLive(); // starts, or stops, the pictures
@@ -603,7 +606,7 @@ async function loadNews() {
     $("news-all").hidden = !n.releases;
   } catch (e) { list.textContent = "Cabinet not reachable"; }
 }
-for (const b of document.querySelectorAll("button.back")) b.addEventListener("click", back);
+$("back").addEventListener("click", back);
 
 // Pinball programs: one row each on the CPU card (oldest first, from the
 // same once-a-second reading), with a Kill that needs a second tap. Rows are
@@ -1146,8 +1149,7 @@ function optsButtons() {
   const n = optsChanges().length, some = !!(optsList && optsList.length), up = optsState === "playing";
   const picking = optsPick.length > 0 && optsState === "menu";
   $("opts-title").hidden = picking && !!optsKey;
-  $("opts-pick").hidden = !picking;
-  $("opts-prev").hidden = $("opts-next").hidden = !picking;
+  $("opts-nav").hidden = !picking;
   for (const id of ["opts-prev", "opts-next", "opts-pick"]) $(id).disabled = optsBusy || optsMoving;
   $("opts-title").textContent = optsTable || "No VPX table selected";
   $("opts-help").textContent = !optsTable ? "Pick a VPX 10.8 or 10.9 table on the wheel." : !optsList ? "Reading the table's options…"
@@ -1277,8 +1279,8 @@ async function optsGo(path, args, name, b) {
   $("opts-pick").value = optsKey;
   optsButtons();
 }
-$("opts-prev").addEventListener("click", () => optsGo("/api/options/step", "dir=prev", "Tap Previous", $("opts-prev")));
-$("opts-next").addEventListener("click", () => optsGo("/api/options/step", "dir=next", "Tap Next", $("opts-next")));
+$("opts-prev").addEventListener("click", () => optsGo("/api/options/step", "dir=prev", "Tap ‹", $("opts-prev")));
+$("opts-next").addEventListener("click", () => optsGo("/api/options/step", "dir=next", "Tap ›", $("opts-next")));
 $("opts-pick").addEventListener("change", () => optsGo("/api/options/show", "table=" + $("opts-pick").value, "Pick it"));
 async function optsDo(b, path, args, wait) {
   if (optsBusy) return;
