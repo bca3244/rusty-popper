@@ -872,10 +872,10 @@ mod tests {
         assert_eq!((level(0), level(0x4200), level(0x7BFF), level(0x7C00)), (0, 255, 255, 255));
         // Below black, not a number.
         assert_eq!((level(0xC000), level(0x7E00)), (0, 0));
-        // 0.642 / 3 = 0.214 linear is sRGB mid grey, 128.
-        assert_eq!(level(0x3923), 128);
+        // 0.65 / 3 = 0.217 linear is sRGB mid grey, 128.
+        assert_eq!(level(0x3933), 128);
         // One pixel a row, with padding: red, green and blue keep their places.
-        let data = [0x00, 0x42, 0, 0, 0x23, 0x39, 0, 0x3C, 9, 9, 0, 0, 0x00, 0x42, 0, 0, 0, 0x3C];
+        let data = [0x00, 0x42, 0, 0, 0x33, 0x39, 0, 0x3C, 9, 9, 0, 0, 0x00, 0x42, 0, 0, 0, 0x3C];
         assert_eq!(Rgb::from_rgba16f(&data, 1, 2, 10, &lut).px, vec![255, 0, 128, 0, 255, 0]);
     }
 
