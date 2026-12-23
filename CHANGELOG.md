@@ -2,10 +2,18 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
-## [0.4.50] - 2026-12-23
+## [0.4.51] - 2026-12-23
 
 ### Added
 - **Phone remote → Table Sound & Volume:** the table's *Backglass*, *Playfield* and *Shaker* volumes. They're saved for that table only, stay saved even if VPX rewrites the table's settings file as it closes, and are heard after *Restart Table*. *Undo Last Save* steps back. *Shaker* shows only for VPX 10.9 tables with a haptic sound device set up.
+
+## [0.4.50] - 2026-12-23
+
+### Changed
+- **Phone remote → Table Sound & Volume:** the decibel meter now shows the minimum, average and peak since you tapped *Start Meter*, and they stay on screen after *Stop*. The average is over the whole run instead of the last 10 seconds, measured the way sound level meters do it (LAeq). A stopped result can be adjusted too, so you can match it to another meter, such as the NIOSH app.
+
+### Fixed
+- **Phone remote → Table Sound & Volume:** the decibel meter read about 14 dB too low on iPhones, compared with the NIOSH app. If you had already adjusted it on an iPhone, set it again.
 
 ## [0.4.49] - 2026-12-23
 

@@ -107,12 +107,19 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+          # Short, so that it's the same in Windows' 8.3 names, which aws-lc's
+          # build uses for some files (they'd escape the trimming below).
+          $cargoHome = 'C:\cargo'
+          $env:CARGO_HOME = $cargoHome
           $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE '.rustup' }
           # Panic messages carry source paths; keep the build machine's out of
           # the exe. (Paths here have no spaces, which RUSTFLAGS can't hold.)
           $env:RUSTFLAGS = "--remap-path-prefix=$cargoHome=cargo --remap-path-prefix=$rustupHome=rustup --remap-path-prefix=$($env:GITHUB_WORKSPACE)=rusty-popper"
           Write-Host "RUSTFLAGS=$env:RUSTFLAGS"
+          # The same for C code in crates (aws-lc, the TLS library's crypto), whose
+          # error messages carry paths too: MSVC's flag that cuts this prefix off.
+          $env:CFLAGS = "/d1trimfile:$cargoHome\"
+          Write-Host "CFLAGS=$env:CFLAGS"
           cargo build --release --locked -p rusty-popper
           if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
           "CARGO_HOME_DIR=$cargoHome" >> $env:GITHUB_ENV

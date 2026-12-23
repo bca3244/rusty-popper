@@ -131,6 +131,8 @@
   #db-row { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
   #db-now { font-size: 28px; font-variant-numeric: tabular-nums; min-width: 3.4em; }
   #db-more { flex: 1; color: var(--dim); font-variant-numeric: tabular-nums; }
+  #db-run:not([hidden]) { display: flex; justify-content: space-between; margin-top: 10px; color: var(--dim); font-size: 14px; font-variant-numeric: tabular-nums; }
+  #db-run b { color: var(--text); }
   #db .bar i { transition: width .12s linear; }
   #db-adjust { min-height: 0; margin-top: 6px; }
   #db-adjust span { flex: 1; color: var(--dim); font-size: 14px; }
@@ -383,6 +385,7 @@
     <div class="card" id="db">
       <div id="db-row"><b id="db-now">– dB</b><small id="db-more"></small><button class="small" id="db-go">Start Meter</button></div>
       <div class="bar"><i id="db-bar"></i></div>
+      <div id="db-run" hidden><span>Min <b></b></span><span>Average <b></b></span><span>Peak <b></b></span></div>
     </div>
     <div id="db-extra">
       <p class="note" id="db-note" hidden></p>
@@ -1198,18 +1201,20 @@ for (const row of document.querySelectorAll(".nudge")) {
 // The decibel meter: the phone's microphone, weighted as the ear hears
 // (dB(A)). Browsers only give a page the microphone over https, so the plain
 // page links to the cabinet's secure address. Phones' microphones differ, and
-// a web page can't know by how much: DB_BASE is what Android asks of phones
-// (90 dB is 2500 of 32768), and it can be adjusted against a real meter.
-const DB_BASE = 112;
-let db = null, dbOffset = 0;
+// a web page can't know by how much: DB_BASE, the level of a full-scale sound,
+// is what Android asks of phones (90 dB is 2500 of 32768). iPhones' browsers
+// give a quieter signal: 14 dB, from one iPhone next to the NIOSH app. It can
+// be adjusted against a real meter. (iPads call themselves Macs.)
+const DB_BASE = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) ? 126 : 112;
+let db = null, dbLast = null, dbOffset = 0; // dbLast: the run on screen, kept after Stop
 try { dbOffset = Number(localStorage.getItem("rp-db-offset")) || 0; } catch (e) {}
 const dbNote = (text) => { $("db-note").textContent = text; $("db-note").hidden = !text; };
 function dbReady() {
-  if (view() !== "sound") { dbStop(); return; }
+  if (view() !== "sound") { dbStop(); dbClear(); return; }
   const secure = window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia;
   $("db-go").hidden = !secure;
   $("db-secure").hidden = !!secure || window.isSecureContext;
-  if (secure) { if (!db) dbNote(""); return; }
+  if (secure) { if (!db && !dbLast) dbNote(""); return; }
   if (window.isSecureContext) { dbNote("This browser doesn't let web pages use the microphone."); return; }
   $("db-secure").href = "https://" + location.host + location.pathname + location.search + "#/sound";
   dbNote("The decibel meter uses this phone's microphone, which needs the cabinet's secure page. The first time, the phone warns that it doesn't know the cabinet. On iPhone, tap Show Details, then visit this website. On Android, tap Advanced, then Proceed.");
@@ -1222,7 +1227,8 @@ function dbPole(f, rate, high) {
 const dbPoles = (rate) => [[20.6, 1], [20.6, 1], [107.7, 1], [737.9, 1], [12194, 0], [12194, 0]].map(([f, high]) => dbPole(f, rate, high));
 async function dbStart() {
   if (db) return;
-  const me = db = { max: -Infinity, log: [], timer: 0, stream: null, ctx: null };
+  const me = db = { timer: 0, stream: null, ctx: null };
+  dbClear();
   $("db-go").textContent = "Stop";
   dbNote("");
   try {
@@ -1239,23 +1245,24 @@ async function dbStart() {
     scope.fftSize = 8192;
     node.connect(scope);
     const wave = new Float32Array(scope.fftSize);
+    const run = { min: Infinity, max: -Infinity, sum: 0, n: 0 };
     const from = Date.now() + 500; // past the click as the microphone opens
     me.timer = setInterval(() => {
       scope.getFloatTimeDomainData(wave);
       let sum = 0;
       for (const x of wave) sum += x * x;
-      const now = Date.now(), power = sum / wave.length;
-      if (!power || now < from) return;
-      // 1.26 (2 dB) makes up for what the filters take off at 1 kHz.
+      const power = sum / wave.length;
+      if (!power || Date.now() < from) return;
+      // 1.585 (2 dB) makes up for what the filters take off at 1 kHz.
       const level = 10 * Math.log10(power * 1.585) + DB_BASE;
-      me.log.push([now, power]);
-      while (me.log[0][0] < now - 10000) me.log.shift();
-      const mean = 10 * Math.log10(me.log.reduce((a, [, p]) => a + p, 0) / me.log.length * 1.585) + DB_BASE;
-      me.max = Math.max(me.max, level);
-      me.last = [level, mean];
+      run.sum += power;
+      run.n++;
+      run.min = Math.min(run.min, level);
+      run.max = Math.max(run.max, level);
+      run.now = level;
+      dbLast = run;
       dbDraw();
     }, 120);
-    $("db-adjust").hidden = false;
     dbNote("Approximate. Best for comparing tables: keep the phone where your head is when you play.");
   } catch (e) {
     if (db !== me) return;
@@ -1264,14 +1271,20 @@ async function dbStart() {
   }
 }
 function dbDraw() {
-  if (!db || !db.last) return;
-  const [level, mean] = db.last.map((v) => v + dbOffset), show = (v) => Math.round(Math.max(0, v));
-  $("db-now").textContent = show(level) + " dB";
-  $("db-more").textContent = "10 s avg " + show(mean) + " · max " + show(db.max + dbOffset);
+  if (!dbLast) return;
+  // The average is of the sound's energy over the whole run, as sound level meters do it (LAeq).
+  const mean = 10 * Math.log10(dbLast.sum / dbLast.n * 1.585) + DB_BASE;
+  const show = (v) => Math.round(Math.max(0, v + dbOffset)), level = (db ? dbLast.now : mean) + dbOffset;
+  $("db-now").textContent = show(db ? dbLast.now : mean) + " dB";
+  $("db-more").textContent = db ? "" : "average";
+  $("db-run").hidden = false;
+  $("db-run").querySelectorAll("b").forEach((b, i) => b.textContent = show([dbLast.min, mean, dbLast.max][i]) + " dB");
   $("db-bar").style.width = Math.min(100, Math.max(0, (level - 30) / 80 * 100)) + "%"; // 30 to 110 dB
   $("db-bar").className = level >= 90 ? "hot" : "";
+  $("db-adjust").hidden = false;
   $("db-adjust").querySelector("output").textContent = (dbOffset > 0 ? "+" : dbOffset < 0 ? "−" : "") + Math.abs(dbOffset) + " dB";
 }
+// Stops the microphone; the run's results stay until the next start or leaving the page.
 function dbStop() {
   if (!db) return;
   clearInterval(db.timer);
@@ -1279,8 +1292,14 @@ function dbStop() {
   if (db.ctx) db.ctx.close().catch(() => {});
   db = null;
   $("db-go").textContent = "Start Meter";
+  if (dbLast) { dbDraw(); dbNote("To match another meter, adjust until the average is the same as its average (LAeq in the NIOSH app). This phone remembers it."); }
+  else dbClear();
+}
+function dbClear() {
+  dbLast = null;
   $("db-now").textContent = "– dB";
   $("db-more").textContent = "";
+  $("db-run").hidden = true;
   $("db-bar").style.width = 0;
   $("db-adjust").hidden = true;
   dbNote("");
