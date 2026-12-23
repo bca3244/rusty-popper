@@ -47,6 +47,11 @@ impl Ini {
         self.sections.get(&section.to_ascii_uppercase()).into_iter().flatten().filter(|(_, v)| !v.is_empty()).map(|(k, _)| k.as_str())
     }
 
+    /// Whether nothing in it has a value.
+    pub fn is_empty(&self) -> bool {
+        self.sections.values().flatten().all(|(_, v)| v.is_empty())
+    }
+
     fn num(&self, section: &str, key: &str) -> Option<f64> {
         self.get(section, key)?.parse().ok()
     }

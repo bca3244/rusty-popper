@@ -2,6 +2,12 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.41] - 2026-12-23
+
+### Added
+- **Phone remote → Playfield Size & Position:** tapping the table's name lists the VPX tables on the wheel. With no table running, picking one turns the cabinet's wheel to it, ready for *Start Table*. During a game, *Exit & Start* (tap twice) closes the running table and starts the one you picked.
+- **Phone remote → Playfield Size & Position** now works for tables that have no saved cabinet view, without going through F12 first. A table that still has VPX's older kind of view gets *Start with a Standard View* (or *Restart with a Standard View*): for one run it starts with an ordinary cabinet view, and *Apply* keeps that for good. Without an Apply, the table's own view comes back when it closes. *Undo Last Apply* brings it back later too.
+
 ## [0.4.40] - 2026-12-23
 
 ### Added

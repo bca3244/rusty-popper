@@ -212,6 +212,8 @@ impl App {
         if self.playing.is_some() {
             return;
         }
+        // The phone's Restart Table is over, whichever table starts.
+        self.restart_table = None;
         let item = &self.lib.items[index];
         let Kind::Game { game, emu } = &item.kind else { return };
         // RP_NO_LAUNCH=1: log instead of starting a table (for automated tests).
@@ -466,15 +468,21 @@ impl App {
 
     /// The phone remote's Restart Table (Playfield Size & Position): closes the running
     /// table as Exit does, and starts it again once the menu is back. With
-    /// `smaller` it starts 10% smaller, for that run only.
-    pub(crate) fn restart_table_from_remote(&mut self, smaller: bool) -> Result<(), String> {
+    /// `smaller` it starts 10% smaller, for that run only. `other` names
+    /// another table to start instead (the page's picker).
+    pub(crate) fn restart_table_from_remote(&mut self, other: Option<&str>, smaller: bool) -> Result<(), String> {
         if self.pending_power.is_some() || self.exit_after_game {
             return Err("The cabinet is closing".into());
         }
         if self.aside.is_some() {
             return Err("A table is running".into());
         }
-        let id = self.playing.as_ref().and_then(|p| self.lib.items[p.index].game_id()).ok_or("No game is running")?;
+        let playing = self.playing.as_ref().ok_or("No game is running")?;
+        let id = match other {
+            None => self.lib.items[playing.index].game_id(),
+            Some(table) => self.view.iter().map(|&i| &self.lib.items[i]).find(|it| it.table.as_ref().is_some_and(|t| crate::tableopts::number(&t.path) == table)).and_then(|it| it.game_id()),
+        };
+        let id = id.ok_or("That table isn't on the cabinet's wheel now")?;
         if smaller && self.fit_table(id).is_none() {
             return Err("Only VPX 10.8 and 10.9 tables can be fitted".into());
         }
@@ -550,7 +558,8 @@ impl App {
     fn start_smaller(&mut self, index: usize) -> Result<(), String> {
         let backups = crate::exe_dir().join("backups");
         let table = self.lib.items[index].table.clone().ok_or("Only VPX 10.8 and 10.9 tables can be fitted")?;
-        crate::fit::start_trial(&backups, &table).inspect_err(|why| log::warn!("Playfield Size & Position: {}: {why}", table.path.display()))?;
+        let target = crate::fit::Target { title: self.lib.items[index].title.clone(), main_ini: table.main_ini(), table };
+        crate::fit::start_trial(&backups, &target).inspect_err(|why| log::warn!("Playfield Size & Position: {}: {why}", target.table.path.display()))?;
         self.start_game(index);
         if self.playing.is_none() {
             crate::fit::end_trial(&backups);
@@ -568,6 +577,15 @@ impl App {
         } else if self.playing.is_none() && self.reload.is_none() && self.aside.is_none() {
             self.restart_table = None;
             let Some(index) = self.lib.items.iter().position(|it| it.game_id() == Some(id)) else { return };
+            // Another table than the one that closed: the wheel goes to it.
+            if let Some(pos) = self.view.iter().position(|&i| i == index) {
+                if let Some(g) = self.gfx.as_mut() {
+                    let steps = library::shortest_steps(g.wheel.selected(), pos, self.view.len());
+                    if steps != 0 {
+                        g.wheel.step(steps);
+                    }
+                }
+            }
             if !smaller {
                 self.start_game(index);
             } else if let Err(why) = self.start_smaller(index) {
