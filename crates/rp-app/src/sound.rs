@@ -26,6 +26,12 @@ pub struct Info {
 
 /// The volumes that count for the table, given its own settings.
 fn volumes(target: &Target, own: &Ini) -> Result<Vec<TableOption>, String> {
+    // A table without an .ini uses its folder's, and that one is VPX's own
+    // when the table sits beside a portable VPX in a folder of that name.
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    if target.main_ini.as_deref().and_then(real).is_some_and(|main| real(&target.table.ini()) == Some(main)) {
+        return Err("This table is in VPX's own folder and has no settings file yet, so its volumes would change every table's. In the table, press F12 and save its settings once first".into());
+    }
     let main = match &target.main_ini {
         Some(p) => ini_at(p)?,
         None => Ini::default(),
@@ -112,6 +118,27 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&ini).unwrap(), before);
         assert!(undo(&backups, &t.table, false).is_err());
         assert_eq!(std::fs::read(root.join("main.ini")).unwrap(), main, "VPX's own settings stay");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn vpx_own_settings_are_never_the_tables() {
+        let (t, root) = target("own", Format::V10_9);
+        // Tables beside a portable VPX, in a folder named as its .ini is.
+        let folder = root.join("VPinballX");
+        std::fs::create_dir_all(&folder).unwrap();
+        let main = folder.join("VPinballX.ini");
+        std::fs::write(&main, "[Player]\nMusicVolume = 80\n").unwrap();
+        let t = Target { table: TableFile { path: folder.join("T.vpx"), ..t.table.clone() }, main_ini: Some(main.clone()), ..t };
+        let backups = root.join("backups");
+        assert!(info(&backups, &t).is_err());
+        assert!(save(&backups, &t, &[("MusicVolume".into(), 45.0)], false).is_err());
+        assert_eq!(std::fs::read_to_string(&main).unwrap(), "[Player]\nMusicVolume = 80\n");
+        // With its own file, it's a table like any other.
+        std::fs::write(folder.join("T.ini"), "").unwrap();
+        save(&backups, &t, &[("MusicVolume".into(), 45.0)], false).unwrap();
+        assert_eq!(shown(&t)[0], "MusicVolume=45");
+        assert_eq!(std::fs::read_to_string(&main).unwrap(), "[Player]\nMusicVolume = 80\n");
         let _ = std::fs::remove_dir_all(root);
     }
 
