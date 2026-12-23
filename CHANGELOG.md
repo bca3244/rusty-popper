@@ -2,6 +2,12 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.45] - 2026-12-23
+
+### Changed
+- **Phone remote → Cabinet Buttons** are now pictures of what they are: flippers, magnets for the magna-saves, and a round *Start* button, with arrows and a short caption for what each does on the wheel. In a game, the *Table Buttons*' flippers and *Start* are pictures too, and a flipper swings up while you hold it.
+- **Phone remote → Live Screens:** those buttons now sit see-through over the edges of the Playfield picture, about where the cabinet has them, instead of in a section below it, so the page is shorter. In a game, *Launch Ball*, *Coin*, *Pause* and *Exit Table* stay below the picture. If the picture isn't upright, all the buttons sit below it.
+
 ## [0.4.44] - 2026-12-23
 
 ### Changed
