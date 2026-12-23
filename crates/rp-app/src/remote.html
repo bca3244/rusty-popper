@@ -97,7 +97,7 @@
   .nudge { display: flex; align-items: center; gap: 8px; min-height: 48px; }
   .nudge button { width: 44px; min-height: 40px; margin: 0; padding: 0; flex: none; }
   .nudge output { min-width: 3.6em; text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
-  #fit-edit[hidden], #fit-restart[hidden], #fit-start[hidden], #fit-small[hidden], #fit-switch[hidden], #fit-pick[hidden], #fit-title[hidden], #fit-undo[hidden] { display: none; }
+  #fit-edit[hidden], #fit-restart[hidden], #fit-start[hidden], #fit-small[hidden], #fit-switch[hidden], #fit-exit[hidden], #fit-pick[hidden], #fit-title[hidden], #fit-undo[hidden] { display: none; }
   /* Something was saved for the running table that only a restart shows. */
   .due { margin: 12px 0 6px; padding: 10px 12px; border-radius: 10px; background: rgba(208,138,78,.14); border: 1px solid rgba(208,138,78,.45); color: var(--copper); font-size: 14px; text-align: center; }
   .due[hidden] { display: none; }
@@ -292,6 +292,7 @@
       <button id="fit-restart" class="power" hidden>Restart Table</button>
       <button id="fit-small" class="power" hidden></button>
       <button id="fit-undo" hidden>Undo Last Apply</button>
+      <button id="fit-exit" class="power" hidden>Exit Table</button>
     </div>
   </section>
   <section id="opts" hidden>
@@ -425,7 +426,9 @@ function show(s) {
   }
   document.querySelector('[data-cmd="exit"]').disabled = s.state === "launching" || s.state === "playing" || s.state === "exiting";
   // While a game is up: its Table Buttons. After a VPX 10.9 table failed: why.
-  $("table-buttons").hidden = s.state !== "playing";
+  // Exit stays while it closes: again ends one that hangs.
+  $("table-buttons").hidden = s.state !== "playing" && s.state !== "exiting";
+  for (const b of $("table-buttons").querySelectorAll('button:not([data-press="exit"])')) b.disabled = s.state === "exiting";
   // On the wheel: the cabinet's Start and flipper buttons.
   $("menu-buttons").hidden = s.state !== "menu";
   $("table-pages").hidden = !s.opts;
@@ -833,10 +836,12 @@ function fitButtons() {
   $("fit-title").textContent = fitTable || "No VPX table selected";
   $("fit-help").textContent = fitProblem ? fitProblem : fitId ? "Drag each line, or use the slider under it, to where the screen should end. The dark part is cut off. Apply saves it, and the table shows it after a restart." + (fitStandard ? " The lines start where the whole table just fits. If you don't Apply, the table's own view comes back when it closes." : fitTrial ? " The lines start where your saved view ends. If you don't Apply, that view comes back when the table closes." : "")
     : !fitTable ? (picking ? "Pick a table." : "Pick a VPX 10.8 or 10.9 table on the wheel.")
-    : fitOld && (up || fitState === "menu") ? "This table still has VPX's older kind of view, which can't be adjusted here. " + (up ? "Restart" : "Start") + " it with a standard cabinet view, then set its size and position. That's for one run only: if you don't Apply, the table's own view comes back when it closes." : up ? "Getting a picture of the table…" : fitState === "menu" ? "Start this table to see it here and set its size and position. If it already runs past the screen's edges, start it 10% smaller to see what's beyond them. That's for one run only." : "Wait for the table to load.";
+    : fitOld && (up || fitState === "menu") ? "This table still has VPX's older kind of view, which can't be adjusted here. " + (up ? "Restart" : "Start") + " it with a standard cabinet view, then set its size and position. That's for one run only: if you don't Apply, the table's own view comes back when it closes." : up ? "Getting a picture of the table…" : fitState === "menu" ? "Start this table to see it here and set its size and position. If it already runs past the screen's edges, start it 10% smaller to see what's beyond them. That's for one run only." : fitState === "exiting" ? "The table is closing…" : "Wait for the table to load.";
   $("fit-apply").disabled = fitBusy;
   $("fit-undo").disabled = fitBusy;
   $("fit-restart").hidden = !up || !fitTable;
+  // Still there while the table closes: again ends one that hangs.
+  $("fit-exit").hidden = !up && fitState !== "exiting";
   $("fit-start").hidden = fitState !== "menu" || !fitTable;
   // What's past the screen's edges can't be marked: a smaller run shows it.
   $("fit-small").hidden = !fitTable || fitTrial || !(up || fitState === "menu");
@@ -1001,18 +1006,18 @@ async function fitStart(b, smaller) {
   poll1();
 }
 $("fit-start").addEventListener("click", () => fitStart($("fit-start"), false));
-// Restarting ends the game being played, so it takes a second tap.
+// Restarting or exiting ends the game being played, so it takes a second tap.
 let fitArmedBtn = null;
 const smallLabel = () => fitOld ? (fitState === "menu" ? "Start" : "Restart") + " with a Standard View" : fitState === "menu" ? "Start 10% Smaller" : "Shrink 10% & Restart";
 const switchLabel = () => "Exit & Start " + ($("fit-pick").selectedOptions[0] || {}).textContent;
-const fitLabel = (b) => b.id === "fit-small" ? smallLabel() : b.id === "fit-switch" ? switchLabel() : "Restart Table";
+const fitLabel = (b) => b.id === "fit-small" ? smallLabel() : b.id === "fit-switch" ? switchLabel() : b.id === "fit-exit" ? "Exit Table" : "Restart Table";
 function fitDisarm() {
   clearTimeout(fitArmed);
   fitArmed = 0;
   if (fitArmedBtn) { fitArmedBtn.classList.remove("armed"); fitArmedBtn.textContent = fitLabel(fitArmedBtn); }
   fitArmedBtn = null;
 }
-for (const b of [$("fit-restart"), $("fit-small"), $("fit-switch")]) b.addEventListener("click", async () => {
+for (const b of [$("fit-restart"), $("fit-small"), $("fit-switch"), $("fit-exit")]) b.addEventListener("click", async () => {
   if (fitState === "menu") { fitStart(b, true); return; }
   if (fitArmedBtn !== b) {
     fitDisarm();
@@ -1023,10 +1028,10 @@ for (const b of [$("fit-restart"), $("fit-small"), $("fit-switch")]) b.addEventL
     return;
   }
   fitDisarm();
-  const other = b.id === "fit-switch";
+  const other = b.id === "fit-switch", exit = b.id === "fit-exit";
   try {
-    const r = await fitAsk("/api/fit/restart", other ? "table=" + $("fit-pick").value : b.id === "fit-small" ? "smaller=1" : "", true);
-    say(r.ok ? "The table is closing, then " + (other ? "the other one" : "it") + " starts" + (other ? "" : " again") + ". Its picture shows up here by itself." : await r.text(), !r.ok);
+    const r = await (exit ? fitAsk("/api/press", "button=exit", true) : fitAsk("/api/fit/restart", other ? "table=" + $("fit-pick").value : b.id === "fit-small" ? "smaller=1" : "", true));
+    say(r.ok ? exit ? "The table is closing. Then you can pick another here." : "The table is closing, then " + (other ? "the other one" : "it") + " starts" + (other ? "" : " again") + ". Its picture shows up here by itself." : await r.text(), !r.ok);
     mark(b, r.ok);
   } catch (e) { say("Couldn't reach the cabinet.", true); mark(b, false); }
 });
