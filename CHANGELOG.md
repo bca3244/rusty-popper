@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.46] - 2026-12-23
+
+### Fixed
+- **Phone remote:** playlists, *VPX 10.9* and *Go Back* now show their own wheel image, instead of the last game's. An entry without a wheel image shows only its name.
+
 ## [0.4.45] - 2026-12-23
 
 ### Changed
