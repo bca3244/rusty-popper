@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.43] - 2026-12-23
+
+### Fixed
+- **Phone remote → Live Screens and Playfield Size & Position:** pictures of a screen that runs in Windows HDR are no longer too bright and washed out. They now have the same colors and brightness as your recorded media. Screens that aren't in HDR look as before.
+
 ## [0.4.42] - 2026-12-23
 
 ### Added
