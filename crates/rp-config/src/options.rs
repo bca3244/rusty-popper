@@ -27,7 +27,7 @@ pub const OPTION_SECTION: &str = "TableOption";
 /// Whose rules a table's options follow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Format {
-    /// VPX 10.8: options go by their plain names, and each is saved as the
+    /// VPX 10.8.0: options go by their plain names, and each is saved as the
     /// script's own number ("1.000000").
     V10_8,
     /// VPX 10.9: names with `_` for all but letters and digits, whole numbers
@@ -76,7 +76,11 @@ impl TableOption {
             // else counts as 0 (C's `atof`).
             let n = s.replacen(',', ".", 1).parse::<f64>().ok().filter(|n| n.is_finite()).unwrap_or(0.0);
             return match self.kind {
-                Kind::Toggle => f64::from((n - self.off_on.1).abs() < (n - self.off_on.0).abs()),
+                Kind::Toggle => {
+                    let (off, on) = self.off_on;
+                    // Halfway goes to the higher one.
+                    f64::from(if on > off { n - off >= on - n } else { n - on < off - n })
+                }
                 _ => self.stepped(n),
             };
         }
@@ -139,8 +143,8 @@ pub struct Options {
 }
 
 /// The table's options, from the script VPX would run.
-pub fn table_options(table: &Path, format: Format) -> Result<Options> {
-    let bytes = match script_file(table, format) {
+pub fn table_options(table: &Path, format: Format, vpx_scripts: Option<&Path>) -> Result<Options> {
+    let bytes = match script_file(table, format, vpx_scripts) {
         Some(p) => std::fs::read(&p).with_context(|| format!("reading {}", p.display()))?,
         None => embedded_script(table)?,
     };
@@ -148,12 +152,13 @@ pub fn table_options(table: &Path, format: Format) -> Result<Options> {
 }
 
 /// The script file that takes the place of the table's own, if there is one:
-/// named after the table, else after its folder (10.8 knows only the one beside the table).
-pub fn script_file(table: &Path, format: Format) -> Option<PathBuf> {
+/// named after the table, else after its folder. VPX 10.8 looks beside the table, then in its own scripts
+/// folder (`vpx_scripts`).
+pub fn script_file(table: &Path, format: Format, vpx_scripts: Option<&Path>) -> Option<PathBuf> {
     let dir = table.parent()?;
     let own = format!("{}.vbs", table_stem(table));
     if format == Format::V10_8 {
-        return Some(dir.join(own)).filter(|p| p.is_file());
+        return [Some(dir), vpx_scripts].into_iter().flatten().map(|d| d.join(&own)).find(|p| p.is_file());
     }
     let mut tries: Vec<PathBuf> = ["", "user", "scripts"].iter().map(|sub| dir.join(sub).join(&own)).collect();
     if let Some(folder) = dir.file_name() {
@@ -752,7 +757,8 @@ fn option(args: &[Option<Value>], format: Format) -> std::result::Result<TableOp
                 return Ok(TableOption { off_on: (off, on), ..made(Kind::Toggle, 0.0, 1.0, 1.0, f64::from(default == on)) });
             }
         }
-        return Ok(made(Kind::Choice(choices), min, max, 1.0, default.trunc()));
+        let default = if format == Format::V10_8 { min + (default - min).round() } else { default.trunc() };
+        return Ok(made(Kind::Choice(choices), min, max, 1.0, default));
     }
     let whole = match format {
         Format::V10_8 => step == 1.0 && [min, max, default].iter().all(|n| n.fract() == 0.0),
@@ -894,6 +900,8 @@ End Sub
         let o = parse("x = T.Option(\"Cab - 5% (a)\",1,2,1,2,0,Array(\"Off\",\"On\")) : x = T.Option(\"a=b\",0,1,1,0,0) : x = T.Option(\"\u{e9}\",0,1,1,0,0)", V10_8);
         assert_eq!((o.list.len(), o.unread, o.list[0].key.as_str(), o.list[0].default), (1, 2, "Cab - 5% (a)", 1.0));
         assert_eq!((o.list[0].text(0.0).as_deref(), o.list[0].value(Some("2.000000"))), (Some("1.000000"), 1.0));
+        let o = parse("x = T.Option(\"a\",1,2,1,1.5,0,Array(\"Low\",\"High\"))", V10_8);
+        assert_eq!(o.list[0].default, 2.0);
         // Steps of 1 from a part number stay as they are.
         assert_eq!(parse("x = T.Option(\"a\",0.5,3.5,1,1.5,0)", V10_8).list[0].text(2.5).as_deref(), Some("2.500000"));
     }
@@ -937,15 +945,17 @@ End Sub
         std::io::Write::write_all(&mut file.create_stream("/GameStg/GameData").unwrap(), &data).unwrap();
         file.flush().unwrap();
         drop(file);
-        let first_in = |format| table_options(&table, format).unwrap().list[0].label.clone();
+        let first_in = |format| table_options(&table, format, None).unwrap().list[0].label.clone();
         let first = || first_in(V10_9);
         assert_eq!(first(), "Inside");
         for (file, name) in [("My Folder.vbs", "Folder"), ("scripts/T v1.2.vbs", "Scripts"), ("T v1.2.vbs", "Beside")] {
             std::fs::write(root.join(file), format!("x = T.Option(\"{name}\",0,1,1,0,0)")).unwrap();
             assert_eq!(first(), name);
-            // VPX 10.8 only looks beside the table.
+            // VPX 10.8 looks beside the table, then in its own folder.
             assert_eq!(first_in(V10_8), if name == "Beside" { name } else { "Inside" });
         }
+        std::fs::remove_file(root.join("T v1.2.vbs")).unwrap();
+        assert_eq!(table_options(&table, V10_8, Some(&root.join("scripts"))).unwrap().list[0].label, "Scripts");
         let _ = std::fs::remove_dir_all(root.parent().unwrap());
     }
 }

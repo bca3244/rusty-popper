@@ -26,6 +26,8 @@ use std::time::SystemTime;
 pub struct TableFile {
     pub path: PathBuf,
     pub format: Format,
+    /// VPX 10.8's own scripts folder, where a script for the table may be.
+    pub scripts: Option<PathBuf>,
 }
 
 impl TableFile {
@@ -52,14 +54,14 @@ type Source = (PathBuf, Option<SystemTime>, u64);
 impl Cache {
     pub fn read(&self, table: &TableFile) -> Result<Arc<Options>, String> {
         let known = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let TableFile { path, format } = table;
-        let script = script_file(path, *format).unwrap_or_else(|| path.clone());
+        let TableFile { path, format, scripts } = table;
+        let script = script_file(path, *format, scripts.as_deref()).unwrap_or_else(|| path.clone());
         let meta = std::fs::metadata(&script).map_err(|e| format!("Couldn't read the table: {e}"))?;
         let source = (script, meta.modified().ok(), meta.len());
         if let Some((_, o)) = known().get(table).filter(|(s, _)| *s == source) {
             return Ok(o.clone());
         }
-        let options = Arc::new(table_options(path, *format).map_err(|e| {
+        let options = Arc::new(table_options(path, *format, scripts.as_deref()).map_err(|e| {
             log::warn!("Table Options: {}: {e:#}", path.display());
             e.to_string()
         })?);
@@ -144,8 +146,9 @@ pub struct Stop {
 pub fn step_order(stops: &[Stop], at: usize, next: bool) -> Vec<&TableFile> {
     // (Nor another entry of that same table. Of one listed twice, only the
     // first counts: that's where the wheel goes for it.)
-    let here = stops.iter().find(|s| s.at == at).map(|s| &s.table);
-    let (after, before): (Vec<&Stop>, Vec<&Stop>) = stops.iter().enumerate().filter(|(n, s)| s.at != at && Some(&s.table) != here && !stops[..*n].iter().any(|o| o.table == s.table)).map(|(_, s)| s).partition(|s| s.at > at);
+    let ids: Vec<String> = stops.iter().map(|s| number(&s.table.path)).collect();
+    let here = stops.iter().position(|s| s.at == at).map(|n| &ids[n]);
+    let (after, before): (Vec<&Stop>, Vec<&Stop>) = stops.iter().enumerate().filter(|(n, s)| s.at != at && Some(&ids[*n]) != here && !ids[..*n].contains(&ids[*n])).map(|(_, s)| s).partition(|s| s.at > at);
     let order: Vec<&TableFile> = after.into_iter().chain(before).map(|s| &s.table).collect();
     if next { order } else { order.into_iter().rev().collect() }
 }
@@ -345,11 +348,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("T.vbs"), SCRIPT).unwrap();
-        (TableFile { path: root.join("T.vpx"), format }, root.join("T.ini"), root.join("backups"))
+        (TableFile { path: root.join("T.vpx"), format, scripts: None }, root.join("T.ini"), root.join("backups"))
     }
 
     fn file(path: &str) -> TableFile {
-        TableFile { path: path.into(), format: Format::V10_9 }
+        TableFile { path: path.into(), format: Format::V10_9, scripts: None }
     }
 
     fn set(options: &[(&str, f64)]) -> Vec<(String, f64)> {
@@ -367,6 +370,10 @@ mod tests {
         // A table listed twice doesn't send Next round in circles.
         let twice = [(3, "a"), (5, "b"), (9, "c"), (10, "a"), (12, "d")].map(|(at, t)| Stop { at, title: String::new(), table: file(t) });
         assert_eq!(step_order(&twice, 9, true), ["d", "a", "b"].map(file).each_ref());
+        // Nor one both versions run.
+        let mut both = twice.clone();
+        both[3].table = TableFile { path: "A".into(), format: Format::V10_8, scripts: None };
+        assert_eq!(step_order(&both, 9, true), ["d", "a", "b"].map(file).each_ref());
         assert_eq!(step_order(&twice, 3, true), ["b", "c", "d"].map(file).each_ref());
     }
 

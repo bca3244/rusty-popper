@@ -5,7 +5,7 @@ All notable changes to Rusty Popper. Versions follow the GitHub [releases](https
 ## [0.4.38] - 2026-12-23
 
 ### Added
-- **Phone remote → Table Options** now works for the **VPX 10.8** tables Popper runs (and for 10.9 tables run through Popper): the same page, with *Previous*, *Next*, *Save*, *Undo* and *Restart Table*. Each version saves its options in its own way, so Rusty Popper looks at which VPX program Popper starts for the table. A table for an older VPX, or one it can't tell, doesn't get the button.
+- **Phone remote → Table Options** now works for the **VPX 10.8.0** tables Popper runs (and for 10.9 tables run through Popper): the same page, with *Previous*, *Next*, *Save*, *Undo* and *Restart Table*. Each version saves its options in its own way, so Rusty Popper looks at which VPX program Popper starts for the table. A table for an older VPX or a 10.8.1 test build, or one it can't tell, doesn't get the button.
 
 ## [0.4.37] - 2026-12-22
 

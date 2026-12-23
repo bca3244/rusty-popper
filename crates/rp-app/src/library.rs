@@ -102,13 +102,15 @@ fn vpx_game_id(path: &Path) -> i64 {
 }
 
 /// The table file of a Popper game that VPX 10.8 or 10.9 runs. Which one it
-/// is, the exe says (`version` reads it).
+/// is, the exe says (`version` reads it). VPX 10.8.1's test builds changed how
+/// options are saved from one to the next, so those are left out.
 fn popper_table(emu: &Emulator, game: &Game, version: &mut dyn FnMut(&Path) -> Option<String>) -> Option<TableFile> {
     if !crate::fit::supported(game.file_name.as_ref()) {
         return None;
     }
-    let mut formats = vpx_exes(emu, game.alt_exe.as_deref()).into_iter().filter_map(|exe| version(&exe)).map(|v| match v.split('.').collect::<Vec<_>>()[..] {
-        ["10", "8", ..] => Some(Format::V10_8),
+    let exes = vpx_exes(emu, game.alt_exe.as_deref());
+    let mut formats = exes.iter().filter_map(|exe| version(exe)).map(|v| match v.split('.').collect::<Vec<_>>()[..] {
+        ["10", "8", "0", ..] => Some(Format::V10_8),
         ["10", "9", ..] => Some(Format::V10_9),
         _ => None,
     });
@@ -118,7 +120,8 @@ fn popper_table(emu: &Emulator, game: &Game, version: &mut dyn FnMut(&Path) -> O
         return None;
     }
     let path = emu.games_dir.as_ref().map_or_else(|| PathBuf::from(&game.file_name), |d| d.join(&game.file_name));
-    Some(TableFile { path, format })
+    let scripts = exes[0].parent().filter(|_| format == Format::V10_8).map(|d| d.join("scripts"));
+    Some(TableFile { path, format, scripts })
 }
 
 /// The VPX programs an emulator's launch script names: the game's own
@@ -133,7 +136,7 @@ fn vpx_exes(emu: &Emulator, alt_exe: Option<&str>) -> Vec<PathBuf> {
         return if is_vpx(file) { vec![root.join(&name)] } else { Vec::new() };
     }
     let mut out: Vec<PathBuf> = Vec::new();
-    for line in script.lines().map(str::trim).filter(|l| !l.starts_with("rem ") && !l.starts_with("::")) {
+    for line in script.lines().map(str::trim).filter(|l| l.trim_start_matches('@').split_whitespace().next() != Some("rem") && !l.starts_with("::")) {
         for (end, _) in line.match_indices(".exe") {
             // From the quote (or the like) before it, or the space if there's none.
             let before = &line[..end];
@@ -496,7 +499,7 @@ impl Library {
                     rating: t.rating,
                 };
                 items.push(Item {
-                    table: crate::fit::supported(&t.path).then(|| TableFile { path: t.path.clone(), format: Format::V10_9 }),
+                    table: crate::fit::supported(&t.path).then(|| TableFile { path: t.path.clone(), format: Format::V10_9, scripts: None }),
                     title: t.title,
                     wheel_png: media.find(&["Wheel"], VPX_WHEEL_EXTS),
                     media_name: name,
@@ -765,7 +768,7 @@ mod tests {
     #[test]
     fn the_exe_popper_starts_says_which_vpx_a_table_is_for() {
         // Popper's own script for VPX, as a cabinet has it.
-        let script = "@echo off\r\nSTART \"\" \"[STARTDIR]Launch\\VPXSTARTER.exe\" 30 10 60 \"Visual Pinball Player\" 2\r\ncd /d \"[DIREMU]\"\r\nrem was VPinballX107.exe\r\nSET VPXEXE=VPinballX64.exe\r\nif NOT \"[ALTEXE]\"==\"\" (SET VPXEXE=[ALTEXE] )\r\nSTART /min \"\" %VPXEXE% -minimized -play \"[GAMEFULLNAME]\"";
+        let script = "@echo off\r\nSTART \"\" \"[STARTDIR]Launch\\VPXSTARTER.exe\" 30 10 60 \"Visual Pinball Player\" 2\r\ncd /d \"[DIREMU]\"\r\n@REM\twas VPinballX107.exe\r\nSET VPXEXE=VPinballX64.exe\r\nif NOT \"[ALTEXE]\"==\"\" (SET VPXEXE=[ALTEXE] )\r\nSTART /min \"\" %VPXEXE% -minimized -play \"[GAMEFULLNAME]\"";
         let emu = |script: &str| Emulator {
             id: 1,
             name: "VPX".into(),
@@ -801,11 +804,11 @@ mod tests {
             tags: Vec::new(),
             rating: 0,
         };
-        let table = |script: &str, file: &str, version: &str| popper_table(&emu(script), &game(file), &mut |exe| if exe.ends_with("vpinballx_gl.exe") { Some("10.8.1.1".into()) } else { Some(version.to_string()).filter(|v| !v.is_empty()) });
-        assert_eq!(table(script, "A.vpx", "10.8.0.2058"), Some(TableFile { path: Path::new("tables").join("A.vpx"), format: Format::V10_8 }));
+        let table = |script: &str, file: &str, version: &str| popper_table(&emu(script), &game(file), &mut |exe| if exe.ends_with("vpinballx_gl.exe") { Some("10.8.0.1".into()) } else { Some(version.to_string()).filter(|v| !v.is_empty()) });
+        assert_eq!(table(script, "A.vpx", "10.8.0.2058"), Some(TableFile { path: Path::new("tables").join("A.vpx"), format: Format::V10_8, scripts: Some(Path::new("vpx").join("scripts")) }));
         assert_eq!(table(script, "A.vpx", "10.9.0.7447").map(|t| t.format), Some(Format::V10_9));
         // Older, unknown, not a .vpx, or a script with two versions to pick from.
-        assert!(table(script, "A.vpx", "10.7.4.0").is_none() && table(script, "A.vpx", "").is_none() && table(script, "A.vpt", "10.8.0.1").is_none());
+        assert!(table(script, "A.vpx", "10.7.4.0").is_none() && table(script, "A.vpx", "10.8.1.5436").is_none() && table(script, "A.vpx", "").is_none() && table(script, "A.vpt", "10.8.0.1").is_none());
         let both = "if x (vpinballx.exe) else (vpinballx_gl.exe)";
         assert!(table(both, "A.vpx", "10.9.0.1").is_none() && table(both, "A.vpx", "10.8.0.1").is_some());
     }

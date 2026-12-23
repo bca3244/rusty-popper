@@ -417,7 +417,7 @@ mod tests {
     use super::*;
 
     fn file(path: PathBuf) -> TableFile {
-        TableFile { path, format: rp_config::options::Format::V10_9 }
+        TableFile { path, format: rp_config::options::Format::V10_9, scripts: None }
     }
 
     const INI: &str = "[Player]\r\nVolume = 5\r\n[TableOverride]\r\nViewCabScaleX = 1.069539\r\nViewCabScaleY = 1.069539\r\nViewCabVOfs = 0.004402\r\n";
