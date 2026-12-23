@@ -2,6 +2,12 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.53] - 2026-12-23
+
+### Changed
+- **Phone remote:** the table buttons on the main page are now in the order *Table Options*, *Table Sound & Volume*, *Playfield Size & Position*, so the first two stay put when a table's playfield can't be adjusted.
+- **Phone remote:** *Restart Cabinet* and *Shut Down Cabinet* now sit side by side, which makes the page shorter. Both still need a second tap.
+
 ## [0.4.52] - 2026-12-23
 
 ### Changed

@@ -73,6 +73,9 @@
   #actions .set button { margin: 0; }
   #actions .set { display: grid; gap: 10px; }
   #actions .set + .set { margin-top: 26px; }
+  /* Side by side; "Tap Again to …" fits on two lines without growing. */
+  #actions .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  #actions .pair button { padding: 4px 6px; font-size: .94em; line-height: 1.25; }
   #actions .set[hidden], #actions button[hidden] { display: none; }
   /* A pinball program's row on the CPU card: name, share, Kill. */
   .meter.prog { grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; }
@@ -414,14 +417,16 @@
       <button id="open-settings" hidden>Rusty Popper Settings</button>
     </div>
     <div class="set" id="table-pages" hidden>
-      <button id="open-fit">Playfield Size &amp; Position</button>
-      <button id="open-sound">Table Sound &amp; Volume</button>
       <button id="open-opts">Table Options</button>
+      <button id="open-sound">Table Sound &amp; Volume</button>
+      <button id="open-fit">Playfield Size &amp; Position</button>
     </div>
     <div class="set">
       <button data-cmd="exit">Exit Rusty Popper</button>
-      <button data-cmd="restart" class="power">Restart Cabinet</button>
-      <button data-cmd="shutdown" class="power">Shut Down Cabinet</button>
+      <div class="pair">
+        <button data-cmd="restart" class="power">Restart Cabinet</button>
+        <button data-cmd="shutdown" class="power">Shut Down Cabinet</button>
+      </div>
     </div>
   </section>
   <div id="msg"></div>
@@ -1802,7 +1807,7 @@ for (const b of document.querySelectorAll("button[data-cmd]")) {
       disarm();
       armed = b;
       b.classList.add("armed");
-      b.textContent = "Tap Again to " + names[b.dataset.cmd];
+      b.textContent = "Tap Again to " + names[b.dataset.cmd].replace(" Cabinet", "");
       armTimer = setTimeout(disarm, 4000);
       return;
     }
