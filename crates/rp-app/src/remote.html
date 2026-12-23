@@ -1229,6 +1229,7 @@ async function dbStart() {
     if (db !== me) { stream.getTracks().forEach((t) => t.stop()); return; }
     me.stream = stream;
     await me.ctx.resume();
+    if (db !== me) return;
     let node = me.ctx.createMediaStreamSource(stream);
     for (const [b, a] of dbPoles(me.ctx.sampleRate)) { const f = me.ctx.createIIRFilter(b, a); node.connect(f); node = f; }
     const scope = me.ctx.createAnalyser();
