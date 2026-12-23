@@ -730,7 +730,7 @@ async function showLive(l, gen) {
 // the screen's edges. Marks are percentages down the picture; a little past
 // its ends is allowed (dark: the picture can't show what's there).
 const FIT_SPAN = 28.125; // percent of a 9:16 picture's length each end shows (half a square)
-let fitTable = "", fitState = "", fitId = 0, fitRun = 0, fitProblem = "", fitTimer = 0, fitGen = 0, fitHeld = null, fitTrial = false, fitStretch = 100, fitUrl = "", fitArmed = 0, fitBusy = false;
+let fitTable = "", fitState = "", fitId = 0, fitRun = 0, fitProblem = "", fitTimer = 0, fitGen = 0, fitHeld = null, fitTrial = false, fitStretch = 100, fitShown = 100, fitUrl = "", fitArmed = 0, fitBusy = false;
 const fitAsk = (path, args, post) => fetch(path + q + (q ? "&" : "?") + args, { method: post ? "POST" : "GET", cache: "no-store", headers: { "X-Rusty-Popper": "1" }, signal: within(20000) });
 function showFit(s) {
   $("open-fit").hidden = !s.fit;
@@ -770,6 +770,9 @@ function fitDraw() {
   $("end-top").querySelector(".cut").style.height = pct(top - $("fit-top").min);
   $("end-bottom").querySelector("img").style.bottom = pct($("fit-bottom").max - 100);
   $("end-bottom").querySelector(".cut").style.height = pct($("fit-bottom").max - bottom);
+  // The picture was taken with the stretch the run started with: it's drawn
+  // with the one now set.
+  for (const img of document.querySelectorAll(".end img")) img.style.transform = "scaleX(" + fitStretch / fitShown + ")";
   const out = (id, text) => { document.querySelector('[data-for="' + id + '"] output').textContent = text; };
   out("fit-top", top.toFixed(1) + "%");
   out("fit-bottom", (100 - bottom).toFixed(1) + "%");
@@ -800,7 +803,7 @@ async function fitShow(info, gen) {
       fitRun = info.run;
       $("fit-top").value = info.top;
       $("fit-bottom").value = info.bottom;
-      $("fit-stretch").value = fitStretch = info.stretch;
+      $("fit-stretch").value = fitStretch = fitShown = info.stretch;
     }
     $("fit-edit").hidden = false;
     fitDraw();

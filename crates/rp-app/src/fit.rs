@@ -221,7 +221,10 @@ impl Shot {
         }
         log::info!("Fit Table Edges: {}: scale {} x {}, vertical offset {} (was {:.6} x {:.6}, {:.6})", path.display(), values[0], values[1], values[2], self.own.scale_x, self.own.scale_y, self.own.vofs);
         Ok(Change {
-            message: format!("Saved: scale {:.3} (was {:.3}), offset {:.2} (was {:.2}). Restart the table to see it.", v.scale_y, self.own.scale_y, v.vofs, self.own.vofs),
+            message: format!(
+                "Saved: width {:.3} (was {:.3}), length {:.3} (was {:.3}), offset {:.2} (was {:.2}). Restart the table to see it.",
+                v.scale_x, self.own.scale_x, v.scale_y, self.own.scale_y, v.vofs, self.own.vofs
+            ),
             undo: last_backup(backups, &self.target.table).is_some(),
         })
     }
@@ -439,7 +442,8 @@ mod tests {
         // from the picture, not from what was applied.
         shot.apply(&backups, 0.04, 0.95, 100.0).unwrap();
         assert_eq!(copies(&backup_dir(&backups, &target.table), true).len(), 1);
-        shot.apply(&backups, 0.0, 1.0, 110.0).unwrap();
+        let said = shot.apply(&backups, 0.0, 1.0, 110.0).unwrap().message;
+        assert!(said.starts_with("Saved: width 1.176 (was 1.070), length 1.070 (was 1.070)"), "{said}");
         let wide = Ini::read(&ini).unwrap();
         let n = |k: &str| wide.get(VIEW_SECTION, k).unwrap().parse::<f64>().unwrap();
         assert!((n("ViewCabScaleX") - 1.069539 * 1.1).abs() < 1e-5 && (n("ViewCabScaleY") - 1.069539).abs() < 1e-5);
