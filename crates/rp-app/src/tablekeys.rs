@@ -56,20 +56,21 @@ impl TableButton {
 
     /// Visual Pinball's standard key (1, Enter, 5, P, left / right Shift, End, 7 8 9 0), which Future Pinball
     /// and older VPX versions use too unless set up otherwise.
-    fn default_vk(self) -> u16 {
-        match self {
+    fn default_key(self) -> Key {
+        Key::Vk(match self {
             TableButton::Start => 0x31,
             TableButton::LaunchBall => 0x0D,
             TableButton::Coin => 0x35,
             TableButton::Pause => 0x50,
             TableButton::LeftFlipper => 0xA0,
             TableButton::RightFlipper => 0xA1,
-            TableButton::CoinDoor => 0x23,
+            // By scan code: Windows gives the number pad's 1 for End's virtual key.
+            TableButton::CoinDoor => return Key::Scan(0xE04F),
             TableButton::Service(1) => 0x37,
             TableButton::Service(2) => 0x38,
             TableButton::Service(3) => 0x39,
             TableButton::Service(_) => 0x30,
-        }
+        })
     }
 
     /// How long the key is held: the plunger is pulled back for a moment
@@ -108,8 +109,8 @@ impl TableButton {
     /// the standard key. An error when VPX maps the action to joystick
     /// buttons only, which a key press wouldn't reach.
     pub fn key(self, ini: Option<&vpx::Ini>) -> Result<Key, String> {
-        let Some(ini) = ini else { return Ok(Key::Vk(self.default_vk())) };
-        let Some((_, binds)) = vpx::input_mappings(ini).into_iter().find(|(a, _)| a == self.vpx_action()) else { return Ok(Key::Vk(self.default_vk())) };
+        let Some(ini) = ini else { return Ok(self.default_key()) };
+        let Some((_, binds)) = vpx::input_mappings(ini).into_iter().find(|(a, _)| a == self.vpx_action()) else { return Ok(self.default_key()) };
         binds
             .iter()
             .find_map(|b| match b {
@@ -236,7 +237,8 @@ mod tests {
         // The coin door's buttons, as mapped (End, 9), else End and 7 8 9 0.
         let ini = vpx::Ini::parse("[Input]\nMapping.CoinDoor = Key;77 | SDLJoy_1;17\nMapping.Service3 = SDLJoy_1;20 | Key;38\n");
         assert_eq!(["door", "service3"].map(|b| TableButton::from_name(b).unwrap().key(Some(&ini))), [Ok(Key::Scan(0xE04F)), Ok(Key::Scan(0x0A))]);
-        assert_eq!(["door", "service1", "service2", "service3", "service4"].map(|b| TableButton::from_name(b).unwrap().key(None)), [0x23, 0x37, 0x38, 0x39, 0x30].map(|vk| Ok(Key::Vk(vk))));
+        assert_eq!(TableButton::CoinDoor.key(None), Ok(Key::Scan(0xE04F)));
+        assert_eq!(["service1", "service2", "service3", "service4"].map(|b| TableButton::from_name(b).unwrap().key(None)), [0x37, 0x38, 0x39, 0x30].map(|vk| Ok(Key::Vk(vk))));
         assert_eq!(TableButton::from_name("service5"), None);
     }
 }
