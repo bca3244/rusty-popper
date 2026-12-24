@@ -2,6 +2,14 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.55] - 2026-12-24
+
+### Added
+- **Phone remote → Table Sound & Volume:** VPX 10.8 tables that run a ROM have a *Game* volume, for the ROM's music, speech and effects. In 10.8 those come from Visual PinMAME, and none of the page's volumes changed them. It's Visual PinMAME's own setting for that ROM, in decibels, so two tables with the same ROM share it. It shows once the ROM has run on the cabinet.
+
+### Changed
+- **Phone remote → Table Sound & Volume:** on VPX 10.8 tables, *Music* is now *Music Files* and only shows when the table's script plays music files, the only thing it changes there.
+
 ## [0.4.54] - 2026-12-24
 
 ### Changed

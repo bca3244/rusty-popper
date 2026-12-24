@@ -73,6 +73,11 @@ impl TableOption {
         TableOption { key: key.into(), label: label.into(), kind: Kind::Whole, min: 0.0, max: 100.0, step: 1.0, default: default.clamp(0.0, 100.0), unit: 1, format: Format::V10_9, off_on: (0.0, 1.0) }
     }
 
+    /// A volume in whole decibels, -32 to 0 (or to `now`, if that's more).
+    pub fn decibels(key: &str, label: &str, default: f64, now: f64) -> TableOption {
+        TableOption { min: -32.0, max: now.clamp(0.0, 32.0), default: default.clamp(-32.0, 32.0), unit: 3, ..TableOption::volume(key, label, 0.0) }
+    }
+
     /// What `saved` (the `.ini`'s text) means to VPX; its default when
     /// there's none or it makes no sense.
     pub fn value(&self, saved: Option<&str>) -> f64 {
@@ -161,6 +166,10 @@ pub struct Options {
     pub list: Vec<TableOption>,
     /// Calls whose arguments couldn't be worked out.
     pub unread: usize,
+    /// The game a script starts in Visual PinMAME, by the name it gives.
+    pub rom: Option<String>,
+    /// It plays music files through VPX.
+    pub music: bool,
 }
 
 /// The table's options, from the script VPX would run.
@@ -674,10 +683,28 @@ fn constants(tokens: &[Token]) -> HashMap<String, Value> {
 }
 
 /// The options `script` declares, in its order; the first of a name counts.
+/// Whether the script calls one of `names`, rather than only having a Sub of
+/// its own by that name.
+fn calls_to(tokens: &[Token], names: &[&str]) -> bool {
+    tokens.iter().enumerate().any(|(i, t)| {
+        matches!(t, Token::Name(n) if names.contains(&n.as_str())) && !matches!(i.checked_sub(1).map(|p| &tokens[p]), Some(Token::Name(p)) if p == "sub" || p == "function")
+    })
+}
+
+/// The game a script starts in Visual PinMAME. Tables that don't use it may
+/// have a `cGameName` too, for the cabinet's lights.
+fn rom(tokens: &[Token], names: &HashMap<String, Value>) -> Option<String> {
+    let starts = calls_to(tokens, &["loadvpm", "loadvpmalt", "loadvpinmame"]) || tokens.iter().any(|t| matches!(t, Token::Text(s) if s.eq_ignore_ascii_case("VPinMAME.Controller")));
+    match names.get("cgamename") {
+        Some(Value::Text(name)) if starts => Some(name.trim().to_string()),
+        _ => None,
+    }
+}
+
 pub fn parse(script: &str, format: Format) -> Options {
     let tokens = live(tokens(script));
     let names = constants(&tokens);
-    let mut out = Options::default();
+    let mut out = Options { rom: rom(&tokens, &names), music: calls_to(&tokens, &["playmusic"]), ..Options::default() };
     let mut keys = HashSet::new();
     let mut unread = HashSet::new();
     let mut calls = 0;
@@ -823,6 +850,19 @@ Sub Table1_OptionEvent(ByVal eventId)
     v = Table1.Option("Broken", 5, 0, 1, 1, 0)
 End Sub
 "#;
+
+    #[test]
+    fn knows_the_rom_and_whether_it_plays_music() {
+        let of = |s: &str| {
+            let o = parse(s, Format::V10_8);
+            (o.rom, o.music)
+        };
+        assert_eq!(of("LoadVPM \"03060000\", \"Capcom.VBS\", 3.10\nConst cGameName = \"bbb109\""), (Some("bbb109".into()), false));
+        assert_eq!(of("Const cGameName=\"mm_109c\",UseSolenoids=2\nSet Controller = CreateObject(\"VPinMAME.Controller\")"), (Some("mm_109c".into()), false));
+        // An original table: the name is for the lights.
+        assert_eq!(of("Const cGameName = \"rock\"\nSub Table1_Init\nPlayMusic \"a.mp3\"\nEnd Sub"), (None, true));
+        assert_eq!(of("Sub PlayMusic(x)\nEnd Sub\nLoadVPM \"1\", \"WPC.VBS\", 3\n'cGameName = \"x\""), (None, false));
+    }
 
     #[test]
     fn sound_options_go_by_their_names() {

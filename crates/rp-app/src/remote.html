@@ -1371,7 +1371,7 @@ function soundButtons() {
   const n = soundChanges().length, up = soundState === "playing";
   $("sound-title").textContent = soundTable || "No VPX table selected";
   $("sound-help").textContent = !soundTable ? "Pick a VPX 10.8 or 10.9 table on the wheel." : !soundList ? "Reading the table's sound settings…"
-    : "Saved for this table only. " + (up ? "Saved changes are heard after a restart." : "Saved changes are heard when the table starts.");
+    : (soundList.some((o) => o.unit === 3) ? "Saved for this table only (Game: for every table with this ROM). " : "Saved for this table only. ") + (up ? "Saved changes are heard after a restart." : "Saved changes are heard when the table starts.");
   $("sound-list").hidden = !soundList;
   $("sound-own").hidden = !soundList || !$("sound-own").lastElementChild.childElementCount;
   // Just saved: it stays a moment, with its check mark.
@@ -1508,6 +1508,7 @@ function optsButtons() {
   for (const el of $("opts-list").querySelectorAll("input, select, button")) el.disabled = optsBusy;
 }
 function optsText(o) {
+  if (o.unit === 3) return o.now <= -32 ? "Off" : o.now.toLocaleString("en-US").replace("-", "−") + " dB";
   const scale = o.unit === 1 && o.step !== 1 ? 100 : 1, step = o.step * scale;
   let digits = 0;
   while (digits < 3 && Math.abs(step * 10 ** digits - Math.round(step * 10 ** digits)) > 1e-3) digits++;
