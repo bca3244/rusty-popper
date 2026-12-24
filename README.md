@@ -17,7 +17,14 @@ https://github.com/user-attachments/assets/4efe295f-fe16-4aba-af7f-79a80fd171b3
 - **Jump by letter** on the magna-saves, **Game Info / Help cards**, **attract mode**, **menu sounds** from Popper's own sound set, and each game's **Audio media** once the wheel rests on it.
 - **DOF (optional):** cabinet lights, flashers and shakers react to the menu, using your existing DOF config for Popper's menu.
 - **Works alongside VPin Studio:** hides and pauses while a table started elsewhere is on screen, so media recordings stay clean.
-- **Phone remote (optional):** scan the QR code in the corner of the wheel to see what's playing, change settings, install updates, watch CPU, GPU and disk load, see live pictures of every cabinet screen, kill a hung table, and exit Rusty Popper, restart or shut down the cabinet from your phone.
+- **Phone remote (optional):** scan the QR code in the corner of the wheel and your phone becomes a remote for the cabinet (see [Phone remote](#phone-remote)):
+  - **Play from your phone:** flipper, magna-save and Start buttons to browse the wheel and start tables, and flippers, Start, Launch Ball, Coin, Pause and Exit Table in a game.
+  - **Live Screens:** live pictures of every cabinet screen.
+  - **Table Options:** change a VPX table's F12 options without opening F12.
+  - **Table Sound & Volume:** set each VPX table's own volumes, with a decibel meter to get your tables equally loud.
+  - **Playfield Size & Position:** drag two lines on a picture of a VPX table to fit it to your playfield screen.
+  - **Performance & Processes:** watch CPU, GPU, memory and disk load, and kill a hung table.
+  - **The cabinet itself:** change settings, install updates, exit Rusty Popper, restart or shut down.
 - **Visual Pinball X 10.9 on its own (optional):** without Popper, its tables A-Z with the media in each table's `medias` folder and the buttons from VPX's own setup; with Popper, as a "VPX 10.9" playlist on Home.
 - **Play statistics** written back to Popper, so "Most Played" keeps working.
 - **Updates itself:** it tells you when a new release is out and installs it from the Options menu, and goes back to the previous version if the new one won't start.
@@ -126,7 +133,94 @@ Rusty Popper uses the buttons you set up in **Popper's controller setup**, so yo
 
 **DOF (cabinet lights, flashers, shakers and other toys)** is optional and off until you turn it on in Options. Rusty Popper drives DOF the way Popper's menu does, using the **PinUP Menu** table (ROM `pinupmenu`) from the DOF Config Tool, so your existing config works as it is: flashes for wheel and page moves (`E800`, `E801`, `E804`, `E805`), a random effect (`E901` to `E990`) for each game the wheel stops on, DOF handed to the table while a game runs, and everything off when the menu exits. It uses Popper's DOF bridge (`PinUPDOF.DOFLink`) if it's there, otherwise DOF's own COM object (`DirectOutput.ComObject`, registered for 64-bit). If neither is installed, nothing happens. There's no lighting setup in Rusty Popper itself; change effects in the DOF Config Tool.
 
-**Phone remote** is optional and off until you turn it on in Options. **Once it's on, anyone on your network can use it unless you set a PIN**: they can start and exit games, browse the wheel, restart or shut down the cabinet, end pinball processes, change settings and install updates. Set a PIN if your network is shared or has guests on it. It's a small web page on your home network that shows the game being played (or the one on the wheel) with its rating stars, details and play time, has a **Rusty Popper Settings** page with everything in Options (except the phone remote's own switch) plus checking for and installing updates and a *What's New* page (after an update, the page reloads itself so new settings show up) with each version's notes, and has *Exit Rusty Popper*, *Restart Cabinet* and *Shut Down Cabinet* buttons. Each of those three needs a second tap to confirm, as does anything else that ends a game. A button that works on the first tap flashes to show it was pressed, and gets a check mark once the cabinet has done it (or a red mark if it couldn't). *Performance & Processes* shows how busy each CPU core, the GPU (with its temperature and its 3D and video-decode engines) and each disk are, and how much memory (RAM) is in use, in all and by Rusty Popper, refreshed every second, the same numbers as Task Manager. The CPU card also lists each running VPinball, Future Pinball, PinMAME, PinUP Popper/PuP, dmdext, FlexDMD and B2S backglass process with its CPU, RAM and a *Kill* button (and *Kill All*) for a table that hangs. Kill first asks the program to close normally, so tables can save their scores, and forces it only if it's still running 10 seconds later; Rusty Popper then goes back to the wheel. The cabinet only reads these while that page is open on a phone. *Live Screens*, the first button on the page, shows a picture of each cabinet screen (Playfield first, then Topper, Backglass, DMD, Full DMD) about once a second, on the wheel and in a game, each turned to face someone standing at the cabinet, with a *Download* link on each that saves that screen at full resolution. The cabinet captures the screens only while that page is open and the phone is awake, and this may slow a game down a little, so close it when you're done. *Playfield Size & Position* (for VPX 10.9's `.vpx` tables, and the 10.8.0 and 10.9 ones Popper runs, on the wheel or running) sets how much of the table your playfield screen shows. With no table running it offers *Start Table* and *Start 10% Smaller* for the one on the wheel. Then it shows the running table, refreshed every 5 seconds, and you move a line at the top and one at the bottom (drag it on the picture, or use the slider under it) to where the screen should end (to cut off an ugly edge, or to see every inch), stretch it sideways if you like (the picture shows how that looks), and *Apply*. Rusty Popper works out VPX's scale and vertical offset, saves them in that table's own `.ini` and shows them after *Restart Table*. The very top can land a little off, since a picture doesn't show how high the parts there are; a second round after the restart fixes that. If the table already runs past the screen's edges, *Shrink 10% & Restart* starts it smaller for one run so you can see what's beyond them; without an Apply, your own view comes back when the table closes. The picture holds still while you drag a line, and the cabinet takes pictures only while that page is open and the phone is awake. Every Apply first copies the `.ini` to `backups\table-views`, and *Undo Last Apply* steps back. A table that still has VPX's older kind of view (made before 10.8, and never saved in F12) can't be adjusted as it is: *Start with a Standard View* starts it with an ordinary cabinet view for one run, and Apply keeps that; without one, the table's own view comes back. It needs VPX's Cabinet view with Cabinet Autofit off (in 10.9). The table's name lists the VPX tables on the wheel: with none running, picking one turns the wheel to it, and during a game *Exit & Start* (tap twice) closes that table and starts the one you picked; *Exit Table* (tap twice) just closes it, and the page goes back to the list and *Start Table*. *Table Sound & Volume* (for the same tables) has a **decibel meter** that uses the phone's microphone: how loud it is now, and the minimum, average and peak since you started it, which stay on screen after you stop it. It's approximate, since phones differ, but good for getting tables equally loud, and you can adjust it to match a real meter. Below it are the volumes VPX has for that table: *Backglass* (music, callouts and the game itself), *Playfield* (mechanical sounds) and, in 10.9 with a haptic sound device set up in VPX, *Shaker / Exciters*. Under *Table's Own Sounds* are the options about sound from the table's F12 menu (its own volumes, music, callouts and the like, picked by the words in their names). *Save* puts them in the table's own `.ini`, so other tables and VPX's own settings stay as they are, and the table uses them from its next start (*Restart Table* is there if it's running). Every Save first copies the `.ini` to `backups\sound`, and *Undo Last Save* steps back. *Table Options* (for the same tables) lists the options a table's script puts in VPX's F12 menu, such as its color grade, toys or difficulty (those about sound are on *Table Sound & Volume*), with their saved values. Change them on the phone and *Save*: they go in that table's own `.ini`, and the table uses them from its next start (*Restart Table* is there if it's running). Every Save first copies the `.ini` to `backups\table-options`, and *Undo Last Save* puts the options it changed back. With no table running, the *‹* and *›* beside the table's name go to the nearest table on the wheel that has options, and tapping the name lists them all; the cabinet's wheel follows along, and they ask for a second tap before leaving unsaved changes behind. After a change to a running table on either page, the phone shows *Restart the table to see your changes* until you do. The list is read from the script without running it, so options made up while the table runs, such as DIP switches and the ROM's volume, stay in F12, and so do VR-only ones. *Exit* is greyed out while a game is running; *Restart* and *Shut down* close the game properly first (its close script and play statistics), then power off. **Table Buttons:** while a game is up, the phone shows *Start*, *Launch Ball*, *Coin* and *Pause* buttons under it, which press that button in the table (no second tap needed), for when you're standing away from the cabinet. *Exit Table* (tap twice) presses the cabinet's Exit button: the table closes normally and saves its scores, as with the real button, and pressing it again a few seconds later ends a table that won't close. *Kill* stays for a table that's hung. *Left Flipper* and *Right Flipper* hold the table's flippers up for as long as your finger is on them (VPX 10.9's own flipper keys, else left and right Shift). Wi-Fi adds a little lag, so they're fine for trapping and passing the ball but not for precise shots. If the phone drops off the network mid-press, the flipper lets go by itself within a second. They press keys in the table's window: VPX 10.9's own tables get the keys from VPX's input setup; other tables get Visual Pinball's standard keys (1, Enter, 5 and P). A table set up with other keys won't see them, and when VPX 10.9 maps a button to a joystick button only, the phone says so instead of pressing it. **Cabinet Buttons:** on the wheel, pictures of the flippers, the magna-saves (magnets) and Start act exactly like the cabinet's own (the magna-saves jump a letter at a time). On *Live Screens* they sit see-through over the edges of the Playfield picture, about where the cabinet has them, so you can watch what they do (in a game, the flippers and Start do, with the other Table Buttons below; if the picture isn't upright, they all sit below it): browse the wheel, launch the highlighted table, wake attract mode, and move through and pick from menus such as the exit menu and Options. Since these can start a game from anywhere on your Wi-Fi, consider setting a PIN (below). A small QR code in the top-right corner of the wheel, beside the game counter, opens the page. The address is also shown in **Options → Phone Remote**, where *Show Web QR Code* (or the same switch in the phone's Rusty Popper Settings) hides the code if you'd rather not see it; bookmark the page first.
+### Phone remote
+
+The phone remote is a small web page for your phone, served by the cabinet on your home network. It's optional and off until you turn it on in **Options → Phone Remote**.
+
+**Once it's on, anyone on your network can use it unless you set a PIN** (see [Address, PIN and firewall](#address-pin-and-firewall)): they can start and exit games, browse the wheel, restart or shut down the cabinet, end pinball processes, change settings and install updates. Set a PIN if your network is shared or has guests on it.
+
+To open it, scan the small QR code in the top-right corner of the wheel, beside the game counter, or type the address shown in Options → Phone Remote. *Show Web QR Code* there (or the same switch in the phone's Rusty Popper Settings) hides the code if you'd rather not see it; bookmark the page first.
+
+#### Main page
+
+- **The game** being played, or the one on the wheel, with its rating stars, details and play time.
+- **Buttons to press:** [Cabinet Buttons](#cabinet-buttons-on-the-wheel) on the wheel, or [Table Buttons](#table-buttons-in-a-game) in a game.
+- **The other pages**, each described below. The three table pages show only for the tables they work with.
+- ***Exit Rusty Popper*, *Restart Cabinet* and *Shut Down Cabinet*.** Exit is greyed out while a game is running. Restart and Shut Down close the game properly first (its close script and play statistics).
+
+Those last three need a second tap to confirm, as does anything else that ends a game. A button that works on the first tap flashes to show it was pressed, and gets a check mark once the cabinet has done it (or a red mark if it couldn't).
+
+#### Cabinet Buttons (on the wheel)
+
+Pictures of the flippers, the magna-saves (magnets) and Start act exactly like the cabinet's own: browse the wheel, jump a letter at a time, launch the highlighted table, wake attract mode, and move through and pick from menus such as the exit menu and Options. They can start a game from anywhere on your Wi-Fi, which is one more reason to consider a PIN.
+
+#### Table Buttons (in a game)
+
+For when you're standing away from the cabinet. They press that button in the table:
+
+- ***Start*, *Launch Ball*, *Coin* and *Pause*** work on the first tap.
+- ***Left Flipper* and *Right Flipper*** hold the table's flippers up for as long as your finger is on them. Wi-Fi adds a little lag, so they're fine for trapping and passing the ball but not for precise shots. If the phone drops off the network mid-press, the flipper lets go by itself within a second.
+- ***Exit Table*** (tap twice) presses the cabinet's Exit button: the table closes normally and saves its scores, as with the real button. Pressing it again a few seconds later ends a table that won't close. For a table that's hung, there's *Kill* on [Performance & Processes](#performance--processes).
+
+They press keys in the table's window. VPX 10.9's own tables get the keys from VPX's input setup; other tables get Visual Pinball's standard keys (1, Enter, 5 and P, and left and right Shift for the flippers). A table set up with other keys won't see them, and when VPX 10.9 maps a button to a joystick button only, the phone says so instead of pressing it.
+
+#### Live Screens
+
+A picture of each cabinet screen (Playfield first, then Topper, Backglass, DMD, Full DMD) about once a second, on the wheel and in a game, each turned to face someone standing at the cabinet. *Download* on each saves that screen at full resolution.
+
+The flippers, magna-saves and Start sit see-through over the edges of the Playfield picture, about where the cabinet has them, so you can watch what they do. In a game it's the flippers and Start, with the other Table Buttons below the picture. If the picture isn't upright, all the buttons sit below it.
+
+The cabinet captures the screens only while this page is open and the phone is awake. That may slow a game down a little, so close the page when you're done.
+
+#### Performance & Processes
+
+- **How busy the cabinet is:** each CPU core, the GPU (with its temperature and its 3D and video-decode engines), each disk, and the memory (RAM) in use, in all and by Rusty Popper. They're the same numbers as Task Manager, refreshed every second, and the cabinet reads them only while this page is open on a phone.
+- **Kill a hung table:** the CPU card lists each running VPinball, Future Pinball, PinMAME, PinUP Popper/PuP, dmdext, FlexDMD and B2S backglass process with its CPU, RAM and a *Kill* button (and *Kill All*). Kill first asks the program to close normally, so tables can save their scores, and forces it only if it's still running 10 seconds later. Rusty Popper then goes back to the wheel.
+
+#### Rusty Popper Settings
+
+Everything in Options (except the phone remote's own switch), plus checking for and installing updates and a *What's New* page with each version's notes. After an update, the page reloads itself so new settings show up.
+
+#### Table Options
+
+*For VPX 10.9's `.vpx` tables, and the VPX 10.8.0 and 10.9 ones Popper runs, on the wheel or running.*
+
+Change the options a table's script puts in VPX's F12 menu, such as its color grade, toys or difficulty, from your phone. Those about sound are on [Table Sound & Volume](#table-sound--volume).
+
+- ***Save*** puts them in that table's own `.ini`, and the table uses them from its next start. If it's running, *Restart Table* is there, and the phone shows *Restart the table to see your changes* until you do.
+- ***Undo Last Save*** puts the options it changed back. Every Save first copies the `.ini` to `backups\table-options`.
+- **Moving between tables:** with no table running, *‹* and *›* beside the table's name go to the nearest table on the wheel that has options, and tapping the name lists them all. The cabinet's wheel follows along, and unsaved changes need a second tap to leave behind.
+
+The list is read from the script without running it, so options made up while the table runs, such as DIP switches and the ROM's volume, stay in F12, and so do VR-only ones.
+
+#### Table Sound & Volume
+
+*For the same tables as Table Options.*
+
+- **Decibel meter**, using the phone's microphone: how loud it is now, and the minimum, average and peak since you started it, which stay on screen after you stop it. It's approximate, since phones differ, but good for getting tables equally loud, and you can adjust it to match a real meter. It needs the page's [secure address](#address-pin-and-firewall).
+- **The volumes VPX has for that table:** *Backglass* (music, callouts and the game itself), *Playfield* (mechanical sounds) and, in 10.9 with a haptic sound device set up in VPX, *Shaker / Exciters*.
+- **Table's Own Sounds:** the options about sound from the table's F12 menu (its own volumes, music, callouts and the like, picked by the words in their names).
+
+*Save* puts them in the table's own `.ini`, so other tables and VPX's own settings stay as they are. As on Table Options, the table uses them from its next start or *Restart Table*. *Undo Last Save* steps back; every Save first copies the `.ini` to `backups\sound`.
+
+#### Playfield Size & Position
+
+*For the same tables as Table Options. It needs VPX's Cabinet view, with Cabinet Autofit off (in 10.9).*
+
+Sets how much of the table your playfield screen shows, to cut off an ugly edge or to see every inch:
+
+1. **Start the table.** With none running, the page offers *Start Table* and *Start 10% Smaller* for the one on the wheel. Its picture then refreshes every 5 seconds, and holds still while you drag a line.
+2. **Move the two lines**, one at the top and one at the bottom, to where the screen should end. Drag them on the picture, or use the sliders under it. You can stretch the table sideways too, and the picture shows how that looks.
+3. **Tap *Apply*, then *Restart Table*.** Rusty Popper works out VPX's scale and vertical offset and saves them in that table's own `.ini`. The very top can land a little off, since a picture doesn't show how high the parts there are; a second round after the restart fixes that.
+
+- ***Undo Last Apply*** steps back. Every Apply first copies the `.ini` to `backups\table-views`.
+- **If the table already runs past the screen's edges,** *Shrink 10% & Restart* starts it smaller for one run so you can see what's beyond them. Without an Apply, your own view comes back when the table closes.
+- **Tables with VPX's older kind of view** (made before 10.8, and never saved in F12) can't be adjusted as they are. *Start with a Standard View* starts one with an ordinary cabinet view for one run, and Apply keeps that. Without an Apply, the table's own view comes back.
+- **Switching tables:** the table's name lists the VPX tables on the wheel. With none running, picking one turns the wheel to it. During a game, *Exit & Start* (tap twice) closes that table and starts the one you picked, and *Exit Table* (tap twice) just closes it, and the page goes back to the list and *Start Table*.
+
+The cabinet takes these pictures only while the page is open and the phone is awake.
+
+#### Address, PIN and firewall
 
 - The address is `http://<cabinet's IP>:8642/`. The port stays the same (change it with `port` under `[remote]`). To keep the IP the same too, give the cabinet a fixed address (a DHCP reservation) in your router. Rusty Popper finds its own address, and you can set the one the QR code shows with `address`.
 - Run `Allow-RustyPopperRemote.ps1` once (right-click, *Run with PowerShell*) so Windows Firewall lets phones in on Private and Domain networks (not Public ones). If you ran it before v0.4.14, run it again to update its rule. Otherwise Windows may ask the first time, and the question can be hidden behind the cabinet's screens.
@@ -158,7 +252,7 @@ To install it, go to **Exit → Options → Install Update vX**. A **What's New*
 3. replaces the files that changed, all at once, keeping the old ones in `rollback\` (your `rusty-popper.toml` is never touched). Files that are the same as before, like the big `libmpv-2.dll` most of the time, are left alone. If any file can't be replaced, nothing changes.
 4. restarts into the new version
 
-To see what changed in each version, open the phone remote's **Settings → What's New**: it shows the update on offer (if there is one), then the installed version and the ones before it. Every version's notes are also on the [releases page](https://github.com/bca3244/rusty-popper/releases) and in [CHANGELOG.md](CHANGELOG.md).
+To see what changed in each version, open the phone remote's **Rusty Popper Settings → What's New**: it shows the update on offer (if there is one), then the installed version and the ones before it. Every version's notes are also on the [releases page](https://github.com/bca3244/rusty-popper/releases) and in [CHANGELOG.md](CHANGELOG.md).
 
 If the new version stops with an error during startup, or crashes three starts in a row, the old files are put back and the old version starts again (a start you end yourself, with Exit or a shutdown, doesn't count). Once the new version has run for a minute it counts as good, and the download is cleaned up. `rollback\` keeps the previous version until the next update, so you can also go back by hand by copying its files over. Updates never install during a game.
 
