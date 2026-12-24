@@ -1420,7 +1420,7 @@ fn command_of(path: &str, query: &str) -> Option<Command> {
             _ => return None,
         })),
         "/api/hold" => {
-            let button = crate::tablekeys::TableButton::from_name(query_value(query, "button")?).filter(|b| b.is_flipper())?;
+            let button = crate::tablekeys::TableButton::from_name(query_value(query, "button")?).filter(|b| b.can_hold())?;
             match query_value(query, "down")? {
                 "1" => Some(Command::Hold(button, HoldOp::Press)),
                 "2" => Some(Command::Hold(button, HoldOp::Refresh)),

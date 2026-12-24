@@ -133,6 +133,12 @@
   .note { color: var(--dim); font-size: 14px; margin: 4px 0 8px; }
   #db { position: sticky; top: 0; z-index: 2; padding: 12px 16px; margin-top: 0; }
   #db-extra { margin: -6px 2px 12px; }
+  /* The buttons of the game's own menu, under a picture of the screen it's on. */
+  #rom { padding-bottom: 12px; }
+  #rom .shot { margin: 8px 0; }
+  #rom .big { font-size: 26px; min-height: 60px; }
+  #rom-note { min-height: 1.4em; text-align: center; margin: 4px 0 0; }
+  #rom-note.err { color: #ff8a80; }
   #db-row { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
   #db-now { font-size: 28px; font-variant-numeric: tabular-nums; min-width: 3.4em; }
   #db-more { flex: 1; color: var(--dim); font-variant-numeric: tabular-nums; }
@@ -397,6 +403,22 @@
       <p class="note" id="db-note" hidden></p>
       <a class="button" id="db-secure" hidden>Open the Secure Page</a>
       <div class="row" id="db-adjust" hidden><span>Adjust to match a real meter</span><button aria-label="Meter: less">−</button><output></output><button aria-label="Meter: more">+</button></div>
+    </div>
+    <div class="card group" id="rom" hidden>
+      <h2>ROM Volume</h2>
+      <p class="note" id="rom-help"></p>
+      <div id="rom-body" hidden>
+        <img class="shot" id="rom-pic" alt="The game's screen" hidden>
+        <div class="row" id="rom-which" hidden><label for="rom-screen">Screen Shown</label><select id="rom-screen"></select></div>
+        <div class="keys">
+          <button class="wide" id="rom-door" data-press="door">Coin Door</button>
+          <button class="big" id="rom-down" data-hold="service2" data-least="120"></button>
+          <button class="big" id="rom-up" data-hold="service3" data-least="120"></button>
+          <button id="rom-back" data-press="service1"></button>
+          <button id="rom-select" data-press="service4"></button>
+        </div>
+        <p class="note" id="rom-note" role="status"></p>
+      </div>
     </div>
     <p id="sound-title"></p>
     <p id="sound-help"></p>
@@ -797,7 +819,7 @@ async function pollPerf() {
   } catch (e) { if (gen === perfGen) $("perf-note").textContent = "Cabinet not reachable"; }
   if (gen === perfGen) perfTimer = setTimeout(pollPerf, 1000);
 }
-document.addEventListener("visibilitychange", () => { if (document.hidden) dbStop(); else { pollPerf(); pollLive(); pollFit(); if (view() === "opts" && !optsChanges().length) loadOpts(); if (view() === "sound" && !soundChanges().length) loadSound(); } });
+document.addEventListener("visibilitychange", () => { if (document.hidden) dbStop(); else { pollPerf(); pollLive(); pollFit(); pollRom(); if (view() === "opts" && !optsChanges().length) loadOpts(); if (view() === "sound" && !soundChanges().length) loadSound(); } });
 
 // Live Screens: a picture of each cabinet screen, about once a second while
 // that view is open and the phone is looking at it. The cabinet captures
@@ -1342,7 +1364,7 @@ function showSound(s) {
   soundTable = table;
   soundKey = key;
   soundState = s.state;
-  if (other) { soundList = null; soundNote(""); }
+  if (other) { soundList = null; soundRom = null; soundNote(""); }
   // Read again (VPX's F12 menu may have changed them), but not over changes here.
   if (view() === "sound" && !soundChanges().length) loadSound(); else soundButtons();
 }
@@ -1359,6 +1381,7 @@ async function loadSound(saved) {
     if (got && !saved && soundChanges().length) { soundButtons(); return; }
     if (got) {
       soundId = got.table;
+      soundRom = got.rom;
       soundList = got.volumes.concat(got.options).map((o) => ({ ...o, step: Number(o.step.toPrecision(6)), now: o.value }));
       $("sound-undo").dataset.undo = got.undo ? "1" : "";
       const rows = soundList.map((o, i) => optRow(o, "vol-" + i, () => { soundNote(""); soundButtons(); }));
@@ -1378,6 +1401,7 @@ async function loadSound(saved) {
 }
 function soundButtons() {
   const n = soundChanges().length, up = soundState === "playing";
+  romShow(soundTable && soundRom, up);
   $("sound-title").textContent = soundTable || "No VPX table selected";
   $("sound-help").textContent = !soundTable ? "Pick a VPX 10.8 or 10.9 table on the wheel." : !soundList ? "Reading the table's sound settings…"
     : (soundList.some((o) => o.unit === 3) ? "Saved for this table only (Game: for every table with this ROM). " : "Saved for this table only. ") + (up ? "Saved changes are heard after a restart." : "Saved changes are heard when the table starts.");
@@ -1393,6 +1417,97 @@ function soundButtons() {
   $("sound-restart").hidden = !up || !soundTable;
   for (const el of document.querySelectorAll("#sound .sounds :is(input, select, button)")) el.disabled = soundBusy;
 }
+// ROM Volume: the volume the game keeps itself. Only its own menu can change
+// it, with the buttons inside a real machine's coin door, so those are here,
+// and a picture of the screen the menu is on. Each maker's work differently.
+let soundRom = null, romShown = null, romTimer = 0, romGen = 0, romUrl = "", romNames = "", romSeq = -1, romOn = false;
+const romClose = " While it's open the flippers may not work.";
+const romKinds = {
+  door: { help: "Between games, tap Coin Door to open it, then tap or hold − and +. Tap Coin Door again when you're done." + romClose,
+    door: "Coin Door", down: ["−", "Volume Down", "service2"], up: ["+", "Volume Up", "service3"], back: ["Back", "service1"], select: ["Select", "service4"] },
+  sam: { help: "Between games, tap or hold − and +. Back leaves the game's volume screen.",
+    down: ["−", "Volume Down", "service2"], up: ["+", "Volume Up", "service3"], back: ["Back", "service1"], select: ["Menu / Select", "service4"] },
+  // Red opens the volume, and then it's Down and Green is Up. Green first is a credit.
+  whitestar: { help: "Between games, tap − once to open the game's volume, then tap or hold − and +. It closes by itself.",
+    down: ["−", "Volume Down", "service3"], up: ["+", "Volume Up", "service2"], select: ["Menu / Enter", "service1"] },
+  capcom: { help: "Between games, tap Menu, find Set Volume with ‹ and ›, and tap Select. Then ‹ and › change it, and Select keeps it. Tap Menu again when you're done.",
+    door: "Menu", down: ["‹", "Previous", "lflip"], up: ["›", "Next", "rflip"], select: ["Select", "start"] },
+};
+romKinds.wpc = { ...romKinds.door, help: "Tap or hold − and +. By the makers' manuals this isn't limited to between games. If nothing changes, tap Coin Door to open it and try again, then close it when you're done." + romClose };
+romKinds["whitestar-door"] = { ...romKinds.whitestar, door: "Coin Door", help: romKinds.whitestar.help + " If it won't change, open the coin door first and close it when you're done." + romClose };
+const romNote = (text, err) => { $("rom-note").textContent = text; $("rom-note").className = err ? "note err" : "note"; };
+function romShow(kind, up) {
+  const k = romKinds[kind];
+  $("rom").hidden = !k;
+  $("rom-body").hidden = !k || !up;
+  if (!k) return;
+  $("rom-help").textContent = up ? k.help + " You hear it at once, and the game remembers it." : "The volume the game keeps itself. Start the table to change it here.";
+  if (romShown !== soundKey + kind) {
+    romShown = soundKey + kind;
+    romNames = "";
+    romNote("");
+    const set = (id, what, names) => {
+      $(id).hidden = !names;
+      if (!names) return;
+      $(id).textContent = names[0];
+      if (names.length > 2) $(id).setAttribute("aria-label", names[1]);
+      $(id).dataset[what] = names[names.length - 1];
+    };
+    set("rom-door", "press", k.door && [k.door, kind === "capcom" ? "service1" : "door"]);
+    set("rom-down", "hold", k.down);
+    set("rom-up", "hold", k.up);
+    set("rom-back", "press", k.back);
+    set("rom-select", "press", k.select);
+    $("rom-select").classList.toggle("wide", !k.back);
+    pollRom();
+  } else if (!romOn) pollRom(); // it stops by itself
+}
+// Pictures only while the buttons are there to look at.
+async function pollRom() {
+  clearTimeout(romTimer);
+  const gen = ++romGen;
+  romOn = !$("rom").hidden && !$("rom-body").hidden && view() === "sound" && !document.hidden;
+  if (!romOn) return;
+  const started = Date.now(), kept = "rp-rom-screen:" + soundKey;
+  try {
+    const r = await fitAsk("/api/screens", "", false);
+    if (gen !== romGen) return;
+    const got = r.ok ? await r.json() : { screens: [] };
+    if (gen !== romGen) return;
+    const names = got.screens.map((s) => s.name).join("|");
+    if (names !== romNames) {
+      romNames = names;
+      romSeq = -1;
+      $("rom-screen").replaceChildren(...got.screens.map((s) => new Option(s.name, s.name)));
+      let last = "";
+      try { last = localStorage.getItem(kept) || ""; } catch (e) {}
+      const first = got.screens.find((s) => s.name === last) || got.screens.find((s) => /dmd/i.test(s.name)) || got.screens.find((s) => s.name !== "Playfield") || got.screens[0];
+      if (first) $("rom-screen").value = first.name;
+      $("rom-which").hidden = got.screens.length < 2;
+    }
+    const n = got.screens.findIndex((s) => s.name === $("rom-screen").value);
+    if (n < 0 || !got.screens[n].ok) $("rom-pic").hidden = true;
+    else if (got.seq !== romSeq) {
+      const p = await fitAsk("/api/screen.jpg", "n=" + n + "&s=" + got.seq, false);
+      if (gen !== romGen) return;
+      if (p.ok) {
+        const url = URL.createObjectURL(await p.blob());
+        if (gen !== romGen) { URL.revokeObjectURL(url); return; }
+        $("rom-pic").src = url;
+        $("rom-pic").hidden = false;
+        if (romUrl) URL.revokeObjectURL(romUrl);
+        romUrl = url;
+        romSeq = got.seq;
+      }
+    }
+  } catch (e) {}
+  if (gen === romGen) romTimer = setTimeout(pollRom, Math.max(100, 750 - (Date.now() - started)));
+}
+$("rom-screen").addEventListener("change", () => {
+  try { localStorage.setItem("rp-rom-screen:" + soundKey, $("rom-screen").value); } catch (e) {}
+  romSeq = -1;
+  pollRom();
+});
 async function soundDo(b, path, args, wait) {
   if (soundBusy) return;
   soundBusy = true;
@@ -1809,7 +1924,7 @@ async function poll() {
   pollTimer = setTimeout(poll, denied ? 30000 : document.hidden ? 10000 : 2000);
 }
 
-function say(text, err) { $("msg").textContent = text; $("msg").className = err ? "err" : ""; }
+function say(text, err) { if (view() === "sound" && !$("rom-body").hidden) { romNote(text, err); return; } $("msg").textContent = text; $("msg").className = err ? "err" : ""; }
 
 // These need a second tap within 4 seconds.
 let armed = null, armTimer = 0;
@@ -1876,7 +1991,7 @@ for (const b of document.querySelectorAll("button[data-menu]")) {
     } catch (e) { say("Couldn't reach the cabinet.", true); mark(b, false); }
   });
 }
-// Flippers in a game: down while a finger is on the button, said again
+// Flippers in a game, and ROM Volume's − and +: down while a finger is on the button, said again
 // every 250 ms ("still down", which never puts a flipper down again) so the
 // cabinet lets go by itself if the phone drops off.
 // One request at a time, in order, so a late "still down" can't arrive
@@ -1890,7 +2005,7 @@ for (const b of document.querySelectorAll("button[data-hold]")) {
   const send = (mode) => {
     if (mode === 2 && busy) return; // a refresh is already on its way
     if (mode) busy = true;
-    chain = chain.then(() => post(mode)).finally(() => { if (mode) busy = false; });
+    chain = chain.then(() => post(mode)).then(() => mode === 1 && b.dataset.least ? new Promise((f) => setTimeout(f, b.dataset.least)) : 0).finally(() => { if (mode) busy = false; });
   };
   const release = () => {
     if (!timer) return;
