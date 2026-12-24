@@ -86,6 +86,12 @@ pub(crate) mod tests {
         set_volume(rom, None).unwrap();
     }
 
+    /// Makes `rom` one that has never run (test keys outlive a test run).
+    pub(crate) fn never_run(rom: &str) {
+        unsafe { windows_sys::Win32::System::Registry::RegDeleteKeyW(HKEY_CURRENT_USER, key(rom).as_ptr()) };
+        assert_eq!(known(rom), None);
+    }
+
     #[test]
     fn keeps_a_volume_for_a_rom() {
         let rom = "rptest_keeps";
@@ -98,6 +104,7 @@ pub(crate) mod tests {
         set_volume(rom, None).unwrap();
         set_volume(rom, None).unwrap();
         assert_eq!(volume(rom), None);
+        never_run(rom);
     }
 
     #[test]

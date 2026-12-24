@@ -219,6 +219,7 @@ mod tests {
     fn a_108_table_has_its_roms_volume() {
         let (t, root) = target("rom", Format::V10_8);
         let (backups, ini, rom) = (root.join("backups"), root.join("T.ini"), "rptest_rom");
+        pinmame::tests::never_run(rom);
         let options = Options { rom: Some(rom.into()), music: true, ..Options::default() };
         let keys = |t: &Target| -> Vec<String> {
             let info = serde_json::to_value(info(&backups, t, &options).unwrap()).unwrap();
@@ -240,6 +241,7 @@ mod tests {
         assert_eq!(keys(&t), ["VPinMAME/rptest_rom=-10.0", "MusicVolume=80.0", "SoundVolume=100.0"]);
         undo(&backups, &t.table, false).unwrap();
         assert_eq!(pinmame::volume(rom), None);
+        pinmame::tests::never_run(rom);
         let _ = std::fs::remove_dir_all(root);
     }
 }
