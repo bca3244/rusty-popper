@@ -1210,7 +1210,14 @@ fn settings_in(ini: &[u8]) -> Vec<Vec<u8>> {
 /// Runs `change`, which writes `target`'s settings file, and remembers
 /// whether the running table now needs a restart to show it.
 fn noting_change<T>(shared: &Shared, target: &crate::fit::Target, change: impl FnOnce() -> T) -> T {
-    let read = || settings_in(&std::fs::read(target.table.ini()).unwrap_or_default());
+    let rom = || crate::pinmame::rom(shared.options.read(&target.table).ok()?.rom.as_deref()?);
+    let rom = if target.table.format == rp_config::options::Format::V10_8 { rom() } else { None };
+    let read = || {
+        let mut all = settings_in(&std::fs::read(target.table.ini()).unwrap_or_default());
+        // Kept elsewhere, and also read only as the table starts.
+        all.extend(rom.as_deref().map(|r| format!("{:?}", crate::pinmame::volume(r)).into_bytes()));
+        all
+    };
     let before = read();
     let done = change();
     let since = shared.snapshot.lock().ok().filter(|s| s.target.as_ref() == Some(target)).and_then(|s| s.since);
@@ -1297,18 +1304,23 @@ fn wanted(query: &str) -> Option<Vec<(String, f64)>> {
     list.filter(|w| !w.is_empty())
 }
 
+/// What the table's script says. One that can't be read (that's logged)
+/// doesn't take the volumes away.
+fn sound_options(shared: &Shared, target: &crate::fit::Target) -> Arc<rp_config::options::Options> {
+    shared.options.read(&target.table).unwrap_or_else(|_| Arc::new(rp_config::options::Options { music: true, ..Default::default() }))
+}
+
 /// Table Sound & Volume: the table's volumes, and its script's sound options.
 fn sound_info(shared: &Shared) -> Response {
     let Some((target, _)) = options_target(shared) else { return text(409, "Pick a VPX 10.8 or 10.9 table on the wheel first") };
-    // A script that can't be read (that's logged) doesn't take the volumes away.
-    let options = shared.options.read(&target.table).unwrap_or_default();
+    let options = sound_options(shared, &target);
     json_or(crate::sound::info(&backups(), &target, &options))
 }
 
 fn sound_save(shared: &Shared, query: &str) -> Response {
     let Some(wanted) = wanted(query) else { return text(400, "Bad settings") };
     options_change(shared, query, |target, running| {
-        let options = shared.options.read(&target.table).unwrap_or_default();
+        let options = sound_options(shared, target);
         crate::sound::save(&backups(), target, &options, &wanted, running)
     })
 }

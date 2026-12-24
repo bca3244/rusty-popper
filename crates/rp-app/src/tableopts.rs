@@ -11,6 +11,7 @@
 //! So options saved while a table runs are noted, and `settle` saves them
 //! again after it closes if that happened.
 
+use crate::pinmame;
 use crate::fit::{copies, next_copy, replace, table_id, table_ini, writing, Target};
 use rp_config::options::{others_saved, script_file, table_options, Format, Kind, Options, TableOption, OPTION_SECTION};
 use rp_config::view::edit_ini;
@@ -23,6 +24,9 @@ use std::time::SystemTime;
 
 /// The section of an `.ini` that holds VPX's own settings for playing.
 pub const PLAYER_SECTION: &str = "Player";
+
+/// Not in the `.ini`: Visual PinMAME's volume for the ROM that is the key.
+pub const ROM_SECTION: &str = "VPinMAME";
 
 /// A page that saves settings in a table's `.ini`: the section they're in,
 /// what its saves are called, and the folder in `backups` for its copies
@@ -54,7 +58,11 @@ impl Item<'_> {
     }
 
     pub fn row(&self, page: &Page, ini: &Ini) -> Row {
-        Row { key: self.id(page), ..Row::new(self.option, ini.get(self.section, &self.option.key)) }
+        Row { key: self.id(page), ..Row::new(self.option, self.saved(ini).as_deref()) }
+    }
+
+    fn saved(&self, ini: &Ini) -> Option<String> {
+        if self.section == ROM_SECTION { pinmame::volume(&self.option.key).map(|v| v.to_string()) } else { ini.get(self.section, &self.option.key).map(str::to_string) }
     }
 }
 
@@ -300,7 +308,7 @@ pub fn save_page(backups: &Path, page: &Page, table: &TableFile, items: &[Item],
         let item = items.iter().find(|i| i.id(page) == *id).ok_or_else(|| format!("The table's {}s changed: open this page again", page.one))?;
         let o = item.option;
         let now = o.text(*n).ok_or_else(|| format!("{} can't be set to that", o.label))?;
-        let before = ini.get(item.section, &o.key).map(str::to_string);
+        let before = item.saved(&ini);
         let was = o.text(o.value(before.as_deref())).unwrap_or_default();
         if was != now {
             let section = (item.section != page.section).then(|| item.section.to_string());
@@ -319,9 +327,9 @@ pub fn save_page(backups: &Path, page: &Page, table: &TableFile, items: &[Item],
         Ok(copy)
     });
     let kept = kept.map_err(|e| format!("Couldn't back up the table's settings, so nothing was changed: {e}"))?;
-    if let Err(e) = replace(&path, &after) {
+    if let Err(e) = write(&path, page, &steps, (&bytes, &after), |s| Some(&s.now), |s| s.before.as_deref()) {
         let _ = std::fs::remove_file(&kept);
-        return Err(format!("Couldn't write the table's settings: {e}"));
+        return Err(e);
     }
     if running {
         note(backups, page, table, steps.iter().map(|s| (s, s.was.clone(), s.now.clone())));
@@ -344,6 +352,22 @@ fn edited<'a>(bytes: &[u8], page: &Page, steps: &'a [Step], text: impl Fn(&'a St
     Ok(bytes)
 }
 
+/// Writes the settings file (`file`: its bytes before and after), and with it
+/// what isn't kept there: all of it, or `back` again where it was changed.
+fn write<'a>(path: &Path, page: &Page, steps: &'a [Step], file: (&[u8], &[u8]), text: impl Fn(&'a Step) -> Option<&'a str>, back: impl Fn(&'a Step) -> Option<&'a str>) -> Result<(), String> {
+    let set = |s: &Step, text: Option<&str>| pinmame::set_volume(&s.key, text.and_then(|t| t.parse().ok()));
+    let roms: Vec<&Step> = steps.iter().filter(|s| s.section(page) == ROM_SECTION).collect();
+    let done = roms.iter().try_for_each(|&s| set(s, text(s))).and_then(|()| {
+        if file.0 == file.1 { Ok(()) } else { replace(path, file.1).map_err(|e| format!("Couldn't write the table's settings: {e}")) }
+    });
+    if done.is_err() {
+        for s in roms {
+            let _ = set(s, back(s));
+        }
+    }
+    done
+}
+
 fn when(page: &Page, running: bool) -> String {
     if running { format!("Restart the table to {} it.", page.verb) } else { "The table uses it from its next start.".into() }
 }
@@ -360,8 +384,9 @@ pub fn undo_page(backups: &Path, page: &Page, table: &TableFile, running: bool) 
     let kept = last_save(backups, page, &table.path).ok_or("Nothing to undo for this table")?;
     let steps: Vec<Step> = std::fs::read(kept.with_extension("json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or("The backup can't be read")?;
     let path = table.ini();
-    let after = edited(&read(&path)?, page, &steps, |s| s.before.as_deref())?;
-    replace(&path, &after).map_err(|e| format!("Couldn't write the table's settings: {e}"))?;
+    let bytes = read(&path)?;
+    let after = edited(&bytes, page, &steps, |s| s.before.as_deref())?;
+    write(&path, page, &steps, (&bytes, &after), |s| s.before.as_deref(), |s| Some(&s.now))?;
     if running {
         note(backups, page, table, steps.iter().map(|s| (s, s.now.clone(), s.was.clone())));
     }
@@ -392,7 +417,8 @@ fn pending(backups: &Path) -> Option<Pending> {
 /// `settle`. An option noted before keeps what the table started with.
 fn note<'a>(backups: &Path, page: &Page, table: &TableFile, steps: impl Iterator<Item = (&'a Step, String, String)>) {
     let mut p = pending(backups).filter(|p| p.table == table.path).unwrap_or(Pending { table: table.path.clone(), ini: Some(table.ini()), options: Vec::new(), player: Vec::new() });
-    for (step, was, now) in steps {
+    // (VPX doesn't write the ROM's volume.)
+    for (step, was, now) in steps.filter(|(s, ..)| s.section(page) != ROM_SECTION) {
         let list = if step.section(page) == OPTION_SECTION { &mut p.options } else { &mut p.player };
         match list.iter_mut().find(|(k, ..)| *k == step.key) {
             Some(o) => o.2 = now,

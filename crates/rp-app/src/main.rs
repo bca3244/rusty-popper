@@ -28,6 +28,7 @@ mod mpv;
 mod news;
 mod overlay;
 mod perf;
+mod pinmame;
 mod reload;
 mod remote;
 mod render;

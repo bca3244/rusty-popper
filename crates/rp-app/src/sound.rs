@@ -2,7 +2,9 @@
 //! VPX's own volumes (`[Player]` of the table's `.ini`, over VPX's own):
 //! `MusicVolume` is the backglass speakers' (music, callouts, the game's
 //! program), `SoundVolume` the playfield's mechanical sounds, and in 10.9
-//! `HapticVolume` a copy of those for a shaker's sound device.
+//! `HapticVolume` a copy of those for a shaker's sound device. In 10.8
+//! `MusicVolume` is only for music files the script plays: a ROM's sound comes
+//! from Visual PinMAME, which has a volume of its own for it (see `pinmame`).
 //!
 //! VPX reads them as the table starts, so they're saved as Table Options'
 //! are, with the same copies, Undo and `settle`.
@@ -11,7 +13,8 @@
 //! `TableOption::is_sound`), which Table Options leaves out.
 
 use crate::fit::Target;
-use crate::tableopts::{has_undo, ini_at, number, save_page, sounds, undo_page, Change, Item, Row, TableFile, PLAYER_SECTION, SOUND};
+use crate::pinmame;
+use crate::tableopts::{has_undo, ini_at, number, save_page, sounds, undo_page, Change, Item, Row, TableFile, PLAYER_SECTION, ROM_SECTION, SOUND};
 use rp_config::options::{Format, Options, TableOption};
 use rp_config::vpx::Ini;
 use serde::Serialize;
@@ -29,8 +32,9 @@ pub struct Info {
     pub undo: bool,
 }
 
-/// The volumes that count for the table, given its own settings.
-fn volumes(target: &Target, own: &Ini) -> Result<Vec<TableOption>, String> {
+/// The volumes that count for the table, given its own settings, and the
+/// section each is in.
+fn volumes(target: &Target, options: &Options, own: &Ini) -> Result<Vec<(&'static str, TableOption)>, String> {
     // A table without an .ini uses its folder's, and that one is VPX's own
     // when the table sits beside a portable VPX in a folder of that name.
     let real = |p: &Path| std::fs::canonicalize(p).ok();
@@ -44,24 +48,32 @@ fn volumes(target: &Target, own: &Ini) -> Result<Vec<TableOption>, String> {
     // Without one of its own, the table has what VPX's settings say.
     let volume = |key: &str, label: &str| TableOption::volume(key, label, TableOption::volume(key, label, 100.0).value(main.get(PLAYER_SECTION, key)));
     let v109 = target.table.format == Format::V10_9;
-    let mut list = vec![
-        volume("MusicVolume", if v109 { "Backglass (Music, Callouts)" } else { "Music" }),
-        volume("SoundVolume", "Playfield (Mechanical Sounds)"),
-    ];
+    let mut list = Vec::new();
+    if let Some(rom) = options.rom.as_deref().filter(|_| !v109).and_then(pinmame::rom) {
+        let unset = pinmame::default_volume();
+        let now = pinmame::volume(&rom).unwrap_or(unset);
+        list.push((ROM_SECTION, TableOption::decibels(&rom, "Game (ROM Music, Speech)", unset.into(), now.into())));
+    }
+    if v109 {
+        list.push((PLAYER_SECTION, volume("MusicVolume", "Backglass (Music, Callouts)")));
+    } else if options.music {
+        list.push((PLAYER_SECTION, volume("MusicVolume", "Music Files")));
+    }
+    list.push((PLAYER_SECTION, volume("SoundVolume", "Playfield (Mechanical Sounds)")));
     let haptic = own.get(PLAYER_SECTION, "SoundDeviceHaptic").or(main.get(PLAYER_SECTION, "SoundDeviceHaptic"));
     if v109 && haptic.is_some_and(|d| !d.trim().is_empty()) {
-        list.push(volume("HapticVolume", "Shaker / Exciters"));
+        list.push((PLAYER_SECTION, volume("HapticVolume", "Shaker / Exciters")));
     }
     Ok(list)
 }
 
-fn items<'a>(volumes: &'a [TableOption], options: &'a Options) -> Vec<Item<'a>> {
-    volumes.iter().map(|option| Item { section: PLAYER_SECTION, option }).chain(sounds(options)).collect()
+fn items<'a>(volumes: &'a [(&'static str, TableOption)], options: &'a Options) -> Vec<Item<'a>> {
+    volumes.iter().map(|(section, option)| Item { section, option }).chain(sounds(options)).collect()
 }
 
 pub fn info(backups: &Path, target: &Target, options: &Options) -> Result<Info, String> {
     let own = ini_at(&target.table.ini())?;
-    let volumes = volumes(target, &own)?;
+    let volumes = volumes(target, options, &own)?;
     let mut rows: Vec<Row> = items(&volumes, options).iter().map(|i| i.row(&SOUND, &own)).collect();
     let options = rows.split_off(volumes.len());
     Ok(Info { table: number(&target.table.path), volumes: rows, options, undo: has_undo(backups, &SOUND, &target.table.path) })
@@ -70,7 +82,7 @@ pub fn info(backups: &Path, target: &Target, options: &Options) -> Result<Info, 
 /// Saves `wanted` (names and numbers) for the table. `running`: it's up,
 /// or on its way.
 pub fn save(backups: &Path, target: &Target, options: &Options, wanted: &[(String, f64)], running: bool) -> Result<Change, String> {
-    let volumes = volumes(target, &ini_at(&target.table.ini())?)?;
+    let volumes = volumes(target, options, &ini_at(&target.table.ini())?)?;
     save_page(backups, &SOUND, &target.table, &items(&volumes, options), wanted, running)
 }
 
@@ -107,7 +119,7 @@ mod tests {
         std::fs::write(root.join("T.ini"), "[Player]\nSoundVolume = 45\nSoundDeviceHaptic = Shaker\n").unwrap();
         assert_eq!(shown(&t), ["MusicVolume=80", "SoundVolume=45", "HapticVolume=100"]);
         let old = Target { table: TableFile { format: Format::V10_8, ..t.table.clone() }, ..t.clone() };
-        assert_eq!(shown(&old).len(), 2, "10.8 has no haptic volume");
+        assert_eq!(shown(&old), ["SoundVolume=45"], "10.8 has no haptic volume, and music only for a script that plays it");
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -200,6 +212,36 @@ mod tests {
         // One Undo for both.
         undo(&backups, &t.table, false).unwrap();
         assert_eq!(std::fs::read_to_string(&ini).unwrap(), start);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_108_table_has_its_roms_volume() {
+        let (t, root) = target("rom", Format::V10_8);
+        let (backups, ini, rom) = (root.join("backups"), root.join("T.ini"), "rptest_rom");
+        pinmame::tests::never_run(rom);
+        let options = Options { rom: Some(rom.into()), music: true, ..Options::default() };
+        let keys = |t: &Target| -> Vec<String> {
+            let info = serde_json::to_value(info(&backups, t, &options).unwrap()).unwrap();
+            info["volumes"].as_array().unwrap().iter().map(|r| format!("{}={}", r["key"].as_str().unwrap(), r["value"])).collect()
+        };
+        assert_eq!(keys(&t), ["MusicVolume=80.0", "SoundVolume=100.0"], "never run, so it has no settings");
+        pinmame::tests::has_run(rom);
+        assert_eq!(keys(&t), ["VPinMAME/rptest_rom=0.0", "MusicVolume=80.0", "SoundVolume=100.0"]);
+        let new = Target { table: TableFile { format: Format::V10_9, ..t.table.clone() }, ..t.clone() };
+        assert!(!keys(&new)[0].starts_with("VPinMAME"), "10.9 plays it itself");
+        // By itself it leaves the table's file alone.
+        save(&backups, &t, &options, &[("VPinMAME/rptest_rom".into(), -10.0)], true).unwrap();
+        assert!(pinmame::volume(rom) == Some(-10) && !ini.exists());
+        save(&backups, &t, &options, &[("VPinMAME/rptest_rom".into(), -32.0), ("SoundVolume".into(), 50.0)], true).unwrap();
+        settle(&backups);
+        assert_eq!(keys(&t), ["VPinMAME/rptest_rom=-32.0", "MusicVolume=80.0", "SoundVolume=50.0"]);
+        assert!(save(&backups, &t, &options, &[("VPinMAME/rptest_rom".into(), 1.0)], false).is_err());
+        undo(&backups, &t.table, false).unwrap();
+        assert_eq!(keys(&t), ["VPinMAME/rptest_rom=-10.0", "MusicVolume=80.0", "SoundVolume=100.0"]);
+        undo(&backups, &t.table, false).unwrap();
+        assert_eq!(pinmame::volume(rom), None);
+        pinmame::tests::never_run(rom);
         let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -198,10 +198,11 @@ The list is read from the script without running it, so options made up while th
 *For the same tables as Table Options.*
 
 - **Decibel meter**, using the phone's microphone: how loud it is now, and the minimum, average and peak since you started it, which stay on screen after you stop it. It's approximate, since phones differ, but good for getting tables equally loud, and you can adjust it to match a real meter. It needs the page's [secure address](#address-pin-and-firewall).
-- **The volumes VPX has for that table:** *Backglass* (music, callouts and the game itself), *Playfield* (mechanical sounds) and, in 10.9 with a haptic sound device set up in VPX, *Shaker / Exciters*.
+- **The volumes VPX has for that table:** *Backglass* (music, callouts and the game itself), *Playfield* (mechanical sounds) and, in 10.9 with a haptic sound device set up in VPX, *Shaker / Exciters*. In 10.8, *Music Files* takes the place of *Backglass*, on tables whose script plays some.
+- **Game**, on 10.8 tables that run a ROM: its music, speech and effects, which come from Visual PinMAME there. This is Visual PinMAME's own volume for the ROM, in decibels, so tables with the same ROM share it. It shows once the ROM has run on the cabinet.
 - **Table's Own Sounds:** the options about sound from the table's F12 menu (its own volumes, music, callouts and the like, picked by the words in their names).
 
-*Save* puts them in the table's own `.ini`, so other tables and VPX's own settings stay as they are. As on Table Options, the table uses them from its next start or *Restart Table*. *Undo Last Save* steps back; every Save first copies the `.ini` to `backups\sound`.
+*Save* puts them in the table's own `.ini` (*Game* goes in Visual PinMAME's settings), so other tables and VPX's own settings stay as they are. As on Table Options, the table uses them from its next start or *Restart Table*. *Undo Last Save* steps back; every Save first copies the `.ini` to `backups\sound`.
 
 #### Playfield Size & Position
 

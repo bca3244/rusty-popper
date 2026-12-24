@@ -82,6 +82,12 @@ fn registered_popper_dir() -> Option<PathBuf> {
     Path::new(exe.trim()).parent().map(Path::to_path_buf)
 }
 
+/// The DLL (for programs like this one) of a class registered with Windows.
+pub fn registered_dll(class: &str) -> Option<PathBuf> {
+    let clsid = reg_string(&format!(r"{class}\CLSID"))?;
+    Some(reg_string(&format!(r"CLSID\{clsid}\InprocServer32"))?.trim_matches('"').into())
+}
+
 /// Default value of a key under HKEY_CLASSES_ROOT.
 fn reg_string(subkey: &str) -> Option<String> {
     use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CLASSES_ROOT, RRF_RT_REG_SZ};
