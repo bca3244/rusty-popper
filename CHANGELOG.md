@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.54] - 2026-12-24
+
+### Changed
+- **Phone remote → Table Sound & Volume:** the options about sound in a table's F12 menu, such as *Ball Roll Volume*, music choices, callouts and shaker sound, are now here, under *Table's Own Sounds*, instead of on *Table Options*. They're saved and undone together with the table's volumes. *Table Options* has a button that goes to them. They're picked by the words in their names.
+
 ## [0.4.53] - 2026-12-23
 
 ### Changed

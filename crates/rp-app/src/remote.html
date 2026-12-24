@@ -109,13 +109,13 @@
   .due { margin: 12px 0 6px; padding: 10px 12px; border-radius: 10px; background: rgba(208,138,78,.14); border: 1px solid rgba(208,138,78,.45); color: var(--copper); font-size: 14px; text-align: center; }
   .due[hidden] { display: none; }
   /* Table Options: a row per F12 option, and a bar that stays in reach. */
-  #opts .row label, #sound-list .row label { white-space: normal; overflow-wrap: anywhere; }
-  #opts .row, #sound-list .row { padding: 6px 0; }
-  #opts .row:first-child, #sound-list .row:first-child { border-top: 0; }
-  #opts .row.tall, #sound-list .row.tall { display: block; }
-  #opts select { max-width: 55%; min-width: 0; text-overflow: ellipsis; }
-  #opts .changed label, #sound-list .changed label { color: var(--copper); }
-  #opts .changed label::after, #sound-list .changed label::after { content: " •"; }
+  #opts .row label, #sound .sounds .row label { white-space: normal; overflow-wrap: anywhere; }
+  #opts .row, #sound .sounds .row { padding: 6px 0; }
+  #opts .row:first-child, #sound .sounds .row:first-child { border-top: 0; }
+  #opts .row.tall, #sound .sounds .row.tall { display: block; }
+  #opts select, #sound .sounds select { max-width: 55%; min-width: 0; text-overflow: ellipsis; }
+  #opts .changed label, #sound .sounds .changed label { color: var(--copper); }
+  #opts .changed label::after, #sound .sounds .changed label::after { content: " •"; }
   #opts-help, #opts-more, #sound-help { color: var(--dim); font-size: 14px; margin: 0 0 12px; }
   #opts-title, #sound-title { font-size: 18px; font-weight: 650; margin: 0 0 4px; }
   #opts-bar, #sound-bar { position: sticky; bottom: 0; background: var(--bg); padding: 6px 0 10px; border-top: 1px solid var(--line); }
@@ -375,6 +375,7 @@
     <p id="opts-help"></p>
     <div class="card group" id="opts-list" hidden></div>
     <p id="opts-more" hidden>This table has more options than are listed here (DIP switches or ROM volume, say). Those are in its F12 menu.</p>
+    <button id="opts-sound" hidden>Go to Sound Options</button>
     <button id="opts-defaults" hidden>Set All to Defaults</button>
     <button id="opts-undo" hidden>Undo Last Save</button>
     <p class="due" hidden>Restart the table to see your changes.</p>
@@ -397,7 +398,8 @@
     </div>
     <p id="sound-title"></p>
     <p id="sound-help"></p>
-    <div class="card group" id="sound-list" hidden></div>
+    <div class="card group sounds" id="sound-list" hidden></div>
+    <div class="card group sounds" id="sound-own" hidden><h2>Table's Own Sounds</h2><div></div></div>
     <button id="sound-undo" hidden>Undo Last Save</button>
     <p class="due" hidden>Restart the table to hear your changes.</p>
     <button id="sound-restart" class="power" hidden>Restart Table</button>
@@ -1354,9 +1356,11 @@ async function loadSound(saved) {
     if (got && !saved && soundChanges().length) { soundButtons(); return; }
     if (got) {
       soundId = got.table;
-      soundList = got.volumes.map((o) => ({ ...o, now: o.value }));
+      soundList = got.volumes.concat(got.options).map((o) => ({ ...o, step: Number(o.step.toPrecision(6)), now: o.value }));
       $("sound-undo").dataset.undo = got.undo ? "1" : "";
-      $("sound-list").replaceChildren(...soundList.map((o, i) => optRow(o, "vol-" + i, () => { soundNote(""); soundButtons(); })));
+      const rows = soundList.map((o, i) => optRow(o, "vol-" + i, () => { soundNote(""); soundButtons(); }));
+      $("sound-list").replaceChildren(...rows.splice(0, got.volumes.length));
+      $("sound-own").lastElementChild.replaceChildren(...rows);
     } else problem = why;
   } catch (e) { if (gen === soundGen) problem = "Cabinet not reachable"; }
   if (gen !== soundGen) return;
@@ -1366,9 +1370,10 @@ async function loadSound(saved) {
 function soundButtons() {
   const n = soundChanges().length, up = soundState === "playing";
   $("sound-title").textContent = soundTable || "No VPX table selected";
-  $("sound-help").textContent = !soundTable ? "Pick a VPX 10.8 or 10.9 table on the wheel." : !soundList ? "Reading the table's volumes…"
+  $("sound-help").textContent = !soundTable ? "Pick a VPX 10.8 or 10.9 table on the wheel." : !soundList ? "Reading the table's sound settings…"
     : "Saved for this table only. " + (up ? "Saved changes are heard after a restart." : "Saved changes are heard when the table starts.");
   $("sound-list").hidden = !soundList;
+  $("sound-own").hidden = !soundList || !$("sound-own").lastElementChild.childElementCount;
   // Just saved: it stays a moment, with its check mark.
   const saved = !n && $("sound-save").classList.contains("done");
   $("sound-save").hidden = !n && !saved;
@@ -1377,7 +1382,7 @@ function soundButtons() {
   $("sound-undo").hidden = !soundList || !$("sound-undo").dataset.undo;
   $("sound-undo").disabled = soundBusy;
   $("sound-restart").hidden = !up || !soundTable;
-  for (const el of $("sound-list").querySelectorAll("input, button")) el.disabled = soundBusy;
+  for (const el of document.querySelectorAll("#sound .sounds :is(input, select, button)")) el.disabled = soundBusy;
 }
 async function soundDo(b, path, args, wait) {
   if (soundBusy) return;
@@ -1399,7 +1404,7 @@ async function soundDo(b, path, args, wait) {
   mark(b, done, soundButtons);
   if (done) { poll1(); await loadSound(true); } else soundButtons();
 }
-$("sound-save").addEventListener("click", () => soundDo($("sound-save"), "/api/sound/save", soundChanges().map((o) => "&o." + encodeURIComponent(o.key) + "=" + Math.round(o.now)).join(""), "Saving…"));
+$("sound-save").addEventListener("click", () => soundDo($("sound-save"), "/api/sound/save", soundChanges().map((o) => "&o." + encodeURIComponent(o.key) + "=" + Number(o.now.toFixed(6))).join(""), "Saving…"));
 $("sound-undo").addEventListener("click", () => soundDo($("sound-undo"), "/api/sound/undo", "", "Undoing…"));
 function soundDisarm() {
   clearTimeout(soundArmed);
@@ -1469,6 +1474,7 @@ async function loadOpts(saved) {
       optsId = got.table;
       optsList = got.options.map((o) => ({ ...o, step: Number(o.step.toPrecision(6)), now: o.value }));
       $("opts-more").hidden = !got.more;
+      $("opts-sound").dataset.some = got.sound ? "1" : "";
       $("opts-undo").dataset.undo = got.undo ? "1" : "";
       optsDraw();
     } else problem = why;
@@ -1485,8 +1491,9 @@ function optsButtons() {
   for (const id of ["opts-prev", "opts-next", "opts-pick"]) $(id).disabled = optsBusy || optsMoving;
   $("opts-title").textContent = optsTable || "No VPX table selected";
   $("opts-help").textContent = !optsTable ? "Pick a VPX 10.8 or 10.9 table on the wheel." : !optsList ? "Reading the table's options…"
-    : !some ? "This table's script has no options of its own." : "The options in this table's F12 menu. " + (up ? "Saved changes show after a restart." : "Saved changes show when the table starts.");
+    : !some ? $("opts-sound").dataset.some ? "This table's only options are about sound." : "This table's script has no options of its own." : "The options in this table's F12 menu. " + (up ? "Saved changes show after a restart." : "Saved changes show when the table starts.");
   $("opts-list").hidden = !some;
+  $("opts-sound").hidden = !optsList || !$("opts-sound").dataset.some;
   if (!optsList) $("opts-more").hidden = true;
   // Just saved: it stays a moment, with its check mark.
   const saved = !n && $("opts-save").classList.contains("done");
@@ -1637,6 +1644,7 @@ async function optsDo(b, path, args, wait) {
   mark(b, done, optsButtons);
   if (done) { poll1(); await loadOpts(true); } else optsButtons();
 }
+$("opts-sound").addEventListener("click", () => openView("sound"));
 $("opts-save").addEventListener("click", () => optsDo($("opts-save"), "/api/options/save", optsChanges().map((o) => "&o." + encodeURIComponent(o.key) + "=" + Number(o.now.toFixed(6))).join(""), "Saving…"));
 $("opts-undo").addEventListener("click", () => optsDo($("opts-undo"), "/api/options/undo", "", "Undoing…"));
 $("opts-defaults").addEventListener("click", () => {

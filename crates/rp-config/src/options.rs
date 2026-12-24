@@ -109,6 +109,21 @@ impl TableOption {
         }
     }
 
+    /// Whether it's about sound, going by the words in its name ("Ball Roll
+    /// Volume", "Music", "Shaker SSF"): the phone's Table Sound & Volume page has
+    /// those, Table Options the rest.
+    pub fn is_sound(&self) -> bool {
+        const WORDS: &[&str] = &[
+            "volume", "volumes", "vol", "sound", "sounds", "soundtrack", "audio", "music", "song", "songs", "callout", "callouts", "shoutout", "shoutouts", "voice", "voices", "speech", "noise", "noises", "ssf", "altsound",
+            "mute", "loudness",
+        ];
+        // Lights that go with the music, not the music.
+        const NOT: &[&str] = &["light", "lights", "lighting", "led", "leds", "flasher", "flashers"];
+        let label = self.label.to_ascii_lowercase();
+        let has = |list: &[&str]| label.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| list.contains(&w));
+        has(WORDS) && !has(NOT)
+    }
+
     fn stepped(&self, n: f64) -> f64 {
         (self.min + ((n - self.min) / self.step).round() * self.step).clamp(self.min, self.max)
     }
@@ -808,6 +823,17 @@ Sub Table1_OptionEvent(ByVal eventId)
     v = Table1.Option("Broken", 5, 0, 1, 1, 0)
 End Sub
 "#;
+
+    #[test]
+    fn sound_options_go_by_their_names() {
+        let is = |label: &str| TableOption::volume("k", label, 100.0).is_sound();
+        for yes in ["Mech Volume", "Ball Roll Volume", "Music", "Sound Volqme", "Shoutout Volume", "Silly noises On/Off", "Shaker SSF Intensity", "Shepard audio lines", "Music for nonPup users On/Off: RESTART REQUIRED", "--- AUDIO SETTINGS ---"] {
+            assert!(is(yes), "{yes}");
+        }
+        for no in ["Speaker Ring", "Stern Speaker Experience Lighting", "Music Reactive Lights", "Outpost Difficulty", "Volumetric Fog", "Side Blades"] {
+            assert!(!is(no), "{no}");
+        }
+    }
 
     #[test]
     fn reads_the_options_a_script_declares() {

@@ -1297,15 +1297,20 @@ fn wanted(query: &str) -> Option<Vec<(String, f64)>> {
     list.filter(|w| !w.is_empty())
 }
 
-/// Table Sound & Volume: the table's volumes.
+/// Table Sound & Volume: the table's volumes, and its script's sound options.
 fn sound_info(shared: &Shared) -> Response {
     let Some((target, _)) = options_target(shared) else { return text(409, "Pick a VPX 10.8 or 10.9 table on the wheel first") };
-    json_or(crate::sound::info(&backups(), &target))
+    // A script that can't be read (that's logged) doesn't take the volumes away.
+    let options = shared.options.read(&target.table).unwrap_or_default();
+    json_or(crate::sound::info(&backups(), &target, &options))
 }
 
 fn sound_save(shared: &Shared, query: &str) -> Response {
-    let Some(wanted) = wanted(query) else { return text(400, "Bad volumes") };
-    options_change(shared, query, |target, running| crate::sound::save(&backups(), target, &wanted, running))
+    let Some(wanted) = wanted(query) else { return text(400, "Bad settings") };
+    options_change(shared, query, |target, running| {
+        let options = shared.options.read(&target.table).unwrap_or_default();
+        crate::sound::save(&backups(), target, &options, &wanted, running)
+    })
 }
 
 fn options_save(shared: &Shared, query: &str) -> Response {
