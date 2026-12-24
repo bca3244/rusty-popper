@@ -23,6 +23,8 @@ use rp_config::vpx::Ini;
 use serde::Serialize;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::SystemTime;
 
 /// What the page is told.
 #[derive(Debug, Serialize)]
@@ -92,22 +94,38 @@ fn volumes(target: &Target, options: &Options, own: &Ini) -> Result<Vec<Volume>,
     if haptic.is_some_and(|d| !d.trim().is_empty()) {
         list.push(volume("HapticVolume", "Shaker / Exciters"));
     }
-    // A sound pack plays in place of the game's own sound.
-    let pack = options.game != Game::None && (has_folder(&beside(target, "altsound")) || has_folder(&beside(target, "pinmame").join("altsound")));
-    let pups = main.get("Plugin.PUP", "PUPFolder").is_some_and(|f| !f.trim().is_empty());
+    // VPX's own plugins are on unless they're turned off, others only once
+    // they're turned on.
+    let on = |id: &str| {
+        let get = |ini: &Ini| ini.get(&format!("Plugin.{id}"), "Enable").map(|v| v.trim().to_ascii_lowercase()).filter(|v| !v.is_empty());
+        get(own).or_else(|| get(&main)).map_or(id != "B2SPro", |v| v != "0" && v != "false")
+    };
+    let folder = |section: &str, key: &str| [own, &main].iter().find_map(|i| i.get(section, key).filter(|f| !f.trim().is_empty())).map(|f| PathBuf::from(f.trim()));
+    // A sound pack plays in place of the game's own sound. If it isn't sure
+    // that there's one, both have their level.
+    let pack = if options.game == Game::None || !on("AltSound") {
+        Pack::None
+    } else {
+        pack(target, options, &[beside(target, "altsound"), beside(target, "pinmame").join("altsound")], folder("Plugin.AltSound", "Folder"))
+    };
+    let game = |game| options.game == game && pack != Pack::Found;
+    let pup = pack_of_pup(target, options, folder("Plugin.PUP", "PUPFolder"));
+    // There are two plugins for backglass files, each with its own level.
+    let backglass = has_backglass_sounds(target);
     let sources = [
-        ("VPMU", "Game (Music, Speech)", "VPMU", options.game == Game::Vpmu && !pack),
-        ("PinMAME", "Game (ROM Music, Speech)", "PinMAME, in VPX", options.game == Game::PinMame && !pack),
-        ("AltSound", "Sound Pack", "AltSound", pack),
-        ("PUP", "PuP Pack", "PinUP Player, in VPX", has_folder(&beside(target, "pupvideos")) || (options.pup && pups)),
-        ("B2S", "Backglass File's Sounds", "B2S backglass", has_backglass_sounds(target)),
+        ("VPMU", "Game (Music, Speech)", "VPMU", game(Game::Vpmu)),
+        ("PinMAME", "Game (ROM Music, Speech)", "PinMAME, in VPX", game(Game::PinMame)),
+        ("AltSound", "Sound Pack", "AltSound", pack != Pack::None),
+        ("PUP", "PuP Pack", "PinUP Player, in VPX", pup != Pack::None),
+        ("B2S", "Backglass File's Sounds", "B2S backglass", backglass),
+        ("B2SPro", "Backglass File's Sounds", "B2S Pro backglass", backglass),
         ("WMP", "Music Player", "Windows Media Player, in VPX", options.wmp),
     ];
     for (id, label, from, used) in sources {
         let key = format!("AudioSource.{id}.Gain");
         // One that was set for this table counts too.
-        if used || own.get(PLAYER_SECTION, &key).is_some_and(|v| !v.trim().is_empty()) {
-            let unset = TableOption::gain(&key, label, 1.0).value(main.get(PLAYER_SECTION, &key));
+        if on(id) && (used || own.get(PLAYER_SECTION, &key).is_some_and(|v| !v.trim().is_empty())) {
+            let unset = TableOption::gain(&key, label, 1.0).exact(main.get(PLAYER_SECTION, &key)).unwrap_or(1.0);
             list.push(Volume { section: PLAYER_SECTION, option: TableOption::gain(&key, label, unset), from, source: true });
         }
     }
@@ -119,15 +137,49 @@ fn beside(target: &Target, name: &str) -> PathBuf {
     target.table.path.with_file_name(name)
 }
 
-/// Whether there's a folder in that one (a pack, by its game's name).
-fn has_folder(folder: &Path) -> bool {
-    std::fs::read_dir(folder).is_ok_and(|d| d.flatten().any(|e| e.path().is_dir()))
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Pack {
+    None,
+    /// There are packs, and nothing says whose.
+    Unsure,
+    Found,
+}
+
+/// Whether the table has a pack: a folder with its game's name in one of
+/// `beside` the table, or in the one set for `all` tables.
+fn pack(target: &Target, options: &Options, beside: &[PathBuf], all: Option<PathBuf>) -> Pack {
+    if beside.iter().chain(&all).any(|d| options.names.iter().any(|n| d.join(n).is_dir())) {
+        return Pack::Found;
+    }
+    let has_folder = |d: &PathBuf| std::fs::read_dir(d).is_ok_and(|d| d.flatten().any(|e| e.path().is_dir()));
+    // By another name it can still be this table's, unless others are here too.
+    if (options.names.is_empty() || !has_neighbours(&target.table.path)) && beside.iter().any(has_folder) { Pack::Unsure } else { Pack::None }
+}
+
+fn pack_of_pup(target: &Target, options: &Options, all: Option<PathBuf>) -> Pack {
+    pack(target, options, &[beside(target, "pupvideos")], all.map(|d| d.join("pupvideos")))
+}
+
+/// Whether other tables share the table's folder.
+fn has_neighbours(table: &Path) -> bool {
+    let other = |p: PathBuf| p != table && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("vpx"));
+    table.parent().and_then(|d| std::fs::read_dir(d).ok()).is_some_and(|d| d.flatten().any(|e| other(e.path())))
 }
 
 /// Whether the table's backglass file has sounds in it. It's XML, with the
-/// pictures in it too, so it can be big: read in pieces.
+/// pictures in it too, so it can be big: read in pieces, and only again once
+/// it has changed.
 fn has_backglass_sounds(target: &Target) -> bool {
-    std::fs::File::open(target.table.path.with_extension("directb2s")).is_ok_and(|f| contains(f, b"<Sound ").unwrap_or(false))
+    static KNOWN: Mutex<Option<(PathBuf, SystemTime, u64, bool)>> = Mutex::new(None);
+    let path = target.table.path.with_extension("directb2s");
+    let Some((time, size)) = std::fs::metadata(&path).ok().and_then(|m| Some((m.modified().ok()?, m.len()))) else { return false };
+    let known = || KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((.., has)) = known().as_ref().filter(|(p, t, s, _)| (p, *t, *s) == (&path, time, size)) {
+        return *has;
+    }
+    let Ok(has) = std::fs::File::open(&path).and_then(|f| contains(f, b"<Sound ")) else { return false };
+    *known() = Some((path, time, size, has));
+    has
 }
 
 fn contains(mut from: impl Read, what: &[u8]) -> std::io::Result<bool> {
@@ -319,14 +371,64 @@ mod tests {
         std::fs::create_dir_all(root.join("pupvideos").join("mm")).unwrap();
         std::fs::create_dir_all(root.join("altsound").join("mm")).unwrap();
         std::fs::write(root.join("T.directb2s"), "<B2S><Image Value=\"AAAA\"/><Sounds><Sound Name=\"a\"/></Sounds></B2S>").unwrap();
-        assert_eq!(of(&t, &game(Game::PinMame)), ["AltSound=1", "PUP=0.51", "B2S=1"], "a sound pack plays instead of the ROM");
-        assert_eq!(of(&t, &game(Game::None)), ["PUP=0.51", "B2S=1"]);
+        let named = |name: &str| Options { names: vec![name.into()], ..game(Game::PinMame) };
+        assert_eq!(of(&t, &named("mm")), ["AltSound=1", "PUP=0.505523", "B2S=1"], "a sound pack plays instead of the ROM");
+        // A pack with another name, or for a script that doesn't say: maybe.
+        assert_eq!(of(&t, &named("mm_109c")), ["PinMAME=1", "AltSound=1", "PUP=0.505523", "B2S=1"]);
+        assert_eq!(of(&t, &game(Game::PinMame)), ["PinMAME=1", "AltSound=1", "PUP=0.505523", "B2S=1"]);
+        // In a folder with other tables it's another's.
+        std::fs::write(root.join("Other.vpx"), "").unwrap();
+        assert_eq!(of(&t, &named("mm_109c")), ["PinMAME=1", "B2S=1"]);
+        assert_eq!(of(&t, &named("mm")), ["AltSound=1", "PUP=0.505523", "B2S=1"]);
+        std::fs::remove_file(root.join("Other.vpx")).unwrap();
+        // Which plugins are on, and the folder for all tables' packs.
+        let main = std::fs::read_to_string(root.join("main.ini")).unwrap();
+        let all = root.join("all");
+        std::fs::create_dir_all(all.join("mm_109c")).unwrap();
+        std::fs::write(root.join("main.ini"), format!("{main}[Plugin.B2S]\nEnable = 0\n[Plugin.B2SPro]\nEnable = 1\n[Plugin.PUP]\nEnable = 0\n[Plugin.AltSound]\nEnable =\nFolder = {}\n", all.display())).unwrap();
+        assert_eq!(of(&t, &named("mm_109c")), ["AltSound=1", "B2SPro=1"]);
+        std::fs::write(root.join("main.ini"), format!("{main}[Plugin.AltSound]\nEnable = 0\n")).unwrap();
+        assert_eq!(of(&t, &named("mm")), ["PinMAME=1", "PUP=0.505523", "B2S=1"]);
+        std::fs::write(root.join("main.ini"), main).unwrap();
+        assert_eq!(of(&t, &game(Game::None)), ["PUP=0.505523", "B2S=1"]);
         let old = Target { table: TableFile { format: Format::V10_8, ..t.table.clone() }, ..t.clone() };
         assert!(of(&old, &game(Game::PinMame)).is_empty(), "10.8 has none");
         // Saved for the table, it shows even if the source isn't found.
         save(&root.join("backups"), &t, &game(Game::PinMame), &[("AudioSource.AltSound.Gain".into(), 0.7)], false).unwrap();
         assert_eq!(std::fs::read_to_string(root.join("T.ini")).unwrap().replace('\r', ""), "[Player]\nAudioSource.AltSound.Gain = 0.7\n");
         assert_eq!(of(&t, &game(Game::None))[0], "AltSound=0.7");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_level_saved_during_a_game_outlives_a_finer_one() {
+        let (t, root) = target("finer", Format::V10_9);
+        let (backups, ini) = (root.join("backups"), root.join("T.ini"));
+        let options = Options { names: vec!["mm".into()], ..Options::default() };
+        std::fs::create_dir_all(root.join("pupvideos").join("mm")).unwrap();
+        let level = |n: f64| save(&backups, &t, &options, &[("AudioSource.PUP.Gain".into(), n)], true).unwrap();
+        // The table's own, then only VPX's.
+        for (own, main) in [("[Player]\nAudioSource.PUP.Gain = 0.505523\n", ""), ("", "[Player]\nAudioSource.PUP.Gain = 0.505523\n")] {
+            std::fs::write(&ini, own).unwrap();
+            std::fs::write(root.join("main.ini"), main).unwrap();
+            level(0.8);
+            let read = || std::fs::read_to_string(&ini).unwrap().replace('\r', "").trim().to_string();
+            let saved = read();
+            // VPX writes what it started with as it closes.
+            std::fs::write(&ini, "[Player]\nAudioSource.PUP.Gain = 0.505523\n").unwrap();
+            settle(&backups);
+            assert_eq!(read(), saved);
+            // Undone meanwhile: it's what it was, to the last digit.
+            level(0.9);
+            undo(&backups, &t.table, true).unwrap();
+            settle(&backups);
+            assert_eq!(read(), saved);
+            // Set in its F12 menu: that stays.
+            level(0.3);
+            std::fs::write(&ini, "[Player]\nAudioSource.PUP.Gain = 0.81\n").unwrap();
+            settle(&backups);
+            assert_eq!(std::fs::read_to_string(&ini).unwrap(), "[Player]\nAudioSource.PUP.Gain = 0.81\n");
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 

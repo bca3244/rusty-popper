@@ -311,6 +311,8 @@ pub fn save_page(backups: &Path, page: &Page, table: &TableFile, items: &[Item],
         let before = item.saved(&ini);
         let was = o.text(o.value(before.as_deref())).unwrap_or_default();
         if was != now {
+            // What VPX has, not to the nearest step: `settle` looks for it.
+            let was = if item.section == PLAYER_SECTION { o.exact(before.as_deref()).map_or(was, |n| n.to_string()) } else { was };
             let section = (item.section != page.section).then(|| item.section.to_string());
             steps.retain(|s| s.key != o.key || s.section != section);
             steps.push(Step { section, key: o.key.clone(), before, was, now });
