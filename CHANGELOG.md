@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.57] - 2026-12-24
+
+### Added
+- **Phone remote → Table Sound & Volume:** *ROM Volume*, at the top below the decibel meter, changes the volume the game keeps itself while the table runs. It has the buttons from inside a real machine's coin door, laid out for the game's maker with how to use them, and a live picture of the screen the game's menu is on, so you can do it all from the phone. You hear it at once, without a restart. It's there for tables whose ROM has a volume of its own: Bally / Williams from 1990 on, Sega, Stern from 1999 on, Capcom, and the VPMU tables. Older games have a knob instead, which isn't emulated.
+
 ## [0.4.56] - 2026-12-24
 
 ### Added

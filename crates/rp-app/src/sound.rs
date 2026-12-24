@@ -12,13 +12,16 @@
 //! VPX reads them as the table starts, so they're saved as Table Options'
 //! are, with the same copies, Undo and `settle`.
 //!
+//! Above them is the volume the game keeps itself, which only its own menu can
+//! change: the page has buttons for that, and a picture of the screen it's on.
+//!
 //! Below them are the options about sound in the table's script (see
 //! `TableOption::is_sound`), which Table Options leaves out.
 
 use crate::fit::Target;
 use crate::pinmame;
 use crate::tableopts::{has_undo, ini_at, number, save_page, sounds, undo_page, Change, Item, Row, TableFile, PLAYER_SECTION, ROM_SECTION, SOUND};
-use rp_config::options::{Format, Game, Options, TableOption};
+use rp_config::options::{Format, Game, Options, Service, TableOption};
 use rp_config::vpx::Ini;
 use serde::Serialize;
 use std::io::Read;
@@ -31,6 +34,8 @@ use std::time::SystemTime;
 pub struct Info {
     /// Names the table in Save and Undo.
     pub table: String,
+    /// The buttons that change the game's own volume, if it has one.
+    pub rom: Option<&'static str>,
     pub volumes: Vec<VolumeRow>,
     /// The script's own.
     pub options: Vec<Row>,
@@ -214,9 +219,17 @@ pub fn info(backups: &Path, target: &Target, options: &Options) -> Result<Info, 
     let own = ini_at(&target.table.ini())?;
     let volumes = volumes(target, options, &own)?;
     let mut rows: Vec<Row> = items(&volumes, options).iter().map(|i| i.row(&SOUND, &own)).collect();
+    let rom = options.service.map(|s| match (s, target.table.format) {
+        (Service::Door, _) => "door",
+        (Service::Sam, _) => "sam",
+        // Only 10.9's scripts have a door for these.
+        (Service::Whitestar, Format::V10_9) => "whitestar-door",
+        (Service::Whitestar, _) => "whitestar",
+        (Service::Capcom, _) => "capcom",
+    });
     let options = rows.split_off(volumes.len());
     let volumes = rows.into_iter().zip(&volumes).map(|(row, v)| VolumeRow { row, from: v.from, source: v.source }).collect();
-    Ok(Info { table: number(&target.table.path), volumes, options, undo: has_undo(backups, &SOUND, &target.table.path) })
+    Ok(Info { table: number(&target.table.path), rom, volumes, options, undo: has_undo(backups, &SOUND, &target.table.path) })
 }
 
 /// Saves `wanted` (names and numbers) for the table. `running`: it's up,

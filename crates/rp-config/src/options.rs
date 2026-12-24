@@ -183,6 +183,8 @@ pub struct Options {
     /// It plays music files through VPX.
     pub music: bool,
     pub game: Game,
+    /// How the game's own volume is changed, if it has one.
+    pub service: Option<Service>,
     /// It starts PinUP Player.
     pub pup: bool,
     /// It plays music with Windows Media Player.
@@ -201,6 +203,22 @@ pub enum Game {
     PinMame,
     /// VPMUnleashed's plugin, for Stern Spike 2 and some remakes.
     Vpmu,
+}
+
+/// How the volume a game keeps itself is changed, on the buttons inside the
+/// coin door of the real machine. Older games have a knob there instead,
+/// which isn't emulated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Service {
+    /// Back, Minus, Plus and Select, with the door open: Bally / Williams from
+    /// 1990 on, Stern Spike and the remakes.
+    Door,
+    /// The same four, and the door doesn't matter: Stern S.A.M.
+    Sam,
+    /// Black, Green and Red: Sega and Stern Whitestar.
+    Whitestar,
+    /// The door opens a menu, which the flippers and Start work.
+    Capcom,
 }
 
 /// The table's options, from the script VPX would run.
@@ -739,6 +757,24 @@ fn game(tokens: &[Token], names: &HashMap<String, Value>) -> Game {
     }
 }
 
+/// By the system script it loads.
+fn service(tokens: &[Token], game: Game) -> Option<Service> {
+    match game {
+        Game::None => None,
+        Game::Vpmu => Some(Service::Door),
+        Game::PinMame => tokens.iter().find_map(|t| match t {
+            Token::Text(s) => match s.trim().to_ascii_lowercase().as_str() {
+                "wpc.vbs" | "p2k.vbs" | "spike1.vbs" => Some(Service::Door),
+                "sam.vbs" => Some(Service::Sam),
+                "sega.vbs" => Some(Service::Whitestar),
+                "capcom.vbs" => Some(Service::Capcom),
+                _ => None,
+            },
+            _ => None,
+        }),
+    }
+}
+
 /// The game a script starts in Visual PinMAME. Tables that don't use it may
 /// have a `cGameName` too, for the cabinet's lights.
 fn rom(game: Game, names: &HashMap<String, Value>) -> Option<String> {
@@ -760,6 +796,7 @@ pub fn parse(script: &str, format: Format) -> Options {
         rom: rom(game, &names),
         music: calls_to(&tokens, &["playmusic"]),
         game,
+        service: service(&tokens, game),
         pup: has_text(&tokens, &["PinUpPlayer.PinDisplay"]),
         wmp: has_text(&tokens, &["WMPlayer.OCX"]),
         names: names.iter().filter_map(named).collect(),
@@ -922,6 +959,19 @@ End Sub
         // An original table: the name is for the lights.
         assert_eq!(of("Const cGameName = \"rock\"\nSub Table1_Init\nPlayMusic \"a.mp3\"\nEnd Sub"), (None, true));
         assert_eq!(of("Sub PlayMusic(x)\nEnd Sub\nLoadVPM \"1\", \"WPC.VBS\", 3\n'cGameName = \"x\""), (None, false));
+    }
+
+    #[test]
+    fn knows_how_the_games_own_volume_is_changed() {
+        let of = |s: &str| parse(s, Format::V10_8).service;
+        assert_eq!(of("LoadVPM \"03060000\", \"Capcom.VBS\", 3.10"), Some(Service::Capcom));
+        assert_eq!(of("LoadVPM \"01560000\", \"WPC.VBS\", 3.26"), Some(Service::Door));
+        assert_eq!(of("LoadVPM \"01560000\", \"sam.VBS\", 3.10"), Some(Service::Sam));
+        assert_eq!(of("LoadVPM \"01560000\", \"SEGA.VBS\", 3.10"), Some(Service::Whitestar));
+        assert_eq!(of("Set Controller = CreateObject(\"VPMU.Controller\")"), Some(Service::Door));
+        // A knob, and tables without a ROM.
+        assert_eq!(of("LoadVPM \"01560000\", \"S11.VBS\", 3.10"), None);
+        assert_eq!(of("Const cGameName = \"rock\", other = \"sam.vbs\""), None);
     }
 
     #[test]

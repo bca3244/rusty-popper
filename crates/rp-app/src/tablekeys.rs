@@ -1,6 +1,7 @@
 //! The phone remote's Table Buttons: pressing Start, Launch Ball, Coin or
 //! Pause in the table that's running, as its keyboard keys, and holding its
-//! flippers down while a finger is on the phone's button.
+//! flippers down while a finger is on the phone's button. Also the buttons
+//! inside a real machine's coin door, for the volume a game keeps itself.
 
 use rp_config::vpx;
 
@@ -13,6 +14,9 @@ pub enum TableButton {
     Pause,
     LeftFlipper,
     RightFlipper,
+    CoinDoor,
+    /// VPX's Service #1 to #4: 7, 8, 9 and 0.
+    Service(u8),
 }
 
 impl TableButton {
@@ -24,6 +28,11 @@ impl TableButton {
             "pause" => TableButton::Pause,
             "lflip" => TableButton::LeftFlipper,
             "rflip" => TableButton::RightFlipper,
+            "door" => TableButton::CoinDoor,
+            "service1" => TableButton::Service(1),
+            "service2" => TableButton::Service(2),
+            "service3" => TableButton::Service(3),
+            "service4" => TableButton::Service(4),
             _ => return None,
         })
     }
@@ -37,10 +46,15 @@ impl TableButton {
             TableButton::Pause => "pause",
             TableButton::LeftFlipper => "leftflipper",
             TableButton::RightFlipper => "rightflipper",
+            TableButton::CoinDoor => "coindoor",
+            TableButton::Service(1) => "service1",
+            TableButton::Service(2) => "service2",
+            TableButton::Service(3) => "service3",
+            TableButton::Service(_) => "service4",
         }
     }
 
-    /// Visual Pinball's standard key (1, Enter, 5, P, left / right Shift), which Future Pinball
+    /// Visual Pinball's standard key (1, Enter, 5, P, left / right Shift, End, 7 8 9 0), which Future Pinball
     /// and older VPX versions use too unless set up otherwise.
     fn default_vk(self) -> u16 {
         match self {
@@ -50,6 +64,11 @@ impl TableButton {
             TableButton::Pause => 0x50,
             TableButton::LeftFlipper => 0xA0,
             TableButton::RightFlipper => 0xA1,
+            TableButton::CoinDoor => 0x23,
+            TableButton::Service(1) => 0x37,
+            TableButton::Service(2) => 0x38,
+            TableButton::Service(3) => 0x39,
+            TableButton::Service(_) => 0x30,
         }
     }
 
@@ -70,13 +89,18 @@ impl TableButton {
             TableButton::Pause => "Pause",
             TableButton::LeftFlipper => "Left Flipper",
             TableButton::RightFlipper => "Right Flipper",
+            TableButton::CoinDoor => "Coin Door",
+            TableButton::Service(1) => "Service Button 1 (Back)",
+            TableButton::Service(2) => "Service Button 2 (Minus)",
+            TableButton::Service(3) => "Service Button 3 (Plus)",
+            TableButton::Service(_) => "Service Button 4 (Select)",
         }
     }
 
-    /// The flippers are held down for as long as the phone's button is,
-    /// rather than tapped.
-    pub fn is_flipper(self) -> bool {
-        matches!(self, TableButton::LeftFlipper | TableButton::RightFlipper)
+    /// These can be held down for as long as the phone's button is, rather
+    /// than tapped: the flippers, and the coin door's, whose volume keeps moving.
+    pub fn can_hold(self) -> bool {
+        matches!(self, TableButton::LeftFlipper | TableButton::RightFlipper | TableButton::Service(_))
     }
 
     /// The key to press: the first key VPX 10.9 maps to this action (`ini`,
@@ -209,5 +233,10 @@ mod tests {
         assert_eq!(TableButton::RightFlipper.key(Some(&ini)), Ok(Key::Vk(0xA1)));
         assert_eq!(["lflip", "rflip"].map(TableButton::from_name), [Some(TableButton::LeftFlipper), Some(TableButton::RightFlipper)]);
         assert_eq!(["start", "launch", "coin", "pause", "exit"].map(TableButton::from_name), [Some(TableButton::Start), Some(TableButton::LaunchBall), Some(TableButton::Coin), Some(TableButton::Pause), None]);
+        // The coin door's buttons, as mapped (End, 9), else End and 7 8 9 0.
+        let ini = vpx::Ini::parse("[Input]\nMapping.CoinDoor = Key;77 | SDLJoy_1;17\nMapping.Service3 = SDLJoy_1;20 | Key;38\n");
+        assert_eq!(["door", "service3"].map(|b| TableButton::from_name(b).unwrap().key(Some(&ini))), [Ok(Key::Scan(0xE04F)), Ok(Key::Scan(0x0A))]);
+        assert_eq!(["door", "service1", "service2", "service3", "service4"].map(|b| TableButton::from_name(b).unwrap().key(None)), [0x23, 0x37, 0x38, 0x39, 0x30].map(|vk| Ok(Key::Vk(vk))));
+        assert_eq!(TableButton::from_name("service5"), None);
     }
 }

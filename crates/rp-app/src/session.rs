@@ -355,7 +355,7 @@ impl App {
         Ok(())
     }
 
-    /// The phone remote's Flipper buttons: puts `button`'s key down in the
+    /// The phone remote's Flipper and ROM Volume buttons: puts `button`'s key down in the
     /// running table (`Press`), keeps it down (`Refresh`, sent every moment
     /// while the finger stays on it) or lets it up (`Release`). A refresh
     /// for a flipper the cabinet already let go is refused, so a late one
@@ -397,7 +397,7 @@ impl App {
         Ok(())
     }
 
-    /// Lets go of flippers the phone stopped holding (no word for a moment)
+    /// Lets go of buttons the phone stopped holding (no word for a moment)
     /// or whose game has ended; all of them with `all`. A key-up Windows
     /// refuses (a UAC prompt in front, say) is tried again every tick for a
     /// while, so the key isn't left down.
