@@ -400,8 +400,8 @@
     </div>
     <p id="sound-title"></p>
     <p id="sound-help"></p>
-    <div class="card group sounds" id="sound-list" hidden></div>
-    <div class="card group sounds" id="sound-sources" hidden><h2>Backglass Sources</h2><p>How loud each one is within the Backglass volume. 100% leaves it as it is.</p><div></div></div>
+    <div class="card group sounds" id="sound-list" hidden><p>100 is full volume and 50 sounds about half as loud. VPX's own menu has other numbers for the same thing.</p><div></div></div>
+    <div class="card group sounds" id="sound-sources" hidden><h2>Backglass Sources</h2><p>How loud each one is within the Backglass volume. 100 leaves it as it is.</p><div></div></div>
     <div class="card group sounds" id="sound-own" hidden><h2>Table's Own Sounds</h2><p>From the table's script, as in its F12 menu.</p><div></div></div>
     <button id="sound-undo" hidden>Undo Last Save</button>
     <p class="due" hidden>Restart the table to hear your changes.</p>
@@ -1324,6 +1324,20 @@ $("db-adjust").querySelectorAll("button").forEach((b, i) => b.addEventListener("
 // running. Changes are kept here until Save, as on Table Options.
 let soundTable = "", soundKey = "", soundState = "", soundAway = null, soundList = null, soundId = "", soundGen = 0, soundBusy = false, soundArmed = 0;
 const soundNote = (text, err) => { $("sound-note").textContent = text; $("sound-note").className = err ? "err" : ""; };
+// The volumes are shown by how loud they sound: 100 is full, and each halving
+// is 10 dB, about half as loud. VPX takes the square root of its numbers, so
+// half of one is only 3 dB; Visual PinMAME's are decibels already.
+function soundScale(o) {
+  const db = o.unit === 3, full = o.source ? 1 : 100;
+  const to = (v) => Math.round(v <= (db ? -32 : 0) ? 0 : 100 * 2 ** (db ? v / 10 : Math.log10(v / full)));
+  const from = (n) => {
+    if (n === to(o.value)) return o.value; // as it was, to the last digit
+    const v = !n ? o.min : db ? 10 * Math.log2(n / 100) : full * 10 ** Math.log2(n / 100);
+    return Math.min(o.max, Math.max(o.min, Math.round(v / o.step) * o.step)) + 0; // (never -0)
+  };
+  // Above 100 only if it was already.
+  o.scale = { to, from, max: Math.max(100, to(o.value)) };
+}
 const soundChanges = () => (soundList || []).filter((o) => !optsSame(o, o.now, o.value));
 function showSound(s) {
   const table = s.opts && s.game ? s.game.title : "", key = s.table || "";
@@ -1360,6 +1374,7 @@ async function loadSound(saved) {
     if (got) {
       soundId = got.table;
       soundList = got.volumes.concat(got.options).map((o) => ({ ...o, step: Number(o.step.toPrecision(6)), now: o.value }));
+      soundList.slice(0, got.volumes.length).forEach(soundScale);
       $("sound-undo").dataset.undo = got.undo ? "1" : "";
       const rows = soundList.map((o, i) => optRow(o, "vol-" + i, () => { soundNote(""); soundButtons(); }));
       got.volumes.forEach((v, i) => {
@@ -1367,7 +1382,7 @@ async function loadSound(saved) {
         from.textContent = "From " + v.from;
         rows[i].querySelector("label").after(from);
       });
-      $("sound-list").replaceChildren(...rows.filter((_, i) => i < got.volumes.length && !got.volumes[i].source));
+      $("sound-list").lastElementChild.replaceChildren(...rows.filter((_, i) => i < got.volumes.length && !got.volumes[i].source));
       $("sound-sources").lastElementChild.replaceChildren(...rows.filter((_, i) => i < got.volumes.length && got.volumes[i].source));
       $("sound-own").lastElementChild.replaceChildren(...rows.slice(got.volumes.length));
     } else problem = why;
@@ -1517,7 +1532,7 @@ function optsButtons() {
   for (const el of $("opts-list").querySelectorAll("input, select, button")) el.disabled = optsBusy;
 }
 function optsText(o) {
-  if (o.unit === 3) return o.now <= -32 ? "Off" : o.now.toLocaleString("en-US").replace("-", "−") + " dB";
+  if (o.scale) return o.scale.to(o.now) ? String(o.scale.to(o.now)) : "Off";
   const scale = o.unit === 1 && o.step !== 1 ? 100 : 1, step = o.step * scale;
   let digits = 0;
   while (digits < 3 && Math.abs(step * 10 ** digits - Math.round(step * 10 ** digits)) > 1e-3) digits++;
@@ -1550,18 +1565,29 @@ function optRow(o, id, edited) {
     line.className = "nudge";
     input = document.createElement("input");
     input.type = "range";
-    input.min = o.min;
-    input.max = o.max;
-    input.step = o.step;
+    input.min = o.scale ? 0 : o.min;
+    input.max = o.scale ? o.scale.max : o.max;
+    input.step = o.scale ? 1 : o.step;
     less.textContent = "−";
     more.textContent = "+";
     less.setAttribute("aria-label", o.label + ": less");
     more.setAttribute("aria-label", o.label + ": more");
-    o.show = () => { input.value = o.now; out.textContent = optsText(o); mark(); };
-    const moved = () => { set(Number(input.value)); out.textContent = optsText(o); };
+    o.show = () => { input.value = o.scale ? o.scale.to(o.now) : o.now; out.textContent = optsText(o); mark(); };
+    const moved = () => { const n = Number(input.value); set(o.scale ? o.scale.from(n) : n); out.textContent = optsText(o); };
+    // To the next 5 on the scale, or on to one that's another number to VPX.
+    const nudge = (way) => {
+      const { from, max } = o.scale, was = o.now;
+      let n = o.scale.to(was);
+      do n = Math.min(max, Math.max(0, (way > 0 ? Math.floor(n / 5) + 1 : Math.ceil(n / 5) - 1) * 5));
+      while (n > 0 && n < max && (from(n) - was) * way <= 0);
+      set(from(n));
+      o.show();
+    };
     input.addEventListener("input", moved);
-    less.addEventListener("click", () => { input.stepDown(); moved(); });
-    more.addEventListener("click", () => { input.stepUp(); moved(); });
+    // Not every number can be: the slider goes to the one it became.
+    input.addEventListener("change", () => o.show());
+    less.addEventListener("click", () => { if (o.scale) { nudge(-1); return; } input.stepDown(); moved(); });
+    more.addEventListener("click", () => { if (o.scale) { nudge(1); return; } input.stepUp(); moved(); });
     line.append(less, input, more, out);
     row.append(label, line);
   }

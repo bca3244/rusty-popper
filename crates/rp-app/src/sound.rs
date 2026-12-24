@@ -129,6 +129,11 @@ fn volumes(target: &Target, options: &Options, own: &Ini) -> Result<Vec<Volume>,
             list.push(Volume { section: PLAYER_SECTION, option: TableOption::gain(&key, label, unset), from, source: true });
         }
     }
+    // One alone does the same as the Backglass volume, unless there are music
+    // files too. One that isn't as it comes stays, to be found.
+    let plain = |v: &Volume| v.option.value(own.get(PLAYER_SECTION, &v.option.key)) == 1.0;
+    let alone = list.iter().filter(|v| v.source).count() == 1 && !options.music;
+    list.retain(|v| !(alone && v.source && plain(v)));
     Ok(list)
 }
 
@@ -365,7 +370,12 @@ mod tests {
         };
         let game = |game| Options { game, ..Options::default() };
         assert!(of(&t, &game(Game::None)).is_empty());
-        assert_eq!(of(&t, &game(Game::Vpmu)), ["VPMU=1"]);
+        // One alone does what Backglass does, but not to music files, and it stays once it was changed.
+        assert!(of(&t, &game(Game::Vpmu)).is_empty());
+        assert_eq!(of(&t, &Options { music: true, ..game(Game::Vpmu) }), ["VPMU=1"]);
+        std::fs::write(root.join("T.ini"), "[Player]\nAudioSource.VPMU.Gain = 0.3\n").unwrap();
+        assert_eq!(of(&t, &game(Game::Vpmu)), ["VPMU=0.3"]);
+        std::fs::remove_file(root.join("T.ini")).unwrap();
         // A script that could start PinUP Player has nothing to play without a pack.
         assert_eq!(of(&t, &Options { pup: true, wmp: true, ..game(Game::PinMame) }), ["PinMAME=1", "WMP=1"]);
         std::fs::create_dir_all(root.join("pupvideos").join("mm")).unwrap();

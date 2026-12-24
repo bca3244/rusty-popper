@@ -80,7 +80,7 @@ impl TableOption {
 
     /// How loud one source of sound is in VPX 10.9: 0 to 2, where 1 leaves it as it is.
     pub fn gain(key: &str, label: &str, default: f64) -> TableOption {
-        TableOption { kind: Kind::Steps, max: 2.0, step: 0.01, default: default.clamp(0.0, 2.0), ..TableOption::volume(key, label, 0.0) }
+        TableOption { kind: Kind::Steps, max: 2.0, step: 0.0001, default: default.clamp(0.0, 2.0), ..TableOption::volume(key, label, 0.0) }
     }
 
     /// What `saved` (the `.ini`'s text) means to VPX; its default when
@@ -945,7 +945,7 @@ End Sub
     #[test]
     fn a_gain_is_written_as_vpx_does() {
         let g = TableOption::gain("AudioSource.PUP.Gain", "PUP", 0.505523);
-        assert_eq!((g.value(None), g.text(0.73).as_deref(), g.text(2.0).as_deref(), g.text(2.01)), (0.505523, Some("0.73"), Some("2.0"), None));
+        assert_eq!((g.value(None), g.text(0.0032).as_deref(), g.text(2.0).as_deref(), g.text(2.01)), (0.505523, Some("0.0032"), Some("2.0"), None));
         assert_eq!([None, Some("0.712345"), Some("x")].map(|s| g.exact(s).unwrap()), [0.505523, 0.712345, 0.505523]);
     }
 

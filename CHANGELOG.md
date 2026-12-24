@@ -2,6 +2,12 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.57] - 2026-12-24
+
+### Changed
+- **Phone remote → Table Sound & Volume:** the volumes now go from 0 to 100 by how loud they sound: 100 is full volume, 50 is about half as loud and 0 is off, so every part of a slider makes a similar difference. That goes for *Backglass*, *Playfield*, *Shaker / Exciters*, *Music Files*, *Game* on VPX 10.8 tables (it was in decibels) and *Backglass Sources* (they went to 200%, though most of the difference was below 10%). VPX's own F12 menu has other numbers for the same volumes. *−* and *+* move by 5.
+- **Phone remote → Table Sound & Volume:** *Backglass Sources* is hidden when a table has only one, since *Backglass* does the same then. It stays if the table also plays music files, or if that level was changed.
+
 ## [0.4.56] - 2026-12-24
 
 ### Added
