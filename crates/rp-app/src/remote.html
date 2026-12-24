@@ -113,6 +113,8 @@
   #opts .row, #sound .sounds .row { padding: 6px 0; }
   #opts .row:first-child, #sound .sounds .row:first-child { border-top: 0; }
   #opts .row.tall, #sound .sounds .row.tall { display: block; }
+  #sound .sounds small { display: block; color: var(--dim); font-size: 13px; }
+  #sound .sounds p { margin: 10px 0 4px; color: var(--dim); font-size: 14px; }
   #opts select, #sound .sounds select { max-width: 55%; min-width: 0; text-overflow: ellipsis; }
   #opts .changed label, #sound .sounds .changed label { color: var(--copper); }
   #opts .changed label::after, #sound .sounds .changed label::after { content: " •"; }
@@ -399,7 +401,8 @@
     <p id="sound-title"></p>
     <p id="sound-help"></p>
     <div class="card group sounds" id="sound-list" hidden></div>
-    <div class="card group sounds" id="sound-own" hidden><h2>Table's Own Sounds</h2><div></div></div>
+    <div class="card group sounds" id="sound-sources" hidden><h2>Backglass Sources</h2><p>How loud each one is within the Backglass volume. 100% leaves it as it is.</p><div></div></div>
+    <div class="card group sounds" id="sound-own" hidden><h2>Table's Own Sounds</h2><p>From the table's script, as in its F12 menu.</p><div></div></div>
     <button id="sound-undo" hidden>Undo Last Save</button>
     <p class="due" hidden>Restart the table to hear your changes.</p>
     <button id="sound-restart" class="power" hidden>Restart Table</button>
@@ -1359,8 +1362,14 @@ async function loadSound(saved) {
       soundList = got.volumes.concat(got.options).map((o) => ({ ...o, step: Number(o.step.toPrecision(6)), now: o.value }));
       $("sound-undo").dataset.undo = got.undo ? "1" : "";
       const rows = soundList.map((o, i) => optRow(o, "vol-" + i, () => { soundNote(""); soundButtons(); }));
-      $("sound-list").replaceChildren(...rows.splice(0, got.volumes.length));
-      $("sound-own").lastElementChild.replaceChildren(...rows);
+      got.volumes.forEach((v, i) => {
+        const from = document.createElement("small");
+        from.textContent = "From " + v.from;
+        rows[i].querySelector("label").after(from);
+      });
+      $("sound-list").replaceChildren(...rows.filter((_, i) => i < got.volumes.length && !got.volumes[i].source));
+      $("sound-sources").lastElementChild.replaceChildren(...rows.filter((_, i) => i < got.volumes.length && got.volumes[i].source));
+      $("sound-own").lastElementChild.replaceChildren(...rows.slice(got.volumes.length));
     } else problem = why;
   } catch (e) { if (gen === soundGen) problem = "Cabinet not reachable"; }
   if (gen !== soundGen) return;
@@ -1373,7 +1382,7 @@ function soundButtons() {
   $("sound-help").textContent = !soundTable ? "Pick a VPX 10.8 or 10.9 table on the wheel." : !soundList ? "Reading the table's sound settings…"
     : (soundList.some((o) => o.unit === 3) ? "Saved for this table only (Game: for every table with this ROM). " : "Saved for this table only. ") + (up ? "Saved changes are heard after a restart." : "Saved changes are heard when the table starts.");
   $("sound-list").hidden = !soundList;
-  $("sound-own").hidden = !soundList || !$("sound-own").lastElementChild.childElementCount;
+  for (const id of ["sound-sources", "sound-own"]) $(id).hidden = !soundList || !$(id).lastElementChild.childElementCount;
   // Just saved: it stays a moment, with its check mark.
   const saved = !n && $("sound-save").classList.contains("done");
   $("sound-save").hidden = !n && !saved;

@@ -78,6 +78,11 @@ impl TableOption {
         TableOption { min: -32.0, max: now.clamp(0.0, 32.0), default: default.clamp(-32.0, 32.0), unit: 3, ..TableOption::volume(key, label, 0.0) }
     }
 
+    /// How loud one source of sound is in VPX 10.9: 0 to 2, where 1 leaves it as it is.
+    pub fn gain(key: &str, label: &str, default: f64) -> TableOption {
+        TableOption { kind: Kind::Steps, max: 2.0, step: 0.01, default: default.clamp(0.0, 2.0), ..TableOption::volume(key, label, 0.0) }
+    }
+
     /// What `saved` (the `.ini`'s text) means to VPX; its default when
     /// there's none or it makes no sense.
     pub fn value(&self, saved: Option<&str>) -> f64 {
@@ -112,6 +117,13 @@ impl TableOption {
             Kind::Whole => number.map_or(self.default, |n| n.clamp(self.min, self.max)),
             Kind::Steps => number.map_or(self.default, |n| self.stepped(n)),
         }
+    }
+
+    /// What VPX takes `saved` for when it doesn't keep the option to its steps,
+    /// as with a gain set in its F12 menu ("0.505523").
+    pub fn exact(&self, saved: Option<&str>) -> Option<f64> {
+        let number = saved.and_then(|s| s.trim().parse::<f64>().ok()).filter(|n| n.is_finite());
+        (self.kind == Kind::Steps).then(|| number.unwrap_or(self.default).clamp(self.min, self.max))
     }
 
     /// Whether it's about sound, going by the words in its name ("Ball Roll
@@ -170,6 +182,25 @@ pub struct Options {
     pub rom: Option<String>,
     /// It plays music files through VPX.
     pub music: bool,
+    pub game: Game,
+    /// It starts PinUP Player.
+    pub pup: bool,
+    /// It plays music with Windows Media Player.
+    pub wmp: bool,
+    /// The names it gives its game (`cGameName`, `pGameName`, `B2ScGameName`):
+    /// a sound or PuP pack's folder has one of them.
+    pub names: Vec<String>,
+}
+
+/// What runs the game's own program (its ROM), if it has one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Game {
+    /// An original table, or an electromechanical one.
+    #[default]
+    None,
+    PinMame,
+    /// VPMUnleashed's plugin, for Stern Spike 2 and some remakes.
+    Vpmu,
 }
 
 /// The table's options, from the script VPX would run.
@@ -691,12 +722,28 @@ fn calls_to(tokens: &[Token], names: &[&str]) -> bool {
     })
 }
 
+/// Whether the script has one of these texts (names of what it starts).
+fn has_text(tokens: &[Token], texts: &[&str]) -> bool {
+    tokens.iter().any(|t| matches!(t, Token::Text(s) if texts.iter().any(|x| s.eq_ignore_ascii_case(x))))
+}
+
+fn game(tokens: &[Token], names: &HashMap<String, Value>) -> Game {
+    // The switch in scripts that can do without VPMU too.
+    let switch = names.get("spike2usevpmu").and_then(Value::number).map(|n| n != 0.0);
+    if has_text(tokens, &["VPMU.Controller"]) || switch.unwrap_or_else(|| has_text(tokens, &["spike2.vbs", "cgc.vbs"])) {
+        Game::Vpmu
+    } else if calls_to(tokens, &["loadvpm", "loadvpmalt", "loadvpinmame"]) || has_text(tokens, &["VPinMAME.Controller"]) {
+        Game::PinMame
+    } else {
+        Game::None
+    }
+}
+
 /// The game a script starts in Visual PinMAME. Tables that don't use it may
 /// have a `cGameName` too, for the cabinet's lights.
-fn rom(tokens: &[Token], names: &HashMap<String, Value>) -> Option<String> {
-    let starts = calls_to(tokens, &["loadvpm", "loadvpmalt", "loadvpinmame"]) || tokens.iter().any(|t| matches!(t, Token::Text(s) if s.eq_ignore_ascii_case("VPinMAME.Controller")));
+fn rom(game: Game, names: &HashMap<String, Value>) -> Option<String> {
     match names.get("cgamename") {
-        Some(Value::Text(name)) if starts => Some(name.trim().to_string()),
+        Some(Value::Text(name)) if game == Game::PinMame => Some(name.trim().to_string()),
         _ => None,
     }
 }
@@ -704,7 +751,20 @@ fn rom(tokens: &[Token], names: &HashMap<String, Value>) -> Option<String> {
 pub fn parse(script: &str, format: Format) -> Options {
     let tokens = live(tokens(script));
     let names = constants(&tokens);
-    let mut out = Options { rom: rom(&tokens, &names), music: calls_to(&tokens, &["playmusic"]), ..Options::default() };
+    let game = game(&tokens, &names);
+    let named = |(k, v): (&String, &Value)| match v {
+        Value::Text(name) if k.ends_with("gamename") && !name.trim().is_empty() => Some(name.trim().to_string()),
+        _ => None,
+    };
+    let mut out = Options {
+        rom: rom(game, &names),
+        music: calls_to(&tokens, &["playmusic"]),
+        game,
+        pup: has_text(&tokens, &["PinUpPlayer.PinDisplay"]),
+        wmp: has_text(&tokens, &["WMPlayer.OCX"]),
+        names: names.iter().filter_map(named).collect(),
+        ..Options::default()
+    };
     let mut keys = HashSet::new();
     let mut unread = HashSet::new();
     let mut calls = 0;
@@ -862,6 +922,31 @@ End Sub
         // An original table: the name is for the lights.
         assert_eq!(of("Const cGameName = \"rock\"\nSub Table1_Init\nPlayMusic \"a.mp3\"\nEnd Sub"), (None, true));
         assert_eq!(of("Sub PlayMusic(x)\nEnd Sub\nLoadVPM \"1\", \"WPC.VBS\", 3\n'cGameName = \"x\""), (None, false));
+    }
+
+    #[test]
+    fn knows_what_plays_the_sound() {
+        let of = |s: &str| {
+            let o = parse(s, Format::V10_9);
+            (o.game, o.pup, o.wmp)
+        };
+        assert_eq!(of("Const Spike2UseVPMU = True\nSet Controller = CreateObject(\"VPMU.Controller\")"), (Game::Vpmu, false, false));
+        assert_eq!(of("LoadVPMALT \"1\", \"spike2.vbs\", 3\nSet P = CreateObject(\"PinUpPlayer.PinDisplay\")"), (Game::Vpmu, true, false));
+        // VPMU turned off in the script.
+        let off = parse("Const Spike2UseVPMU = False, cGameName = \"jw\"\nLoadVPM \"1\", \"sam.VBS\", 3", Format::V10_8);
+        assert_eq!((off.game, off.rom.as_deref()), (Game::PinMame, Some("jw")));
+        let mut names = parse("Const cGameName = \"mm_109c\"\nDim pGameName : pGameName = \"mm\"\nConst cOther = \"x\"", Format::V10_9).names;
+        names.sort();
+        assert_eq!(names, ["mm", "mm_109c"]);
+        assert_eq!(of("LoadVPM \"01560000\", \"WPC.VBS\", 3.26 ' not VPMU.Controller"), (Game::PinMame, false, false));
+        assert_eq!(of("Sub LoadVPM(a, b, c)\nEnd Sub\nSet M = CreateObject(\"WMPlayer.OCX\")"), (Game::None, false, true));
+    }
+
+    #[test]
+    fn a_gain_is_written_as_vpx_does() {
+        let g = TableOption::gain("AudioSource.PUP.Gain", "PUP", 0.505523);
+        assert_eq!((g.value(None), g.text(0.73).as_deref(), g.text(2.0).as_deref(), g.text(2.01)), (0.505523, Some("0.73"), Some("2.0"), None));
+        assert_eq!([None, Some("0.712345"), Some("x")].map(|s| g.exact(s).unwrap()), [0.505523, 0.712345, 0.505523]);
     }
 
     #[test]
