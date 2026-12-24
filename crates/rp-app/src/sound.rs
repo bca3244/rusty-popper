@@ -6,10 +6,13 @@
 //!
 //! VPX reads them as the table starts, so they're saved as Table Options'
 //! are, with the same copies, Undo and `settle`.
+//!
+//! Below them are the options about sound in the table's script (see
+//! `TableOption::is_sound`), which Table Options leaves out.
 
 use crate::fit::Target;
-use crate::tableopts::{has_undo, ini_at, number, save_page, undo_page, Change, Row, TableFile, PLAYER_SECTION, SOUND};
-use rp_config::options::{Format, TableOption};
+use crate::tableopts::{has_undo, ini_at, number, save_page, sounds, undo_page, Change, Item, Row, TableFile, PLAYER_SECTION, SOUND};
+use rp_config::options::{Format, Options, TableOption};
 use rp_config::vpx::Ini;
 use serde::Serialize;
 use std::path::Path;
@@ -20,6 +23,8 @@ pub struct Info {
     /// Names the table in Save and Undo.
     pub table: String,
     pub volumes: Vec<Row>,
+    /// The script's own.
+    pub options: Vec<Row>,
     /// There is a Save to undo.
     pub undo: bool,
 }
@@ -50,20 +55,26 @@ fn volumes(target: &Target, own: &Ini) -> Result<Vec<TableOption>, String> {
     Ok(list)
 }
 
-pub fn info(backups: &Path, target: &Target) -> Result<Info, String> {
+fn items<'a>(volumes: &'a [TableOption], options: &'a Options) -> Vec<Item<'a>> {
+    volumes.iter().map(|option| Item { section: PLAYER_SECTION, option }).chain(sounds(options)).collect()
+}
+
+pub fn info(backups: &Path, target: &Target, options: &Options) -> Result<Info, String> {
     let own = ini_at(&target.table.ini())?;
-    let volumes = volumes(target, &own)?.iter().map(|o| Row::new(o, own.get(PLAYER_SECTION, &o.key))).collect();
-    Ok(Info { table: number(&target.table.path), volumes, undo: has_undo(backups, &SOUND, &target.table.path) })
+    let volumes = volumes(target, &own)?;
+    let mut rows: Vec<Row> = items(&volumes, options).iter().map(|i| i.row(&SOUND, &own)).collect();
+    let options = rows.split_off(volumes.len());
+    Ok(Info { table: number(&target.table.path), volumes: rows, options, undo: has_undo(backups, &SOUND, &target.table.path) })
 }
 
-/// Saves `wanted` (names and percentages) for the table. `running`: it's up,
+/// Saves `wanted` (names and numbers) for the table. `running`: it's up,
 /// or on its way.
-pub fn save(backups: &Path, target: &Target, wanted: &[(String, f64)], running: bool) -> Result<Change, String> {
-    let list = volumes(target, &ini_at(&target.table.ini())?)?;
-    save_page(backups, &SOUND, &target.table, &list, wanted, running)
+pub fn save(backups: &Path, target: &Target, options: &Options, wanted: &[(String, f64)], running: bool) -> Result<Change, String> {
+    let volumes = volumes(target, &ini_at(&target.table.ini())?)?;
+    save_page(backups, &SOUND, &target.table, &items(&volumes, options), wanted, running)
 }
 
-/// Puts the volumes the last Save changed back to what they were.
+/// Puts the settings the last Save changed back to what they were.
 pub fn undo(backups: &Path, table: &TableFile, running: bool) -> Result<Change, String> {
     undo_page(backups, &SOUND, table, running)
 }
@@ -84,7 +95,7 @@ mod tests {
 
     /// "name=value" of every volume shown.
     fn shown(t: &Target) -> Vec<String> {
-        let info = serde_json::to_value(info(&t.table.path.with_file_name("backups"), t).unwrap()).unwrap();
+        let info = serde_json::to_value(info(&t.table.path.with_file_name("backups"), t, &Options::default()).unwrap()).unwrap();
         info["volumes"].as_array().unwrap().iter().map(|r| format!("{}={}", r["key"].as_str().unwrap(), r["value"].as_f64().unwrap())).collect()
     }
 
@@ -107,12 +118,12 @@ mod tests {
         let main = std::fs::read(root.join("main.ini")).unwrap();
         let before = "[Player]\nBallSize = 1\n\n[TableOption]\nMusicVolume = 3\n";
         std::fs::write(&ini, before).unwrap();
-        assert!(save(&backups, &t, &[("MusicVolume".into(), 45.0)], false).unwrap().message.starts_with("Saved 1 volume."));
+        assert!(save(&backups, &t, &Options::default(), &[("MusicVolume".into(), 45.0)], false).unwrap().message.starts_with("Saved 1 setting."));
         assert_eq!(shown(&t), ["MusicVolume=45", "SoundVolume=100"]);
         // The script's option of the same name is another thing.
         assert!(std::fs::read_to_string(&ini).unwrap().ends_with("[TableOption]\nMusicVolume = 3\n"));
-        assert!(save(&backups, &t, &[("MusicVolume".into(), 101.0)], false).is_err());
-        assert!(save(&backups, &t, &[("BallSize".into(), 1.0)], false).is_err());
+        assert!(save(&backups, &t, &Options::default(), &[("MusicVolume".into(), 101.0)], false).is_err());
+        assert!(save(&backups, &t, &Options::default(), &[("BallSize".into(), 1.0)], false).is_err());
         assert!(crate::tableopts::undo(&backups, &t.table, false).is_err(), "Table Options has nothing to undo");
         undo(&backups, &t.table, false).unwrap();
         assert_eq!(std::fs::read_to_string(&ini).unwrap(), before);
@@ -131,12 +142,12 @@ mod tests {
         std::fs::write(&main, "[Player]\nMusicVolume = 80\n").unwrap();
         let t = Target { table: TableFile { path: folder.join("T.vpx"), ..t.table.clone() }, main_ini: Some(main.clone()), ..t };
         let backups = root.join("backups");
-        assert!(info(&backups, &t).is_err());
-        assert!(save(&backups, &t, &[("MusicVolume".into(), 45.0)], false).is_err());
+        assert!(info(&backups, &t, &Options::default()).is_err());
+        assert!(save(&backups, &t, &Options::default(), &[("MusicVolume".into(), 45.0)], false).is_err());
         assert_eq!(std::fs::read_to_string(&main).unwrap(), "[Player]\nMusicVolume = 80\n");
         // With its own file, it's a table like any other.
         std::fs::write(folder.join("T.ini"), "").unwrap();
-        save(&backups, &t, &[("MusicVolume".into(), 45.0)], false).unwrap();
+        save(&backups, &t, &Options::default(), &[("MusicVolume".into(), 45.0)], false).unwrap();
         assert_eq!(shown(&t)[0], "MusicVolume=45");
         assert_eq!(std::fs::read_to_string(&main).unwrap(), "[Player]\nMusicVolume = 80\n");
         let _ = std::fs::remove_dir_all(root);
@@ -148,16 +159,47 @@ mod tests {
         let (backups, ini) = (root.join("backups"), root.join("T.ini"));
         let start = "[Player]\nMusicVolume = 60\n";
         std::fs::write(&ini, start).unwrap();
-        assert!(save(&backups, &t, &[("MusicVolume".into(), 45.0)], true).unwrap().message.ends_with("Restart the table to hear it."));
+        assert!(save(&backups, &t, &Options::default(), &[("MusicVolume".into(), 45.0)], true).unwrap().message.ends_with("Restart the table to hear it."));
         // VPX writes what it started with as it closes.
         std::fs::write(&ini, start).unwrap();
         settle(&backups);
         assert_eq!(shown(&t)[0], "MusicVolume=45");
         // Set in its F12 menu meanwhile: that stays.
-        save(&backups, &t, &[("MusicVolume".into(), 30.0)], true).unwrap();
+        save(&backups, &t, &Options::default(), &[("MusicVolume".into(), 30.0)], true).unwrap();
         std::fs::write(&ini, "[Player]\nMusicVolume = 72\n").unwrap();
         settle(&backups);
         assert_eq!(shown(&t)[0], "MusicVolume=72");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn has_the_scripts_sound_options_and_table_options_the_rest() {
+        let (t, root) = target("script", Format::V10_9);
+        let (backups, ini) = (root.join("backups"), root.join("T.ini"));
+        // One has the name of a volume of VPX's.
+        let options = rp_config::options::parse("x = T.Option(\"Mech Volume\",0,1,0.01,0.8,1)\nx = T.Option(\"Side Blades\",0,1,1,1,0)\nx = T.Option(\"SoundVolume Sounds\",0,1,1,0,0,Array(\"A\",\"B\"))", t.table.format);
+        let keys = |rows: &serde_json::Value| -> Vec<String> { rows.as_array().unwrap().iter().map(|r| format!("{}={}", r["key"].as_str().unwrap(), (r["value"].as_f64().unwrap() * 100.0).round() / 100.0)).collect() };
+        let sound = || serde_json::to_value(info(&backups, &t, &options).unwrap()).unwrap();
+        let start = "[Player]\nMusicVolume = 60\n\n[TableOption]\nMech_Volume = 0.5\nSide_Blades = 0\n";
+        std::fs::write(&ini, start).unwrap();
+        assert_eq!(keys(&sound()["options"]), ["TableOption/Mech_Volume=0.5", "TableOption/SoundVolume_Sounds=0"]);
+        assert_eq!(keys(&sound()["volumes"]), ["MusicVolume=60", "SoundVolume=100"]);
+        let rest = serde_json::to_value(crate::tableopts::info(&backups, &t, &options).unwrap()).unwrap();
+        assert_eq!((keys(&rest["options"]), &rest["sound"]), (vec!["Side_Blades=0".to_string()], &serde_json::json!(true)));
+        // Not one of Table Options' any more, nor the other way round.
+        assert!(crate::tableopts::save(&backups, &t.table, &options, &[("Mech_Volume".into(), 0.6)], false).is_err());
+        assert!(save(&backups, &t, &options, &[("TableOption/Side_Blades".into(), 1.0)], false).is_err());
+        // Both kinds in one Save, during a game, and VPX writes its own as it closes.
+        let wanted = [("MusicVolume".into(), 45.0), ("TableOption/Mech_Volume".into(), 0.7)];
+        assert!(save(&backups, &t, &options, &wanted, true).unwrap().message.starts_with("Saved 2 settings."));
+        let saved = "[Player]\nMusicVolume = 45\n\n[TableOption]\nMech_Volume = 0.7\nSide_Blades = 0\n";
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), saved);
+        std::fs::write(&ini, start).unwrap();
+        settle(&backups);
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), saved);
+        // One Undo for both.
+        undo(&backups, &t.table, false).unwrap();
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), start);
         let _ = std::fs::remove_dir_all(root);
     }
 }

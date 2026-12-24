@@ -30,6 +30,7 @@ pub const PLAYER_SECTION: &str = "Player";
 pub struct Page {
     name: &'static str,
     dir: &'static str,
+    /// (An item in another section has it in front of its key: see `Item`.)
     section: &'static str,
     one: &'static str,
     /// What one does with a change.
@@ -37,7 +38,36 @@ pub struct Page {
 }
 
 const PAGE: Page = Page { name: "Table Options", dir: "table-options", section: OPTION_SECTION, one: "option", verb: "see" };
-pub const SOUND: Page = Page { name: "Table Sound & Volume", dir: "sound", section: PLAYER_SECTION, one: "volume", verb: "hear" };
+pub const SOUND: Page = Page { name: "Table Sound & Volume", dir: "sound", section: PLAYER_SECTION, one: "setting", verb: "hear" };
+
+/// One setting a page has, and the section of the `.ini` it's in.
+pub struct Item<'a> {
+    pub section: &'static str,
+    pub option: &'a TableOption,
+}
+
+impl Item<'_> {
+    /// What the page calls it: its key, with the section too when that isn't
+    /// the page's own (a script's option can have the name of a VPX setting).
+    pub fn id(&self, page: &Page) -> String {
+        if self.section == page.section { self.option.key.clone() } else { format!("{}/{}", self.section, self.option.key) }
+    }
+
+    pub fn row(&self, page: &Page, ini: &Ini) -> Row {
+        Row { key: self.id(page), ..Row::new(self.option, ini.get(self.section, &self.option.key)) }
+    }
+}
+
+/// A script's options that Table Options has: those about sound are on Table
+/// Sound & Volume.
+fn listed(options: &Options) -> impl Iterator<Item = Item<'_>> {
+    options.list.iter().filter(|o| !o.is_sound()).map(|option| Item { section: OPTION_SECTION, option })
+}
+
+/// And the ones about sound.
+pub fn sounds(options: &Options) -> impl Iterator<Item = Item<'_>> {
+    options.list.iter().filter(|o| o.is_sound()).map(|option| Item { section: OPTION_SECTION, option })
+}
 
 /// A `.vpx`, and the VPX version that runs it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -101,7 +131,7 @@ impl Cache {
     /// Whether Table Options has anything to show for a table: Next and
     /// Previous pass over one that hasn't, or can't be read (that's logged).
     pub fn has_options(&self, table: &TableFile) -> bool {
-        self.read(table).is_ok_and(|o| !o.list.is_empty())
+        self.read(table).is_ok_and(|o| listed(&o).next().is_some())
     }
 }
 
@@ -149,6 +179,8 @@ pub struct Info {
     /// Names the table in Save and Undo.
     pub table: String,
     pub options: Vec<Row>,
+    /// It has some about sound too, on Table Sound & Volume.
+    pub sound: bool,
     /// The table has options that can't be listed here.
     pub more: bool,
     /// There is a Save to undo.
@@ -165,10 +197,19 @@ pub struct Change {
 /// what that meant, and the text after.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Step {
+    /// `None`: the page's own section.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    section: Option<String>,
     key: String,
     before: Option<String>,
     was: String,
     now: String,
+}
+
+impl Step {
+    fn section(&self, page: &Page) -> &str {
+        self.section.as_deref().unwrap_or(page.section)
+    }
 }
 
 /// Options saved while a table was up: what it started with and what they
@@ -229,11 +270,11 @@ pub(crate) fn ini_at(path: &Path) -> Result<Ini, String> {
 
 pub fn info(backups: &Path, target: &Target, options: &Options) -> Result<Info, String> {
     let ini = ini_at(&target.table.ini())?;
-    let rows = options.list.iter().map(|o| Row::new(o, ini.get(OPTION_SECTION, &o.key)));
     Ok(Info {
         title: target.title.clone(),
         table: number(&target.table.path),
-        options: rows.collect(),
+        options: listed(options).map(|i| i.row(&PAGE, &ini)).collect(),
+        sound: sounds(options).next().is_some(),
         more: options.unread > 0 || (target.table.format == Format::V10_9 && others_saved(&ini, &options.list) > 0),
         undo: has_undo(backups, &PAGE, &target.table.path),
     })
@@ -242,11 +283,11 @@ pub fn info(backups: &Path, target: &Target, options: &Options) -> Result<Info, 
 /// Saves `wanted` (keys and numbers) in the table's settings file.
 /// `running`: the table is up, or on its way.
 pub fn save(backups: &Path, table: &TableFile, options: &Options, wanted: &[(String, f64)], running: bool) -> Result<Change, String> {
-    save_page(backups, &PAGE, table, &options.list, wanted, running)
+    save_page(backups, &PAGE, table, &listed(options).collect::<Vec<_>>(), wanted, running)
 }
 
-/// The same for `page`, with `options` the ones it has.
-pub fn save_page(backups: &Path, page: &Page, table: &TableFile, options: &[TableOption], wanted: &[(String, f64)], running: bool) -> Result<Change, String> {
+/// The same for `page`, with `items` the ones it has.
+pub fn save_page(backups: &Path, page: &Page, table: &TableFile, items: &[Item], wanted: &[(String, f64)], running: bool) -> Result<Change, String> {
     let _writing = writing();
     let path = table.ini();
     if table.format == Format::V10_9 && !path.is_file() && table.path.with_extension("pov").is_file() {
@@ -255,22 +296,23 @@ pub fn save_page(backups: &Path, page: &Page, table: &TableFile, options: &[Tabl
     }
     let ini = ini_at(&path)?;
     let mut steps: Vec<Step> = Vec::new();
-    for (key, n) in wanted {
-        let o = options.iter().find(|o| o.key == *key).ok_or_else(|| format!("The table's {}s changed: open this page again", page.one))?;
+    for (id, n) in wanted {
+        let item = items.iter().find(|i| i.id(page) == *id).ok_or_else(|| format!("The table's {}s changed: open this page again", page.one))?;
+        let o = item.option;
         let now = o.text(*n).ok_or_else(|| format!("{} can't be set to that", o.label))?;
-        let before = ini.get(page.section, key).map(str::to_string);
+        let before = ini.get(item.section, &o.key).map(str::to_string);
         let was = o.text(o.value(before.as_deref())).unwrap_or_default();
         if was != now {
-            steps.retain(|s| s.key != o.key);
-            steps.push(Step { key: o.key.clone(), before, was, now });
+            let section = (item.section != page.section).then(|| item.section.to_string());
+            steps.retain(|s| s.key != o.key || s.section != section);
+            steps.push(Step { section, key: o.key.clone(), before, was, now });
         }
     }
     if steps.is_empty() {
         return Ok(Change { message: "Already saved".into() });
     }
     let bytes = read(&path)?;
-    let edits: Vec<(&str, Option<&str>)> = steps.iter().map(|s| (s.key.as_str(), Some(s.now.as_str()))).collect();
-    let after = edit_ini(&bytes, page.section, &edits).ok_or("The table's settings file isn't plain text")?;
+    let after = edited(&bytes, page, &steps, |s| Some(&s.now))?;
     let kept = next_copy(&dir(backups, page, &table.path)).and_then(|copy| {
         std::fs::write(copy.with_extension("json"), serde_json::to_vec(&steps)?)?;
         std::fs::write(&copy, &bytes)?;
@@ -282,12 +324,24 @@ pub fn save_page(backups: &Path, page: &Page, table: &TableFile, options: &[Tabl
         return Err(format!("Couldn't write the table's settings: {e}"));
     }
     if running {
-        note(backups, page, table, steps.iter().map(|s| (s.key.clone(), s.was.clone(), s.now.clone())));
+        note(backups, page, table, steps.iter().map(|s| (s, s.was.clone(), s.now.clone())));
     }
     let list: Vec<String> = steps.iter().map(|s| format!("{} {} (was {})", s.key, s.now, s.was)).collect();
     log::info!("{}: {}: {}", page.name, path.display(), list.join(", "));
     let what = if steps.len() == 1 { format!("1 {}", page.one) } else { format!("{} {}s", steps.len(), page.one) };
     Ok(Change { message: format!("Saved {what}. {}", when(page, running)) })
+}
+
+/// The settings file with `text` of each step in it.
+fn edited<'a>(bytes: &[u8], page: &Page, steps: &'a [Step], text: impl Fn(&'a Step) -> Option<&'a str>) -> Result<Vec<u8>, String> {
+    let mut bytes = bytes.to_vec();
+    for section in [PLAYER_SECTION, OPTION_SECTION] {
+        let edits: Vec<(&str, Option<&str>)> = steps.iter().filter(|s| s.section(page) == section).map(|s| (s.key.as_str(), text(s))).collect();
+        if !edits.is_empty() {
+            bytes = edit_ini(&bytes, section, &edits).ok_or("The table's settings file isn't plain text")?;
+        }
+    }
+    Ok(bytes)
 }
 
 fn when(page: &Page, running: bool) -> String {
@@ -306,11 +360,10 @@ pub fn undo_page(backups: &Path, page: &Page, table: &TableFile, running: bool) 
     let kept = last_save(backups, page, &table.path).ok_or("Nothing to undo for this table")?;
     let steps: Vec<Step> = std::fs::read(kept.with_extension("json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or("The backup can't be read")?;
     let path = table.ini();
-    let edits: Vec<(&str, Option<&str>)> = steps.iter().map(|s| (s.key.as_str(), s.before.as_deref())).collect();
-    let after = edit_ini(&read(&path)?, page.section, &edits).ok_or("The table's settings file isn't plain text")?;
+    let after = edited(&read(&path)?, page, &steps, |s| s.before.as_deref())?;
     replace(&path, &after).map_err(|e| format!("Couldn't write the table's settings: {e}"))?;
     if running {
-        note(backups, page, table, steps.iter().map(|s| (s.key.clone(), s.now.clone(), s.was.clone())));
+        note(backups, page, table, steps.iter().map(|s| (s, s.now.clone(), s.was.clone())));
     }
     // Kept, but no longer the one to go back to.
     std::fs::rename(&kept, kept.with_extension("ini.undone")).map_err(|e| format!("Undone, but the backup couldn't be renamed: {e}"))?;
@@ -335,15 +388,15 @@ fn pending(backups: &Path) -> Option<Pending> {
     serde_json::from_slice(&std::fs::read(pending_file(backups)).ok()?).ok()
 }
 
-/// Notes options (key, what the running table has, what's saved now) for
+/// Notes steps (with what the running table has, what's saved now) for
 /// `settle`. An option noted before keeps what the table started with.
-fn note(backups: &Path, page: &Page, table: &TableFile, options: impl Iterator<Item = (String, String, String)>) {
+fn note<'a>(backups: &Path, page: &Page, table: &TableFile, steps: impl Iterator<Item = (&'a Step, String, String)>) {
     let mut p = pending(backups).filter(|p| p.table == table.path).unwrap_or(Pending { table: table.path.clone(), ini: Some(table.ini()), options: Vec::new(), player: Vec::new() });
-    let list = if page.section == OPTION_SECTION { &mut p.options } else { &mut p.player };
-    for (key, was, now) in options {
-        match list.iter_mut().find(|(k, ..)| *k == key) {
+    for (step, was, now) in steps {
+        let list = if step.section(page) == OPTION_SECTION { &mut p.options } else { &mut p.player };
+        match list.iter_mut().find(|(k, ..)| *k == step.key) {
             Some(o) => o.2 = now,
-            None => list.push((key, was, now)),
+            None => list.push((step.key.clone(), was, now)),
         }
     }
     // The folder isn't there before the first Save on Table Options.
@@ -403,7 +456,7 @@ pub fn settle(backups: &Path) {
 mod tests {
     use super::*;
 
-    const SCRIPT: &str = "x = T.Option(\"Glow\",0,1,1,1,0,Array(\"Off\",\"On\"))\nx = T.Option(\"Volume\",0,1,0.1,0.5,1)\nx = T.Option(f(1),0,1,1,1,0)";
+    const SCRIPT: &str = "x = T.Option(\"Glow\",0,1,1,1,0,Array(\"Off\",\"On\"))\nx = T.Option(\"Height\",0,1,0.1,0.5,1)\nx = T.Option(f(1),0,1,1,1,0)";
 
     fn table(name: &str, format: Format) -> (TableFile, PathBuf, PathBuf) {
         let root = std::env::temp_dir().join(format!("rp-tableopts-{name}-{}", std::process::id()));
@@ -448,16 +501,16 @@ mod tests {
         assert_eq!((look().options.len(), look().options[0].value, look().more, look().undo), (2, 1.0, true, false));
 
         std::fs::write(&ini, "[P]\r\nA=1\r\n").unwrap();
-        save(&backups, &table, &options, &set(&[("Glow", 0.0), ("Volume", 0.5)]), false).unwrap();
+        save(&backups, &table, &options, &set(&[("Glow", 0.0), ("Height", 0.5)]), false).unwrap();
         assert_eq!(std::fs::read_to_string(&ini).unwrap(), "[P]\r\nA=1\r\n\r\n[TableOption]\r\nGlow = 0\r\n");
         assert!(!pending_file(&backups).exists());
-        save(&backups, &table, &options, &set(&[("Volume", 0.7)]), false).unwrap();
+        save(&backups, &table, &options, &set(&[("Height", 0.7)]), false).unwrap();
         assert!((look().options[1].value - 0.7).abs() < 1e-6 && look().undo);
         // Unchanged, unknown or out of range: nothing is written.
         let now = std::fs::read(&ini).unwrap();
         assert!(save(&backups, &table, &options, &set(&[("Glow", 0.0)]), false).unwrap().message.contains("Already"));
         assert!(save(&backups, &table, &options, &set(&[("Glow", 1.0), ("Nope", 0.0)]), false).is_err());
-        assert!(save(&backups, &table, &options, &set(&[("Volume", 1.5)]), false).is_err());
+        assert!(save(&backups, &table, &options, &set(&[("Height", 1.5)]), false).is_err());
         assert_eq!(std::fs::read(&ini).unwrap(), now);
 
         undo(&backups, &table, false).unwrap();
@@ -485,11 +538,11 @@ mod tests {
         let look = || info(&backups, &target, &options).unwrap();
         // 1 is "Off" here.
         assert_eq!((look().options[0].key.as_str(), look().options[0].value), ("Ball Glow %", 0.0));
-        save(&backups, &table, &options, &set(&[("Ball Glow %", 1.0), ("Volume", 0.7)]), true).unwrap();
+        save(&backups, &table, &options, &set(&[("Ball Glow %", 1.0), ("Height", 0.7)]), true).unwrap();
         let saved = std::fs::read_to_string(&ini).unwrap();
-        assert_eq!(saved, "[TableOption]\nLUT = 3.000000\nBall Glow % = 0.000000\nVolume = 0.700000\n");
+        assert_eq!(saved, "[TableOption]\nLUT = 3.000000\nBall Glow % = 0.000000\nHeight = 0.700000\n");
         // VPX 10.8 puts back what it started with; the file is set right after.
-        std::fs::write(&ini, "[TableOption]\nLUT = 3.000000\nBall Glow % = 1.000000\nVolume = 0.500000\n").unwrap();
+        std::fs::write(&ini, "[TableOption]\nLUT = 3.000000\nBall Glow % = 1.000000\nHeight = 0.500000\n").unwrap();
         settle(&backups);
         assert_eq!(std::fs::read_to_string(&ini).unwrap(), saved);
         undo(&backups, &table, false).unwrap();
@@ -502,7 +555,7 @@ mod tests {
         let (table, ini, backups) = table("settle", Format::V10_9);
         let options = Cache::default().read(&table).unwrap();
         settle(&backups);
-        let glow = |v: &str| format!("[TableOption]\nGlow = {v}\nVolume = 0.5\n");
+        let glow = |v: &str| format!("[TableOption]\nGlow = {v}\nHeight = 0.5\n");
         let now = || std::fs::read_to_string(&ini).unwrap();
         // VPX wrote what it started with: ours goes back in.
         std::fs::write(&ini, glow("1")).unwrap();
@@ -512,7 +565,7 @@ mod tests {
         assert_eq!(now(), glow("0"));
         assert!(!pending_file(&backups).exists());
         // Set in F12 to something else meanwhile: that stays.
-        save(&backups, &table, &options, &set(&[("Volume", 0.8)]), true).unwrap();
+        save(&backups, &table, &options, &set(&[("Height", 0.8)]), true).unwrap();
         let f12 = glow("0").replace("0.5", "0.2");
         std::fs::write(&ini, &f12).unwrap();
         settle(&backups);
