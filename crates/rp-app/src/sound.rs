@@ -221,6 +221,7 @@ pub fn info(backups: &Path, target: &Target, options: &Options) -> Result<Info, 
     let mut rows: Vec<Row> = items(&volumes, options).iter().map(|i| i.row(&SOUND, &own)).collect();
     let rom = options.service.map(|s| match (s, target.table.format) {
         (Service::Door, _) => "door",
+        (Service::Wpc, _) => "wpc",
         (Service::Sam, _) => "sam",
         // Only 10.9's scripts have a door for these.
         (Service::Whitestar, Format::V10_9) => "whitestar-door",

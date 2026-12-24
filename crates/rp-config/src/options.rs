@@ -210,10 +210,13 @@ pub enum Game {
 /// which isn't emulated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Service {
-    /// Back, Minus, Plus and Select, with the door open: Bally / Williams from
-    /// 1990 on, Stern Spike and the remakes.
+    /// Back, Minus, Plus and Select, between games and with the door open:
+    /// Stern Spike and the remakes.
     Door,
-    /// The same four, and the door doesn't matter: Stern S.A.M.
+    /// The same four, for Bally / Williams from 1990 on. Their manuals don't
+    /// limit it to between games.
+    Wpc,
+    /// The same four, between games, and the door doesn't matter: Stern S.A.M.
     Sam,
     /// Black, Green and Red: Sega and Stern Whitestar.
     Whitestar,
@@ -764,7 +767,8 @@ fn service(tokens: &[Token], game: Game) -> Option<Service> {
         Game::Vpmu => Some(Service::Door),
         Game::PinMame => tokens.iter().find_map(|t| match t {
             Token::Text(s) => match s.trim().to_ascii_lowercase().as_str() {
-                "wpc.vbs" | "p2k.vbs" | "spike1.vbs" => Some(Service::Door),
+                "wpc.vbs" => Some(Service::Wpc),
+                "p2k.vbs" | "spike1.vbs" => Some(Service::Door),
                 "sam.vbs" => Some(Service::Sam),
                 "sega.vbs" => Some(Service::Whitestar),
                 "capcom.vbs" => Some(Service::Capcom),
@@ -965,7 +969,7 @@ End Sub
     fn knows_how_the_games_own_volume_is_changed() {
         let of = |s: &str| parse(s, Format::V10_8).service;
         assert_eq!(of("LoadVPM \"03060000\", \"Capcom.VBS\", 3.10"), Some(Service::Capcom));
-        assert_eq!(of("LoadVPM \"01560000\", \"WPC.VBS\", 3.26"), Some(Service::Door));
+        assert_eq!(of("LoadVPM \"01560000\", \"WPC.VBS\", 3.26"), Some(Service::Wpc));
         assert_eq!(of("LoadVPM \"01560000\", \"sam.VBS\", 3.10"), Some(Service::Sam));
         assert_eq!(of("LoadVPM \"01560000\", \"SEGA.VBS\", 3.10"), Some(Service::Whitestar));
         assert_eq!(of("Set Controller = CreateObject(\"VPMU.Controller\")"), Some(Service::Door));

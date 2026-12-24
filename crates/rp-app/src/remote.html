@@ -1433,6 +1433,7 @@ const romKinds = {
   capcom: { help: "Between games, tap Menu, find Set Volume with ‹ and ›, and tap Select. Then ‹ and › change it, and Select keeps it. Tap Menu again when you're done.",
     door: "Menu", down: ["‹", "Previous", "lflip"], up: ["›", "Next", "rflip"], select: ["Select", "start"] },
 };
+romKinds.wpc = { ...romKinds.door, help: "Tap or hold − and +. By the makers' manuals this isn't limited to between games. If nothing changes, tap Coin Door to open it and try again, then close it when you're done." + romClose };
 romKinds["whitestar-door"] = { ...romKinds.whitestar, door: "Coin Door", help: romKinds.whitestar.help + " If it won't change, open the coin door first and close it when you're done." + romClose };
 const romNote = (text, err) => { $("rom-note").textContent = text; $("rom-note").className = err ? "note err" : "note"; };
 function romShow(kind, up) {
