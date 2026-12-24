@@ -2,6 +2,12 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.56] - 2026-12-24
+
+### Added
+- **Phone remote → Table Sound & Volume:** on VPX 10.9 tables, *Backglass Sources* sets how loud each thing that plays on the backglass is, from 0 to 200%, so you can balance them: the game itself (PinMAME or VPMU), a sound pack (AltSound), a PuP pack, the backglass file's own sounds and a table's Windows Media Player music. Only the ones the table has are shown. They're the *Audio Source Levels* of VPX's F12 menu, saved for this table only.
+- **Phone remote → Table Sound & Volume:** each volume now says what it's from, such as VPX, Visual PinMAME or VPMU.
+
 ## [0.4.55] - 2026-12-24
 
 ### Added
