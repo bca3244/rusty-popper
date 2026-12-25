@@ -223,6 +223,7 @@ pub fn info(backups: &Path, target: &Target, options: &Options) -> Result<Info, 
         (Service::Door, _) => "door",
         (Service::Wpc, _) => "wpc",
         (Service::Sam, _) => "sam",
+        (Service::MenuUpDownBack, _) => "menu-up-down-back",
         // Only 10.9's scripts have a door for these.
         (Service::Whitestar, Format::V10_9) => "whitestar-door",
         (Service::Whitestar, _) => "whitestar",

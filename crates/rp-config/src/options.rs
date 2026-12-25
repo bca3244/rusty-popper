@@ -218,6 +218,9 @@ pub enum Service {
     Wpc,
     /// The same four, between games, and the door doesn't matter: Stern S.A.M.
     Sam,
+    /// Menu, Up, Down and Back, at any time and without a door: Spooky's Evil
+    /// Dead, in a table that has its buttons on 7 8 9 0 in that order.
+    MenuUpDownBack,
     /// Black, Green and Red: Sega and Stern Whitestar.
     Whitestar,
     /// The door opens a menu, which the flippers and Start work.
@@ -760,10 +763,19 @@ fn game(tokens: &[Token], names: &HashMap<String, Value>) -> Game {
     }
 }
 
+/// Whether it's a table of Evil Dead that works the game's Menu, Up, Down and
+/// Back switches (91 to 94) itself, with `Sw 83 + k` for the keys 7 8 9 0 (key
+/// codes 8 to 11). VPMU's own order for them is that of its other games.
+fn evil_dead(tokens: &[Token]) -> bool {
+    tokens.iter().any(|t| matches!(t, Token::Text(s) if s.trim().to_ascii_lowercase().starts_with("evildead")))
+        && tokens.windows(3).any(|w| matches!(w, [Token::Number(n), Token::Mark('+'), Token::Name(_)] if *n == 83.0))
+}
+
 /// By the system script it loads.
 fn service(tokens: &[Token], game: Game) -> Option<Service> {
     match game {
         Game::None => None,
+        Game::Vpmu if evil_dead(tokens) => Some(Service::MenuUpDownBack),
         Game::Vpmu => Some(Service::Door),
         Game::PinMame => tokens.iter().find_map(|t| match t {
             Token::Text(s) => match s.trim().to_ascii_lowercase().as_str() {
@@ -973,6 +985,10 @@ End Sub
         assert_eq!(of("LoadVPM \"01560000\", \"sam.VBS\", 3.10"), Some(Service::Sam));
         assert_eq!(of("LoadVPM \"01560000\", \"SEGA.VBS\", 3.10"), Some(Service::Whitestar));
         assert_eq!(of("Set Controller = CreateObject(\"VPMU.Controller\")"), Some(Service::Door));
+        // Evil Dead's buttons are the other way round, unless the table puts them right.
+        let evil = |sw: &str| of(&format!("Set mCtl = CreateObject(\"VPMU.Controller\")\nmCtl.GameName = \"evildead_261030\"\nSub Table1_KeyDown(ByVal k)\nIf k >= 8 And k <= 11 Then Sw {sw}, True      ' keys\nEnd Sub"));
+        assert_eq!(evil("83 + k"), Some(Service::MenuUpDownBack));
+        assert_eq!(evil("102 - k"), Some(Service::Door));
         // A knob, and tables without a ROM.
         assert_eq!(of("LoadVPM \"01560000\", \"S11.VBS\", 3.10"), None);
         assert_eq!(of("Const cGameName = \"rock\", other = \"sam.vbs\""), None);

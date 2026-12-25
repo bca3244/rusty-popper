@@ -404,6 +404,8 @@
       <a class="button" id="db-secure" hidden>Open the Secure Page</a>
       <div class="row" id="db-adjust" hidden><span>Adjust to match a real meter</span><button aria-label="Meter: less">−</button><output></output><button aria-label="Meter: more">+</button></div>
     </div>
+    <p id="sound-title"></p>
+    <p id="sound-help"></p>
     <div class="card group" id="rom" hidden>
       <h2>ROM Volume</h2>
       <p class="note" id="rom-help"></p>
@@ -420,9 +422,7 @@
         <p class="note" id="rom-note" role="status"></p>
       </div>
     </div>
-    <p id="sound-title"></p>
-    <p id="sound-help"></p>
-    <div class="card group sounds" id="sound-list" hidden></div>
+    <div class="card group sounds" id="sound-list" hidden><h2>Table Volumes</h2><div></div></div>
     <div class="card group sounds" id="sound-sources" hidden><h2>Backglass Sources</h2><p>How loud each one is within the Backglass volume. 100% leaves it as it is.</p><div></div></div>
     <div class="card group sounds" id="sound-own" hidden><h2>Table's Own Sounds</h2><p>From the table's script, as in its F12 menu.</p><div></div></div>
     <button id="sound-undo" hidden>Undo Last Save</button>
@@ -1390,7 +1390,7 @@ async function loadSound(saved) {
         from.textContent = "From " + v.from;
         rows[i].querySelector("label").after(from);
       });
-      $("sound-list").replaceChildren(...rows.filter((_, i) => i < got.volumes.length && !got.volumes[i].source));
+      $("sound-list").lastElementChild.replaceChildren(...rows.filter((_, i) => i < got.volumes.length && !got.volumes[i].source));
       $("sound-sources").lastElementChild.replaceChildren(...rows.filter((_, i) => i < got.volumes.length && got.volumes[i].source));
       $("sound-own").lastElementChild.replaceChildren(...rows.slice(got.volumes.length));
     } else problem = why;
@@ -1404,7 +1404,7 @@ function soundButtons() {
   romShow(soundTable && soundRom, up);
   $("sound-title").textContent = soundTable || "No VPX table selected";
   $("sound-help").textContent = !soundTable ? "Pick a VPX 10.8 or 10.9 table on the wheel." : !soundList ? "Reading the table's sound settings…"
-    : (soundList.some((o) => o.unit === 3) ? "Saved for this table only (Game: for every table with this ROM). " : "Saved for this table only. ") + (up ? "Saved changes are heard after a restart." : "Saved changes are heard when the table starts.");
+    : (soundRom && up ? "ROM Volume changes at once, and the game remembers it. The rest is saved" : soundRom ? "Everything below ROM Volume is saved" : "Saved") + " for this table only" + (soundList.some((o) => o.unit === 3) ? " (Game: for every table with this ROM)" : "") + (up ? ", and heard after a restart." : ", and heard when the table starts.");
   $("sound-list").hidden = !soundList;
   for (const id of ["sound-sources", "sound-own"]) $(id).hidden = !soundList || !$(id).lastElementChild.childElementCount;
   // Just saved: it stays a moment, with its check mark.
@@ -1427,6 +1427,8 @@ const romKinds = {
     door: "Coin Door", down: ["−", "Volume Down", "service2"], up: ["+", "Volume Up", "service3"], back: ["Back", "service1"], select: ["Select", "service4"] },
   sam: { help: "Between games, tap or hold − and +. Back leaves the game's volume screen.",
     down: ["−", "Volume Down", "service2"], up: ["+", "Volume Up", "service3"], back: ["Back", "service1"], select: ["Menu / Select", "service4"] },
+  "menu-up-down-back": { help: "Tap − and +, one step a tap. This works during a game too. While the game's menu is open they move through it instead.",
+    down: ["−", "Volume Down", "service3"], up: ["+", "Volume Up", "service2"], back: ["Back", "service4"], select: ["Menu", "service1"] },
   // Red opens the volume, and then it's Down and Green is Up. Green first is a credit.
   whitestar: { help: "Between games, tap − once to open the game's volume, then tap or hold − and +. It closes by itself.",
     down: ["−", "Volume Down", "service3"], up: ["+", "Volume Up", "service2"], select: ["Menu / Enter", "service1"] },
@@ -1441,7 +1443,7 @@ function romShow(kind, up) {
   $("rom").hidden = !k;
   $("rom-body").hidden = !k || !up;
   if (!k) return;
-  $("rom-help").textContent = up ? k.help + " You hear it at once, and the game remembers it." : "The volume the game keeps itself. Start the table to change it here.";
+  $("rom-help").textContent = up ? k.help : "The volume the game keeps itself. Start the table to change it here.";
   if (romShown !== soundKey + kind) {
     romShown = soundKey + kind;
     romNames = "";
