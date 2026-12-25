@@ -7,6 +7,9 @@ All notable changes to Rusty Popper. Versions follow the GitHub [releases](https
 ### Changed
 - **Phone remote → Table Sound & Volume:** the table's name is now above *ROM Volume*, and the volumes below that have a header, *Table Volumes*. The line under the name says which changes are heard at once and which after a restart.
 
+### Fixed
+- **Phone remote → Table Sound & Volume:** *ROM Volume*'s − and + were the wrong way round on Spooky's *Evil Dead*, and so were *Back* and *Select* (now *Menu*). That table has the game's buttons on the keys in another order.
+
 ## [0.4.57] - 2026-12-24
 
 ### Added

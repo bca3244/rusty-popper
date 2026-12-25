@@ -1427,6 +1427,8 @@ const romKinds = {
     door: "Coin Door", down: ["−", "Volume Down", "service2"], up: ["+", "Volume Up", "service3"], back: ["Back", "service1"], select: ["Select", "service4"] },
   sam: { help: "Between games, tap or hold − and +. Back leaves the game's volume screen.",
     down: ["−", "Volume Down", "service2"], up: ["+", "Volume Up", "service3"], back: ["Back", "service1"], select: ["Menu / Select", "service4"] },
+  "menu-up-down-back": { help: "Tap − and +, one step a tap. This works during a game too. While the game's menu is open they move through it instead.",
+    down: ["−", "Volume Down", "service3"], up: ["+", "Volume Up", "service2"], back: ["Back", "service4"], select: ["Menu", "service1"] },
   // Red opens the volume, and then it's Down and Green is Up. Green first is a credit.
   whitestar: { help: "Between games, tap − once to open the game's volume, then tap or hold − and +. It closes by itself.",
     down: ["−", "Volume Down", "service3"], up: ["+", "Volume Up", "service2"], select: ["Menu / Enter", "service1"] },
