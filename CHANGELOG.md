@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.58] - 2026-12-25
+
+### Changed
+- **Phone remote → Table Sound & Volume:** the table's name is now above *ROM Volume*, and the volumes below that have a header, *Table Volumes*. The line under the name says which changes are heard at once and which after a restart.
+
 ## [0.4.57] - 2026-12-24
 
 ### Added
