@@ -1,7 +1,7 @@
 //! The phone remote's Table Buttons: pressing Start, Launch Ball, Coin or
 //! Pause in the table that's running, as its keyboard keys, and holding its
 //! flippers down while a finger is on the phone's button. Also the buttons
-//! inside a real machine's coin door, for the volume a game keeps itself.
+//! inside a real machine's coin door, for the settings a game keeps itself.
 
 use rp_config::vpx;
 
