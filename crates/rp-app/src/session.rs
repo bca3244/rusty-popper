@@ -355,7 +355,7 @@ impl App {
         Ok(())
     }
 
-    /// The phone remote's Flipper and ROM Volume buttons: puts `button`'s key down in the
+    /// The phone remote's Flipper, ROM Volume and ROM Service Menu buttons: puts `button`'s key down in the
     /// running table (`Press`), keeps it down (`Refresh`, sent every moment
     /// while the finger stays on it) or lets it up (`Release`). A refresh
     /// for a flipper the cabinet already let go is refused, so a late one

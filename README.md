@@ -22,6 +22,7 @@ https://github.com/user-attachments/assets/4efe295f-fe16-4aba-af7f-79a80fd171b3
   - **Live Screens:** live pictures of every cabinet screen.
   - **Table Options:** change a VPX table's F12 options without opening F12.
   - **Table Sound & Volume:** set each VPX table's own volumes, with a decibel meter to get your tables equally loud.
+  - **ROM Service Menu:** work the game's own coin-door menu (free play, difficulty and so on) from your phone, with a live picture of it.
   - **Playfield Size & Position:** drag two lines on a picture of a VPX table to fit it to your playfield screen.
   - **Performance & Processes:** watch CPU, GPU, memory and disk load, and kill a hung table.
   - **The cabinet itself:** change settings, install updates, exit Rusty Popper, restart or shut down.
@@ -198,7 +199,7 @@ The list is read from the script without running it, so options made up while th
 *For the same tables as Table Options.*
 
 - **Decibel meter**, using the phone's microphone: how loud it is now, and the minimum, average and peak since you started it, which stay on screen after you stop it. It's approximate, since phones differ, but good for getting tables equally loud, and you can adjust it to match a real meter. It needs the page's [secure address](#address-pin-and-firewall).
-- **ROM Volume**, while a table runs whose ROM has a volume of its own: the buttons from inside a real machine's coin door, which open and work the game's menu, with a live picture of the screen it's on (*Screen Shown* picks another, and is remembered for the table). How it's done differs by maker, so the page says how. Most games only let you change it between games (Bally / Williams manuals don't have that limit). It's heard at once, and kept by the game itself: *Save* and *Undo Last Save* have nothing to do with it, and on 10.8 tables with the same ROM share it. Bally / Williams from 1990 on, Sega, Stern from 1999 on, Capcom and VPMU's games have one; older ones have a knob, which isn't emulated.
+- **ROM Volume**, while a table runs whose ROM has a volume of its own: the buttons from inside a real machine's coin door, which open and work the game's menu, with a live picture of the screen it's on (*Screen Shown* picks another, and is remembered for the table). How it's done differs by maker, so the page says how. Most games only let you change it between games (Bally / Williams manuals don't have that limit). It's heard at once, and kept by the game itself: *Save* and *Undo Last Save* have nothing to do with it, and on 10.8 tables with the same ROM share it. Bally / Williams from 1990 on, Sega, Stern from 1999 on, Capcom and VPMU's games have one; older ones have a knob, which isn't emulated. For the rest of the game's settings there's [ROM Service Menu](#rom-service-menu).
 - **Table Volumes**, the ones VPX has for that table: *Backglass* (music, callouts and the game itself), *Playfield* (mechanical sounds) and, in 10.9 with a haptic sound device set up in VPX, *Shaker / Exciters*. In 10.8, *Music Files* takes the place of *Backglass*, on tables whose script plays some.
 - **Game**, on 10.8 tables that run a ROM: its music, speech and effects, which come from Visual PinMAME there. This is Visual PinMAME's own volume for the ROM, in decibels, so tables with the same ROM share it. It shows once the ROM has run on the cabinet.
 - **Backglass Sources**, on 10.9 tables: how loud each thing that plays on the backglass is within the *Backglass* volume, from 0 to 200% (100% leaves it as it is). That's the game itself (PinMAME or VPMU), a sound pack (AltSound), a PuP pack beside the table, the backglass file's own sounds and music a table plays through Windows Media Player, and only the ones the table has are shown. They're the *Audio Source Levels* of VPX's F12 menu.
@@ -207,6 +208,16 @@ The list is read from the script without running it, so options made up while th
 Under each volume it says what it's from, such as VPX, Visual PinMAME or VPMU.
 
 *Save* puts them in the table's own `.ini` (*Game* goes in Visual PinMAME's settings), so other tables and VPX's own settings stay as they are. As on Table Options, the table uses them from its next start or *Restart Table*. *Undo Last Save* steps back; every Save first copies the `.ini` to `backups\sound`.
+
+#### ROM Service Menu
+
+*For the tables that have ROM Volume: Bally / Williams from 1990 on, Sega, Stern from 1999 on, Capcom and VPMU's games. Other tables don't show the button.*
+
+The whole menu inside a real machine's coin door, with the settings the game keeps itself: free play, balls per game, difficulty and so on. Start the table, and the page shows a live picture of the screen the menu is on (*Screen Shown* picks another), with the maker's buttons below it and how to use them. Most games only open their menu between games.
+
+- **There's no undo.** The game saves each change itself, and its menu can also reset everything to factory settings and clear the high scores.
+- **In VPX 10.8, tables with the same ROM share these settings.** Some changes only count after a restart of the table.
+- **Close the coin door when you're done,** on games that have the *Coin Door* button: while it's open the flippers may not work.
 
 #### Playfield Size & Position
 

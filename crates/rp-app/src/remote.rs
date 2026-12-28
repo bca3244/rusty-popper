@@ -778,7 +778,7 @@ fn handle(req: &Req, shared: &Shared, tx: &Sender<Queued>) -> Response {
             Some(n) => screen_jpeg(shared, n, query_value(query, "full") == Some("1")),
             None => text(400, "Bad screen"),
         },
-        "/api/fit/tables" | "/api/fit/check" | "/api/fit/start" | "/api/fit.jpg" | "/api/fit/shot" | "/api/fit/apply" | "/api/fit/undo" | "/api/options" | "/api/options/save" | "/api/options/undo" | "/api/options/step" | "/api/options/tables" | "/api/options/show" | "/api/sound" | "/api/sound/save" | "/api/sound/undo" if !has_header => text(403, "Missing header"),
+        "/api/fit/tables" | "/api/fit/check" | "/api/fit/start" | "/api/fit.jpg" | "/api/fit/shot" | "/api/fit/apply" | "/api/fit/undo" | "/api/options" | "/api/options/save" | "/api/options/undo" | "/api/options/step" | "/api/options/tables" | "/api/options/show" | "/api/service" | "/api/sound" | "/api/sound/save" | "/api/sound/undo" if !has_header => text(403, "Missing header"),
         "/api/fit.jpg" if get => fit_jpeg(shared, query),
         "/api/fit/tables" if get => fit_tables(shared),
         "/api/fit/check" if get => fit_check(shared),
@@ -786,6 +786,7 @@ fn handle(req: &Req, shared: &Shared, tx: &Sender<Queued>) -> Response {
         "/api/fit/apply" if post => fit_apply(shared, query),
         "/api/fit/undo" if post => fit_undo(shared),
         "/api/options" if get => options_info(shared),
+        "/api/service" if get => service_info(shared),
         "/api/sound" if get => sound_info(shared),
         "/api/sound/save" if post => sound_save(shared, query),
         "/api/sound/undo" if post => options_change(shared, query, |target, running| crate::sound::undo(&backups(), &target.table, running)),
@@ -1315,6 +1316,25 @@ fn sound_info(shared: &Shared) -> Response {
     let Some((target, _)) = options_target(shared) else { return text(409, "Pick a VPX 10.8 or 10.9 table on the wheel first") };
     let options = sound_options(shared, &target);
     json_or(crate::sound::info(&backups(), &target, &options))
+}
+
+/// ROM Service Menu: which buttons work the game's own menu, if the table has
+/// one, and whether tables with the same ROM share what's set there.
+#[derive(Debug, Serialize)]
+struct ServiceInfo {
+    table: String,
+    kind: Option<&'static str>,
+    shared: bool,
+}
+
+fn service_info(shared: &Shared) -> Response {
+    let Some((target, _)) = options_target(shared) else { return text(409, "Pick a VPX 10.8 or 10.9 table on the wheel first") };
+    let (options, format) = (sound_options(shared, &target), target.table.format);
+    json_or(Ok(ServiceInfo {
+        table: crate::tableopts::number(&target.table.path),
+        kind: crate::sound::service_buttons(&options, format),
+        shared: format == rp_config::options::Format::V10_8 && options.game == rp_config::options::Game::PinMame,
+    }))
 }
 
 fn sound_save(shared: &Shared, query: &str) -> Response {
@@ -1981,7 +2001,7 @@ mod tests {
         assert!(perf.starts_with("HTTP/1.1 200") && perf.contains("\"cores\":") && perf.contains("\"procs\":["), "{perf}");
         assert!(get("GET /api/perf HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").starts_with("HTTP/1.1 403"), "perf needs the PIN");
         // Another website's <img> can't start the counters or the capture.
-        for path in ["/api/perf?pin=9", "/api/screens?pin=9", "/api/screen.jpg?pin=9&n=0&full=1"] {
+        for path in ["/api/perf?pin=9", "/api/service?pin=9", "/api/screens?pin=9", "/api/screen.jpg?pin=9&n=0&full=1"] {
             assert!(get(&format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")).starts_with("HTTP/1.1 403"), "{path} needs the header");
         }
         assert!(get("POST /api/exit?pin=9 HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").starts_with("HTTP/1.1 403"), "a command needs the header");

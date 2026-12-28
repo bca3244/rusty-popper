@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.59] - 2026-12-28
+
+### Added
+- **Phone remote → ROM Service Menu:** a new page, right under *Table Sound & Volume*, for all the settings a game keeps itself, such as free play, balls per game and difficulty. While the table runs it has a big live picture of the game's menu and the buttons from inside a real machine's coin door, named as the game's maker has them, with how to use them. It's there for the tables *ROM Volume* supports: Bally / Williams from 1990 on, Sega, Stern from 1999 on, Capcom, and the VPMU tables. The game saves changes itself and there's no undo, so go slowly: its menu can also reset everything and clear the high scores. *ROM Volume* stays where it is, and has a button that goes to the new page.
+
 ## [0.4.58] - 2026-12-25
 
 ### Changed

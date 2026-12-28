@@ -215,11 +215,10 @@ fn items<'a>(volumes: &'a [Volume], options: &'a Options) -> Vec<Item<'a>> {
     volumes.iter().map(|v| Item { section: v.section, option: &v.option }).chain(sounds(options)).collect()
 }
 
-pub fn info(backups: &Path, target: &Target, options: &Options) -> Result<Info, String> {
-    let own = ini_at(&target.table.ini())?;
-    let volumes = volumes(target, options, &own)?;
-    let mut rows: Vec<Row> = items(&volumes, options).iter().map(|i| i.row(&SOUND, &own)).collect();
-    let rom = options.service.map(|s| match (s, target.table.format) {
+/// Which buttons work the menu the game keeps its own settings in, if it has
+/// one: ROM Volume and ROM Service Menu lay them out by this name.
+pub fn service_buttons(options: &Options, format: Format) -> Option<&'static str> {
+    options.service.map(|s| match (s, format) {
         (Service::Door, _) => "door",
         (Service::Wpc, _) => "wpc",
         (Service::Sam, _) => "sam",
@@ -228,7 +227,14 @@ pub fn info(backups: &Path, target: &Target, options: &Options) -> Result<Info, 
         (Service::Whitestar, Format::V10_9) => "whitestar-door",
         (Service::Whitestar, _) => "whitestar",
         (Service::Capcom, _) => "capcom",
-    });
+    })
+}
+
+pub fn info(backups: &Path, target: &Target, options: &Options) -> Result<Info, String> {
+    let own = ini_at(&target.table.ini())?;
+    let volumes = volumes(target, options, &own)?;
+    let mut rows: Vec<Row> = items(&volumes, options).iter().map(|i| i.row(&SOUND, &own)).collect();
+    let rom = service_buttons(options, target.table.format);
     let options = rows.split_off(volumes.len());
     let volumes = rows.into_iter().zip(&volumes).map(|(row, v)| VolumeRow { row, from: v.from, source: v.source }).collect();
     Ok(Info { table: number(&target.table.path), rom, volumes, options, undo: has_undo(backups, &SOUND, &target.table.path) })
@@ -263,6 +269,16 @@ mod tests {
     fn shown(t: &Target) -> Vec<String> {
         let info = serde_json::to_value(info(&t.table.path.with_file_name("backups"), t, &Options::default()).unwrap()).unwrap();
         info["volumes"].as_array().unwrap().iter().map(|r| format!("{}={}", r["key"].as_str().unwrap(), r["value"].as_f64().unwrap())).collect()
+    }
+
+    #[test]
+    fn service_buttons_go_by_maker_and_vpx() {
+        let of = |script: &str, format| service_buttons(&rp_config::options::parse(script, format), format);
+        let sega = "LoadVPM \"01560000\", \"sega.vbs\", 3.10";
+        assert_eq!((of(sega, Format::V10_8), of(sega, Format::V10_9)), (Some("whitestar"), Some("whitestar-door")));
+        assert_eq!(of("LoadVPM \"01560000\", \"WPC.VBS\", 3.26", Format::V10_8), Some("wpc"));
+        assert_eq!(of("LoadVPM \"01560000\", \"S11.VBS\", 3.26", Format::V10_8), None, "not yet");
+        assert_eq!(of("Dim a", Format::V10_9), None);
     }
 
     #[test]
