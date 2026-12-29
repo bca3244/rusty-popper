@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.62] - 2026-12-29
+
+### Changed
+- Updated the libraries Rusty Popper is built with: drawing (femtovg 0.29), reading Popper's database (rusqlite 0.44 with SQLite 3.55), unpacking updates (zip 9.10) and saving settings (toml_edit 0.25.22). Nothing looks or works differently.
+
 ## [0.4.61] - 2026-12-29
 
 ### Changed
