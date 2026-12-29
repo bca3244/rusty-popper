@@ -20,7 +20,7 @@ https://github.com/user-attachments/assets/4efe295f-fe16-4aba-af7f-79a80fd171b3
 - **Phone remote (optional):** scan the QR code in the corner of the wheel and your phone becomes a remote for the cabinet (see [Phone remote](#phone-remote)):
   - **Play from your phone:** flipper, magna-save and Start buttons to browse the wheel and start tables, and flippers, Start, Launch Ball, Coin, Pause and Exit Table in a game.
   - **Live Screens:** live pictures of every cabinet screen.
-  - **Table Options:** change a VPX table's F12 options without opening F12.
+  - **Table Options (F12):** change a VPX table's F12 options without opening F12.
   - **Table Sound & Volume:** set each VPX table's own volumes, with a decibel meter to get your tables equally loud.
   - **ROM Service Menu:** work the game's own coin-door menu (free play, difficulty and so on) from your phone, with a live picture of it.
   - **Playfield Size & Position:** drag two lines on a picture of a VPX table to fit it to your playfield screen.
@@ -182,7 +182,7 @@ The cabinet captures the screens only while this page is open and the phone is a
 
 Everything in Options (except the phone remote's own switch), plus checking for and installing updates and a *What's New* page with each version's notes. After an update, the page reloads itself so new settings show up.
 
-#### Table Options
+#### Table Options (F12)
 
 *For VPX 10.9's `.vpx` tables, and the VPX 10.8.0 and 10.9 ones Popper runs, on the wheel or running.*
 
@@ -196,7 +196,7 @@ The list is read from the script without running it, so options made up while th
 
 #### Table Sound & Volume
 
-*For the same tables as Table Options.*
+*For the same tables as Table Options (F12).*
 
 - **Decibel meter**, using the phone's microphone: how loud it is now, and the minimum, average and peak since you started it, which stay on screen after you stop it. It's approximate, since phones differ, but good for getting tables equally loud, and you can adjust it to match a real meter. It needs the page's [secure address](#address-pin-and-firewall).
 - **ROM Volume**, while a table runs whose ROM has a volume of its own: the buttons from inside a real machine's coin door, which open and work the game's menu, with a live picture of the screen it's on (*Screen Shown* picks another, and is remembered for the table). How it's done differs by maker, so the page says how. Most games only let you change it between games (Bally / Williams manuals don't have that limit). It's heard at once, and kept by the game itself: *Save* and *Undo Last Save* have nothing to do with it, and on 10.8 tables with the same ROM share it. Bally / Williams from 1990 on, Sega, Stern from 1999 on, Capcom and VPMU's games have one; older ones have a knob, which isn't emulated. For the rest of the game's settings there's [ROM Service Menu](#rom-service-menu).
@@ -209,7 +209,7 @@ With no table running, the table's name lists the VPX tables on the wheel, and p
 
 Under each volume it says what it's from, such as VPX, Visual PinMAME or VPMU.
 
-*Save* puts them in the table's own `.ini` (*Game* goes in Visual PinMAME's settings), so other tables and VPX's own settings stay as they are. As on Table Options, the table uses them from its next start or *Restart Table*. *Undo Last Save* steps back; every Save first copies the `.ini` to `backups\sound`.
+*Save* puts them in the table's own `.ini` (*Game* goes in Visual PinMAME's settings), so other tables and VPX's own settings stay as they are. As on Table Options (F12), the table uses them from its next start or *Restart Table*. *Undo Last Save* steps back; every Save first copies the `.ini` to `backups\sound`.
 
 #### ROM Service Menu
 
@@ -224,7 +224,7 @@ The whole menu inside a real machine's coin door, with the settings the game kee
 
 #### Playfield Size & Position
 
-*For the same tables as Table Options. It needs VPX's Cabinet view, with Cabinet Autofit off (in 10.9).*
+*For the same tables as Table Options (F12). It needs VPX's Cabinet view, with Cabinet Autofit off (in 10.9).*
 
 Sets how much of the table your playfield screen shows, to cut off an ugly edge or to see every inch:
 
