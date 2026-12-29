@@ -126,9 +126,9 @@
   #opts [hidden], #sound [hidden] { display: none; }
   #opts-nav { display: flex; gap: 8px; margin-bottom: 8px; }
   #opts-nav button { flex: none; width: 44px; padding: 0; font-size: 20px; }
-  #opts #opts-pick, #fit-pick { width: 100%; max-width: none; font-size: 18px; font-weight: 650; }
+  #opts #opts-pick, #fit-pick, #svc-pick, #sound-pick { width: 100%; max-width: none; font-size: 18px; font-weight: 650; }
   #opts #opts-pick { font-size: 16px; }
-  #fit-pick:not([hidden]) { display: block; margin: 0 0 8px; }
+  #fit-pick:not([hidden]), #svc-pick:not([hidden]), #sound-pick:not([hidden]) { display: block; margin: 0 0 8px; }
   /* Table Sound & Volume: the decibel meter stays in sight while you set things. */
   .note { color: var(--dim); font-size: 14px; margin: 4px 0 8px; }
   #db { position: sticky; top: 0; z-index: 2; padding: 12px 16px; margin-top: 0; }
@@ -147,6 +147,8 @@
   #svc-keys { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
   #svc-keys button { min-height: 60px; margin: 4px 0; padding: 4px 2px; line-height: 1.15; }
   #svc-keys .big { font-size: 26px; }
+  #svc-run { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; }
+  #svc-run button { padding: 4px 6px; line-height: 1.25; }
   #svc-steps { margin: 12px 0; padding-left: 20px; color: var(--dim); font-size: 14px; }
   #svc-steps li { margin: 6px 0; }
   #svc-warn { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: rgba(208,138,78,.14); border: 1px solid rgba(208,138,78,.45); font-size: 14px; }
@@ -416,6 +418,7 @@
       <div class="row" id="db-adjust" hidden><span>Adjust to match a real meter</span><button aria-label="Meter: less">−</button><output></output><button aria-label="Meter: more">+</button></div>
     </div>
     <p id="sound-title"></p>
+    <select id="sound-pick" aria-label="Table" hidden></select>
     <p id="sound-help"></p>
     <div class="card group" id="rom" hidden>
       <h2>ROM Volume</h2>
@@ -447,6 +450,7 @@
   </section>
   <section id="service" hidden>
     <p id="svc-title"></p>
+    <select id="svc-pick" aria-label="Table" hidden></select>
     <p class="note" id="svc-help"></p>
     <p id="svc-warn" hidden></p>
     <div id="svc-body" hidden>
@@ -460,6 +464,11 @@
       <button id="svc-door" data-press="door"></button>
       <p class="note" id="svc-note" role="status"></p>
       <div class="row" id="svc-which" hidden><label for="svc-screen">Screen Shown</label><select id="svc-screen"></select></div>
+    </div>
+    <button id="svc-start" hidden>Start Table</button>
+    <div id="svc-run" hidden>
+      <button id="svc-restart" class="power">Restart Table</button>
+      <button id="svc-exit" class="power">Exit Table</button>
     </div>
     <ul id="svc-steps" hidden></ul>
   </section>
@@ -683,6 +692,9 @@ function route() {
   pollFit();
   if (opts) { optsPick = []; loadPick(); loadOpts(); } else optsList = null; // read afresh next time
   if (sound) loadSound(); else soundList = null; // read afresh next time
+  svcDisarm();
+  svcPicker.afresh();
+  soundPicker.afresh();
   showService();
   dbReady();
   if (news) loadNews();
@@ -1391,7 +1403,7 @@ function showSound(s) {
   }
   const other = key !== soundKey;
   // The cabinet moved to another table: changes being made here aren't dropped for that.
-  if (other && view() === "sound" && soundChanges().length) {
+  if (other && view() === "sound" && !soundPicker.moving && soundChanges().length) {
     if (soundAway !== key) soundNote("The cabinet has moved to another table. Your changes to " + soundTable + " aren't saved yet.", true);
     soundAway = key;
     return;
@@ -1401,6 +1413,7 @@ function showSound(s) {
   soundKey = key;
   soundState = s.state;
   if (other) { soundList = null; soundRom = null; soundNote(""); }
+  soundPicker.load();
   // Read again (VPX's F12 menu may have changed them), but not over changes here.
   if (view() === "sound" && !soundChanges().length) loadSound(); else soundButtons();
 }
@@ -1438,8 +1451,9 @@ async function loadSound(saved) {
 function soundButtons() {
   const n = soundChanges().length, up = soundState === "playing";
   romShow(soundTable && soundRom, up);
+  soundPicker.show(soundBusy);
   $("sound-title").textContent = soundTable || "No VPX table selected";
-  $("sound-help").textContent = !soundTable ? "Pick a VPX 10.8 or 10.9 table on the wheel." : !soundList ? "Reading the table's sound settings…"
+  $("sound-help").textContent = !soundTable ? soundPicker.on ? "Pick a table." : "Pick a VPX 10.8 or 10.9 table on the wheel." : !soundList ? "Reading the table's sound settings…"
     : (soundRom && up ? "ROM Volume changes at once, and the game remembers it. The rest is saved" : soundRom ? "Everything below ROM Volume is saved" : "Saved") + " for this table only" + (soundList.some((o) => o.unit === 3) ? " (Game: for every table with this ROM)" : "") + (up ? ", and heard after a restart." : ", and heard when the table starts.");
   $("sound-list").hidden = !soundList;
   for (const id of ["sound-sources", "sound-own"]) $(id).hidden = !soundList || !$(id).lastElementChild.childElementCount;
@@ -1581,11 +1595,14 @@ for (const k of ["door", "wpc", "sam"]) Object.assign(svcKinds[k], { down: ["−
 svcKinds["whitestar-door"] = { ...svcKinds.whitestar, door: ["Coin Door", "door"], steps: [svcDoor, svcRed, svcQuit, svcClose] };
 // svcKind: null until the cabinet has said.
 let svcTable = "", svcKey = "", svcState = "", svcKind = null, svcShared = false, svcGen = 0;
+let svcStarting = false, svcArmed = null, svcArmTimer = 0;
 async function readService(s) {
   const key = (s.opts && s.table) || "";
   svcTable = key && s.game ? s.game.title : "";
-  svcState = s.state;
   if (key !== svcKey || !key) { svcKey = key; svcKind = key ? null : ""; }
+  if (svcState !== s.state) svcDisarm();
+  svcState = s.state;
+  svcPicker.load();
   showService();
   if (svcKind !== null || document.hidden) return;
   const gen = ++svcGen;
@@ -1601,10 +1618,16 @@ function showService() {
   // The button stays as it was until the cabinet has said, so the ones below don't jump twice.
   if (svcKind !== null) $("open-service").hidden = !k;
   if (view() !== "service") return;
+  svcPicker.show(svcStarting);
   $("svc-title").textContent = svcTable || "No VPX table selected";
-  $("svc-help").textContent = !svcTable ? "Pick a VPX 10.8 or 10.9 table on the wheel." : svcKind === null ? "Reading the table…"
+  $("svc-start").hidden = svcState !== "menu" || !k;
+  $("svc-start").disabled = svcPicker.moving || svcStarting;
+  // Exit is still there while the table closes: again ends one that hangs.
+  $("svc-run").hidden = !up && svcState !== "exiting";
+  $("svc-restart").hidden = !up || !svcTable;
+  $("svc-help").textContent = svcState === "exiting" ? "The table is closing…" : !svcTable ? (svcPicker.on ? "Pick a table." : "Pick a VPX 10.8 or 10.9 table on the wheel.") : svcKind === null ? "Reading the table…"
     : !k ? "This table has no service menu that can be worked from here. Bally / Williams games from 1990 on, Sega, Stern from 1999 on, Capcom and the VPMU tables do."
-    : (up ? "" : "Start the table to open its service menu here. ") + "It's the menu inside a real machine's coin door, with all of the game's own settings: free play, balls per game, difficulty, volume and more.";
+    : (up ? "" : svcState === "menu" ? "Start the table to open its service menu here. " : "Wait for the table to load. ") + "It's the menu inside a real machine's coin door, with all of the game's own settings: free play, balls per game, difficulty, volume and more.";
   $("svc-warn").hidden = !k;
   $("svc-warn").textContent = "The game saves changes itself, and there's no undo here. Its menu can also reset everything to factory settings and clear the high scores, so go slowly." + (svcShared ? " Tables with the same ROM share these settings." : "") + " Some changes only count after a restart of the table.";
   $("svc-steps").hidden = !k || !up;
@@ -1614,6 +1637,119 @@ function showService() {
   }
   svcPad.show(k, svcKey, svcKind, up);
 }
+$("svc-start").addEventListener("click", async () => {
+  if (svcStarting) return;
+  svcStarting = true;
+  showService();
+  let ok = false;
+  try {
+    const r = await fitAsk("/api/fit/start", "table=" + svcKey, true);
+    ok = r.ok;
+    say(ok ? "" : await r.text(), !ok);
+  } catch (e) { say("Couldn't reach the cabinet.", true); }
+  svcStarting = false;
+  mark($("svc-start"), ok);
+  showService();
+  poll1();
+});
+// Both end the game being played, so they take a second tap.
+const svcLabel = (b) => b.id === "svc-exit" ? "Exit Table" : "Restart Table";
+function svcDisarm() {
+  clearTimeout(svcArmTimer);
+  if (svcArmed) { svcArmed.classList.remove("armed"); svcArmed.textContent = svcLabel(svcArmed); }
+  svcArmed = null;
+}
+for (const b of [$("svc-restart"), $("svc-exit")]) b.addEventListener("click", async () => {
+  if (svcArmed !== b) {
+    svcDisarm();
+    svcArmed = b;
+    b.classList.add("armed");
+    b.textContent = "Tap Again to " + svcLabel(b);
+    svcArmTimer = setTimeout(svcDisarm, 4000);
+    return;
+  }
+  svcDisarm();
+  const exit = b.id === "svc-exit";
+  try {
+    const r = await (exit ? fitAsk("/api/press", "button=exit", true) : fitAsk("/api/fit/restart", "", true));
+    say(r.ok ? exit ? "The table is closing." : "The table is closing, then it starts again." : await r.text(), !r.ok);
+    mark(b, r.ok);
+  } catch (e) { say("Couldn't reach the cabinet.", true); mark(b, false); }
+  poll1();
+});
+// With no table running, the table's name on the page `page` is a list of the
+// tables on the wheel, in the elements `id`-title and `id`-pick. Picking one
+// turns the cabinet's wheel to it. `o`: what lists them (`path`) and which of
+// those count (`wants`), the page's table (`key`) and state, how many changes
+// aren't saved, and how the page says something and draws itself again.
+function tablePicker(id, page, o) {
+  const pick = $(id + "-pick");
+  let all = [], some = false, gen = 0, timer = 0, leave = "", leaveTimer = 0;
+  const me = { moving: false, on: false, show, load, afresh };
+  const stay = () => { clearTimeout(leaveTimer); leave = ""; };
+  function show(busy) {
+    me.on = some && o.state() === "menu";
+    $(id + "-title").hidden = me.on;
+    pick.hidden = !me.on;
+    pick.disabled = me.moving || busy;
+  }
+  const mine = () => { pick.value = [...pick.options].some((t) => t.value === o.key()) ? o.key() : ""; };
+  async function load() {
+    const now = ++gen;
+    clearTimeout(timer);
+    if (view() !== page || o.state() !== "menu") return;
+    // (A table that isn't in it: the wheel shows another playlist.)
+    if (!all.length || (o.key() && !all.some((t) => t.table === o.key()))) {
+      try {
+        const r = await fitAsk(o.path, "", false);
+        if (!r.ok) throw new Error();
+        const got = await r.json();
+        if (now !== gen) return;
+        all = got;
+        const none = new Option("Pick a table", ""), listed = got.filter(o.wants);
+        none.hidden = none.disabled = true;
+        some = listed.length > 0;
+        pick.replaceChildren(none, ...listed.map((t) => new Option(t.title, t.table)));
+      } catch (e) {
+        // A long first list goes on from where it was.
+        if (now === gen) timer = setTimeout(load, 3000);
+        return;
+      }
+    }
+    if (!me.moving) mine();
+    o.draw();
+  }
+  function afresh() { all = []; some = false; stay(); load(); }
+  pick.addEventListener("change", async () => {
+    if (o.state() !== "menu" || me.moving) return;
+    const to = pick.value, n = o.changes();
+    if (n && leave !== to) {
+      stay();
+      leave = to;
+      leaveTimer = setTimeout(() => { stay(); o.note(""); }, 6000);
+      o.note((n === 1 ? "1 change isn't" : n + " changes aren't") + " saved. Pick it again to leave without saving.", true);
+      mine();
+      return;
+    }
+    stay();
+    me.moving = true;
+    o.draw();
+    let ok = false;
+    try {
+      const r = await fitAsk("/api/options/show", "table=" + to, true);
+      ok = r.ok;
+      o.note(ok ? "" : await r.text(), !ok);
+    } catch (e) { o.note("Couldn't reach the cabinet.", true); }
+    // The wheel takes a moment to get there.
+    for (let i = 0; ok && i < 12 && o.key() !== to; i++) { await poll1(); if (o.key() !== to) await new Promise((f) => setTimeout(f, 200)); }
+    me.moving = false;
+    mine();
+    o.draw();
+  });
+  return me;
+}
+const soundPicker = tablePicker("sound", "sound", { path: "/api/fit/tables", wants: () => true, key: () => soundKey, state: () => soundState, changes: () => soundChanges().length, note: soundNote, draw: () => soundButtons() });
+const svcPicker = tablePicker("svc", "service", { path: "/api/options/tables", wants: (t) => t.service, key: () => svcKey, state: () => svcState, changes: () => 0, note: (text, err) => say(text, err), draw: () => showService() });
 async function soundDo(b, path, args, wait) {
   if (soundBusy) return;
   soundBusy = true;

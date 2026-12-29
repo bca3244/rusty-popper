@@ -1251,14 +1251,15 @@ fn options_info(shared: &Shared) -> Response {
     json_or(options.and_then(|o| crate::tableopts::info(&backups(), &target, &o)))
 }
 
-/// Table Options' picker: the VPX tables on the wheel, and which have
-/// options.
+/// The pickers of Table Options and ROM Service Menu: the VPX tables on the
+/// wheel, which have options (`some`) and which have a menu (`service`).
 fn options_tables(shared: &Shared) -> Response {
     #[derive(Serialize)]
     struct Entry<'a> {
         table: String,
         title: &'a str,
         some: bool,
+        service: bool,
     }
     let stops = shared.snapshot.lock().map(|s| s.tables.clone()).unwrap_or_default();
     // The page asks again in a moment, and then most of it is known.
@@ -1273,7 +1274,13 @@ fn options_tables(shared: &Shared) -> Response {
         if shared.snapshot.lock().is_ok_and(|s| s.state != "menu") {
             return text(409, "A table is running");
         }
-        list.push(Entry { table: crate::tableopts::number(&s.table.path), title: &s.title, some: shared.options.has_options(&s.table) });
+        list.push(Entry {
+            table: crate::tableopts::number(&s.table.path),
+            title: &s.title,
+            some: shared.options.has_options(&s.table),
+            // (Just read, so known.)
+            service: shared.options.read(&s.table).is_ok_and(|o| o.service.is_some()),
+        });
     }
     json_or(Ok(list))
 }

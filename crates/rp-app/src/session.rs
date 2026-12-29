@@ -466,7 +466,7 @@ impl App {
         Ok(())
     }
 
-    /// The phone remote's Restart Table (Playfield Size & Position): closes the running
+    /// The phone remote's Restart Table (on its table pages): closes the running
     /// table as Exit does, and starts it again once the menu is back. With
     /// `smaller` it starts 10% smaller, for that run only. `other` names
     /// another table to start instead (the page's picker).

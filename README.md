@@ -205,6 +205,8 @@ The list is read from the script without running it, so options made up while th
 - **Backglass Sources**, on 10.9 tables: how loud each thing that plays on the backglass is within the *Backglass* volume, from 0 to 200% (100% leaves it as it is). That's the game itself (PinMAME or VPMU), a sound pack (AltSound), a PuP pack beside the table, the backglass file's own sounds and music a table plays through Windows Media Player, and only the ones the table has are shown. They're the *Audio Source Levels* of VPX's F12 menu.
 - **Table's Own Sounds:** the options about sound from the table's F12 menu (its own volumes, music, callouts and the like, picked by the words in their names).
 
+With no table running, the table's name lists the VPX tables on the wheel, and picking one turns the wheel to it. Unsaved changes need a second pick to leave behind.
+
 Under each volume it says what it's from, such as VPX, Visual PinMAME or VPMU.
 
 *Save* puts them in the table's own `.ini` (*Game* goes in Visual PinMAME's settings), so other tables and VPX's own settings stay as they are. As on Table Options, the table uses them from its next start or *Restart Table*. *Undo Last Save* steps back; every Save first copies the `.ini` to `backups\sound`.
@@ -213,8 +215,9 @@ Under each volume it says what it's from, such as VPX, Visual PinMAME or VPMU.
 
 *For the tables that have ROM Volume: Bally / Williams from 1990 on, Sega, Stern from 1999 on, Capcom and VPMU's games. Other tables don't show the button.*
 
-The whole menu inside a real machine's coin door, with the settings the game keeps itself: free play, balls per game, difficulty and so on. Start the table, and the page shows a live picture of the screen the menu is on (*Screen Shown* picks another), with the maker's buttons below it and how to use them. Most games only open their menu between games.
+The whole menu inside a real machine's coin door, with the settings the game keeps itself: free play, balls per game, difficulty and so on. Tap *Start Table*, and the page shows a live picture of the screen the menu is on (*Screen Shown* picks another), with the maker's buttons below it and how to use them. Most games only open their menu between games.
 
+- **Switching tables:** with none running, the table's name lists the tables on the wheel that have such a menu, and picking one turns the wheel to it. During a game, *Restart Table* and *Exit Table* (tap twice) are there.
 - **There's no undo.** The game saves each change itself, and its menu can also reset everything to factory settings and clear the high scores.
 - **In VPX 10.8, tables with the same ROM share these settings.** Some changes only count after a restart of the table.
 - **Close the coin door when you're done,** on games that have the *Coin Door* button: while it's open the flippers may not work.
