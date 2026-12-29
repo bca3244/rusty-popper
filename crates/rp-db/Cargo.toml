@@ -10,4 +10,4 @@ repository.workspace = true
 anyhow = "1.0.104"
 jiff = "1.1.1"
 log = "0.4"
-rusqlite = { version = "0.43.0", features = ["bundled", "backup"] }
+rusqlite = { version = "0.44.0", features = ["bundled", "backup"] }
