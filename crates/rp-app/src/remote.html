@@ -483,7 +483,7 @@
       <button id="open-settings" hidden>Rusty Popper Settings</button>
     </div>
     <div class="set" id="table-pages" hidden>
-      <button id="open-opts">Table Options</button>
+      <button id="open-opts">Table Options (F12)</button>
       <button id="open-sound">Table Sound &amp; Volume</button>
       <button id="open-service" hidden>ROM Service Menu</button>
       <button id="open-fit">Playfield Size &amp; Position</button>
@@ -664,7 +664,7 @@ function updateText(st) {
 // main view, so it can never leave the page. The "#/" keeps the address from
 // naming an element, which made Safari jump to it and fight the scroll reset.
 // #/procs (the old Pinball Processes page) now opens the merged page.
-const viewNames = { settings: "Rusty Popper Settings", perf: "Performance & Processes", live: "Live Screens", fit: "Playfield Size & Position", sound: "Table Sound & Volume", service: "ROM Service Menu", opts: "Table Options", news: "What's New" };
+const viewNames = { settings: "Rusty Popper Settings", perf: "Performance & Processes", live: "Live Screens", fit: "Playfield Size & Position", sound: "Table Sound & Volume", service: "ROM Service Menu", opts: "Table Options (F12)", news: "What's New" };
 function view() { const v = location.hash.replace(/^#\/?/, "").replace(/^procs$/, "perf"); return Object.keys(viewNames).includes(v) ? v : ""; }
 let shownView = "";
 function route() {
