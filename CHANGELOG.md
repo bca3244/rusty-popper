@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.61] - 2026-12-29
+
+### Changed
+- **Phone remote:** *Table Options* is now called *Table Options (F12)*, on its button and at the top of its page, after the key that opens the same options in VPX.
+
 ## [0.4.60] - 2026-12-29
 
 ### Added
