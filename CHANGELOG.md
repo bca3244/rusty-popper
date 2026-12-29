@@ -2,6 +2,13 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.60] - 2026-12-29
+
+### Added
+- **Phone remote → ROM Service Menu:** *Start Table* when none is running, and *Restart Table* and *Exit Table* (tap twice) while one is, so you can change a setting and restart the table without leaving the page.
+- **Phone remote → ROM Service Menu:** with no table running, the table's name is a list of the tables on the wheel that have a service menu. Picking one turns the cabinet's wheel to it.
+- **Phone remote → Table Sound & Volume:** the same list, with every VPX table on the wheel, so you can set one table's volumes after another. Unsaved changes need a second pick to leave behind.
+
 ## [0.4.59] - 2026-12-28
 
 ### Added
