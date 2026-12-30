@@ -203,13 +203,14 @@ The list is read from the script without running it, so options made up while th
 - **Table Volumes**, the ones VPX has for that table: *Backglass* (music, callouts and the game itself), *Playfield* (mechanical sounds) and, in 10.9 with a haptic sound device set up in VPX, *Shaker / Exciters*. In 10.8, *Music Files* takes the place of *Backglass*, on tables whose script plays some.
 - **Game**, on 10.8 tables that run a ROM: its music, speech and effects, which come from Visual PinMAME there. This is Visual PinMAME's own volume for the ROM, in decibels, so tables with the same ROM share it. It shows once the ROM has run on the cabinet.
 - **Backglass Sources**, on 10.9 tables: how loud each thing that plays on the backglass is within the *Backglass* volume, from 0 to 200% (100% leaves it as it is). That's the game itself (PinMAME or VPMU), a sound pack (AltSound), a PuP pack beside the table, the backglass file's own sounds and music a table plays through Windows Media Player, and only the ones the table has are shown. They're the *Audio Source Levels* of VPX's F12 menu.
+- **Sound Pack Follows ROM Volume**, only on tables whose sound pack (AltSound) is set to ignore *ROM Volume*, as many are: turn it on and *ROM Volume* works for the pack too. It's for Bally / Williams from 1990 on and Sega / Stern Whitestar games, as AltSound can't do it for others. Some packs can go quiet at the wrong times with it on; then turn it off again. In 10.8 it needs the pack to be switched on in Visual PinMAME.
 - **Table's Own Sounds:** the options about sound from the table's F12 menu (its own volumes, music, callouts and the like, picked by the words in their names).
 
 With no table running, the table's name lists the VPX tables on the wheel, and picking one turns the wheel to it. Unsaved changes need a second pick to leave behind.
 
 Under each volume it says what it's from, such as VPX, Visual PinMAME or VPMU.
 
-*Save* puts them in the table's own `.ini` (*Game* goes in Visual PinMAME's settings), so other tables and VPX's own settings stay as they are. As on Table Options (F12), the table uses them from its next start or *Restart Table*. *Undo Last Save* steps back; every Save first copies the `.ini` to `backups\sound`.
+*Save* puts them in the table's own `.ini` (*Game* goes in Visual PinMAME's settings, and *Sound Pack Follows ROM Volume* in the pack's `altsound.ini`, for every table that uses the pack), so other tables and VPX's own settings stay as they are. As on Table Options (F12), the table uses them from its next start or *Restart Table*. *Undo Last Save* steps back; every Save first copies the `.ini` to `backups\sound`.
 
 #### ROM Service Menu
 

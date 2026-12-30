@@ -3,6 +3,7 @@
 //! for each ROM, in decibels, in the registry, and reads it as the game
 //! starts. (VPX 10.9 plays the ROM itself, on its backglass volume.)
 
+use std::path::PathBuf;
 use windows_sys::Win32::System::Registry::{RegCloseKey, RegDeleteKeyValueW, RegGetValueW, RegOpenKeyExW, RegSetKeyValueW, HKEY_CURRENT_USER, KEY_QUERY_VALUE, REG_DWORD, RRF_RT_REG_DWORD};
 
 #[cfg(not(test))]
@@ -21,14 +22,37 @@ fn key(rom: &str) -> Vec<u16> {
 /// The ROM's volume, if it has one of its own: 0 is as recorded, -32 no sound
 /// at all, and above 0 it's amplified.
 pub fn volume(rom: &str) -> Option<i32> {
+    setting(rom, "volume")
+}
+
+fn setting(rom: &str, name: &str) -> Option<i32> {
     let (mut value, mut size) = (0u32, 4u32);
-    let rc = unsafe { RegGetValueW(HKEY_CURRENT_USER, key(rom).as_ptr(), wide("volume").as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), (&raw mut value).cast(), &mut size) };
+    let rc = unsafe { RegGetValueW(HKEY_CURRENT_USER, key(rom).as_ptr(), wide(name).as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), (&raw mut value).cast(), &mut size) };
     (rc == 0).then_some(value as i32)
 }
 
 /// What a ROM without one gets.
 pub fn default_volume() -> i32 {
     volume("default").unwrap_or(0)
+}
+
+/// Whether it plays a sound pack (AltSound) in place of the ROM's own sound.
+pub fn plays_pack(rom: &str) -> bool {
+    setting(rom, "sound_mode").or_else(|| setting("default", "sound_mode")) == Some(1)
+}
+
+/// The folder with the sound packs, in folders named after their ROMs.
+#[cfg(not(test))]
+pub fn packs() -> Option<PathBuf> {
+    Some(folder()?.join("altsound"))
+}
+#[cfg(test)]
+pub fn packs() -> Option<PathBuf> {
+    Some(std::env::temp_dir().join(format!("rp-altsound-{}", std::process::id())))
+}
+
+fn folder() -> Option<PathBuf> {
+    Some(crate::discover::registered_dll("VPinMAME.Controller")?.parent()?.to_path_buf())
 }
 
 /// Sets the ROM's volume; `None` takes it away.
@@ -48,7 +72,7 @@ pub fn set_volume(rom: &str, volume: Option<i32>) -> Result<(), String> {
 /// on this cabinet: before that it has no settings, and the first run asks
 /// about them.
 pub fn rom(game: &str) -> Option<String> {
-    let aliases = crate::discover::registered_dll(r"VPinMAME.Controller").and_then(|dll| std::fs::read(dll.with_file_name("VPMAlias.txt")).ok());
+    let aliases = folder().and_then(|d| std::fs::read(d.join("VPMAlias.txt")).ok());
     known(&real_name(game, &String::from_utf8_lossy(&aliases.unwrap_or_default())))
 }
 
@@ -84,6 +108,12 @@ pub(crate) mod tests {
     pub(crate) fn has_run(rom: &str) {
         set_volume(rom, Some(0)).unwrap();
         set_volume(rom, None).unwrap();
+    }
+
+    /// Has a sound pack played for `rom`.
+    pub(crate) fn use_pack(rom: &str) {
+        let on = 1u32;
+        assert_eq!(unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, key(rom).as_ptr(), wide("sound_mode").as_ptr(), REG_DWORD, (&raw const on).cast(), 4) }, 0);
     }
 
     /// Makes `rom` one that has never run (test keys outlive a test run).
