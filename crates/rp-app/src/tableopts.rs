@@ -48,6 +48,8 @@ pub const SOUND: Page = Page { name: "Table Sound & Volume", dir: "sound", secti
 pub struct Item<'a> {
     pub section: &'static str,
     pub option: &'a TableOption,
+    /// The file it's in, if that isn't the table's `.ini`.
+    pub file: Option<&'a Path>,
 }
 
 impl Item<'_> {
@@ -62,6 +64,9 @@ impl Item<'_> {
     }
 
     fn saved(&self, ini: &Ini) -> Option<String> {
+        if let Some(file) = self.file {
+            return ini_at(file).ok()?.get(self.section, &self.option.key).map(str::to_string);
+        }
         if self.section == ROM_SECTION { pinmame::volume(&self.option.key).map(|v| v.to_string()) } else { ini.get(self.section, &self.option.key).map(str::to_string) }
     }
 }
@@ -69,12 +74,12 @@ impl Item<'_> {
 /// A script's options that Table Options has: those about sound are on Table
 /// Sound & Volume.
 fn listed(options: &Options) -> impl Iterator<Item = Item<'_>> {
-    options.list.iter().filter(|o| !o.is_sound()).map(|option| Item { section: OPTION_SECTION, option })
+    options.list.iter().filter(|o| !o.is_sound()).map(|option| Item { section: OPTION_SECTION, option, file: None })
 }
 
 /// And the ones about sound.
 pub fn sounds(options: &Options) -> impl Iterator<Item = Item<'_>> {
-    options.list.iter().filter(|o| o.is_sound()).map(|option| Item { section: OPTION_SECTION, option })
+    options.list.iter().filter(|o| o.is_sound()).map(|option| Item { section: OPTION_SECTION, option, file: None })
 }
 
 /// A `.vpx`, and the VPX version that runs it.
@@ -208,6 +213,9 @@ struct Step {
     /// `None`: the page's own section.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     section: Option<String>,
+    /// `None`: the table's settings file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file: Option<PathBuf>,
     key: String,
     before: Option<String>,
     was: String,
@@ -315,7 +323,7 @@ pub fn save_page(backups: &Path, page: &Page, table: &TableFile, items: &[Item],
             let was = if item.section == PLAYER_SECTION { o.exact(before.as_deref()).map_or(was, |n| n.to_string()) } else { was };
             let section = (item.section != page.section).then(|| item.section.to_string());
             steps.retain(|s| s.key != o.key || s.section != section);
-            steps.push(Step { section, key: o.key.clone(), before, was, now });
+            steps.push(Step { section, file: item.file.map(Path::to_path_buf), key: o.key.clone(), before, was, now });
         }
     }
     if steps.is_empty() {
@@ -346,7 +354,7 @@ pub fn save_page(backups: &Path, page: &Page, table: &TableFile, items: &[Item],
 fn edited<'a>(bytes: &[u8], page: &Page, steps: &'a [Step], text: impl Fn(&'a Step) -> Option<&'a str>) -> Result<Vec<u8>, String> {
     let mut bytes = bytes.to_vec();
     for section in [PLAYER_SECTION, OPTION_SECTION] {
-        let edits: Vec<(&str, Option<&str>)> = steps.iter().filter(|s| s.section(page) == section).map(|s| (s.key.as_str(), text(s))).collect();
+        let edits: Vec<(&str, Option<&str>)> = steps.iter().filter(|s| s.file.is_none() && s.section(page) == section).map(|s| (s.key.as_str(), text(s))).collect();
         if !edits.is_empty() {
             bytes = edit_ini(&bytes, section, &edits).ok_or("The table's settings file isn't plain text")?;
         }
@@ -357,17 +365,32 @@ fn edited<'a>(bytes: &[u8], page: &Page, steps: &'a [Step], text: impl Fn(&'a St
 /// Writes the settings file (`file`: its bytes before and after), and with it
 /// what isn't kept there: all of it, or `back` again where it was changed.
 fn write<'a>(path: &Path, page: &Page, steps: &'a [Step], file: (&[u8], &[u8]), text: impl Fn(&'a Step) -> Option<&'a str>, back: impl Fn(&'a Step) -> Option<&'a str>) -> Result<(), String> {
-    let set = |s: &Step, text: Option<&str>| pinmame::set_volume(&s.key, text.and_then(|t| t.parse().ok()));
-    let roms: Vec<&Step> = steps.iter().filter(|s| s.section(page) == ROM_SECTION).collect();
-    let done = roms.iter().try_for_each(|&s| set(s, text(s))).and_then(|()| {
+    let set = |s: &Step, text: Option<&str>| match &s.file {
+        Some(file) => set_in(file, s.section(page), &s.key, text),
+        None => pinmame::set_volume(&s.key, text.and_then(|t| t.parse().ok())),
+    };
+    let others: Vec<&Step> = steps.iter().filter(|s| s.file.is_some() || s.section(page) == ROM_SECTION).collect();
+    let done = others.iter().try_for_each(|&s| set(s, text(s))).and_then(|()| {
         if file.0 == file.1 { Ok(()) } else { replace(path, file.1).map_err(|e| format!("Couldn't write the table's settings: {e}")) }
     });
     if done.is_err() {
-        for s in roms {
+        for s in others {
             let _ = set(s, back(s));
         }
     }
     done
+}
+
+/// Sets one value in a file that isn't the table's own.
+fn set_in(file: &Path, section: &str, key: &str, text: Option<&str>) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("Couldn't change {}: {e}", file.display());
+    let bytes = match std::fs::read(file) {
+        // Deleted since: nothing to put back.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        r => r.map_err(failed)?,
+    };
+    let after = edit_ini(&bytes, section, &[(key, text)]).ok_or_else(|| format!("{} isn't plain text", file.display()))?;
+    if after == bytes { Ok(()) } else { replace(file, &after).map_err(failed) }
 }
 
 fn when(page: &Page, running: bool) -> String {
@@ -403,6 +426,12 @@ pub fn has_undo(backups: &Path, page: &Page, table: &Path) -> bool {
     last_save(backups, page, table).is_some()
 }
 
+/// Whether a Save on `page` that isn't undone changed something in `file`.
+pub fn changed_here(backups: &Path, page: &Page, table: &Path, file: &Path) -> bool {
+    let steps = |copy: &Path| serde_json::from_slice::<Vec<Step>>(&std::fs::read(copy.with_extension("json")).ok()?).ok();
+    copies(&dir(backups, page, table), true).iter().filter_map(|(_, p)| steps(p)).flatten().any(|s| s.file.as_deref() == Some(file))
+}
+
 fn last_save(backups: &Path, page: &Page, table: &Path) -> Option<PathBuf> {
     copies(&dir(backups, page, table), true).pop().map(|(_, p)| p)
 }
@@ -419,8 +448,8 @@ fn pending(backups: &Path) -> Option<Pending> {
 /// `settle`. An option noted before keeps what the table started with.
 fn note<'a>(backups: &Path, page: &Page, table: &TableFile, steps: impl Iterator<Item = (&'a Step, String, String)>) {
     let mut p = pending(backups).filter(|p| p.table == table.path).unwrap_or(Pending { table: table.path.clone(), ini: Some(table.ini()), options: Vec::new(), player: Vec::new() });
-    // (VPX doesn't write the ROM's volume.)
-    for (step, was, now) in steps.filter(|(s, ..)| s.section(page) != ROM_SECTION) {
+    // (VPX writes neither the ROM's volume nor other files.)
+    for (step, was, now) in steps.filter(|(s, ..)| s.file.is_none() && s.section(page) != ROM_SECTION) {
         let list = if step.section(page) == OPTION_SECTION { &mut p.options } else { &mut p.player };
         match list.iter_mut().find(|(k, ..)| *k == step.key) {
             Some(o) => o.2 = now,

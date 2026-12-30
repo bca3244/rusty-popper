@@ -2,6 +2,11 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.63] - 2026-12-30
+
+### Added
+- **Phone remote:** *Sound Pack Follows ROM Volume* on *Table Sound & Volume*. Many sound packs (AltSound) come set to ignore the volume in the game's own menu, so *ROM Volume* did nothing on those tables. This switch changes that in the pack's own settings, with *Undo Last Save*. It only shows on tables whose pack ignores it, in VPX 10.8 and 10.9, and only for Bally / Williams games from 1990 on and Sega / Stern Whitestar ones, as AltSound can't do it for others. If a pack goes quiet at the wrong times with it on, turn it off again.
+
 ## [0.4.62] - 2026-12-29
 
 ### Changed

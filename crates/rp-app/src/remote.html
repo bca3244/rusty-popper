@@ -1437,7 +1437,8 @@ async function loadSound(saved) {
       got.volumes.forEach((v, i) => {
         const from = document.createElement("small");
         from.textContent = "From " + v.from;
-        rows[i].querySelector("label").after(from);
+        const label = rows[i].querySelector("label");
+        if (v.kind === "toggle") label.append(from); else label.after(from); // a switch is beside its label
       });
       $("sound-list").lastElementChild.replaceChildren(...rows.filter((_, i) => i < got.volumes.length && !got.volumes[i].source));
       $("sound-sources").lastElementChild.replaceChildren(...rows.filter((_, i) => i < got.volumes.length && got.volumes[i].source));

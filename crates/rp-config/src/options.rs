@@ -83,6 +83,11 @@ impl TableOption {
         TableOption { kind: Kind::Steps, max: 2.0, step: 0.01, default: default.clamp(0.0, 2.0), ..TableOption::volume(key, label, 0.0) }
     }
 
+    /// An Off/On setting that isn't VPX's: 0 or 1, and off without one.
+    pub fn switch(key: &str, label: &str) -> TableOption {
+        TableOption { kind: Kind::Toggle, max: 1.0, unit: 0, ..TableOption::volume(key, label, 0.0) }
+    }
+
     /// What `saved` (the `.ini`'s text) means to VPX; its default when
     /// there's none or it makes no sense.
     pub fn value(&self, saved: Option<&str>) -> f64 {

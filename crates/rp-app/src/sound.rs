@@ -20,7 +20,7 @@
 
 use crate::fit::Target;
 use crate::pinmame;
-use crate::tableopts::{has_undo, ini_at, number, save_page, sounds, undo_page, Change, Item, Row, TableFile, PLAYER_SECTION, ROM_SECTION, SOUND};
+use crate::tableopts::{changed_here, has_undo, ini_at, number, save_page, sounds, undo_page, Change, Item, Row, TableFile, PLAYER_SECTION, ROM_SECTION, SOUND};
 use rp_config::options::{Format, Game, Options, Service, TableOption};
 use rp_config::vpx::Ini;
 use serde::Serialize;
@@ -55,6 +55,8 @@ pub struct VolumeRow {
 struct Volume {
     /// The section of the `.ini` it's in, or `ROM_SECTION`.
     section: &'static str,
+    /// The file it's in, if that isn't the table's `.ini`.
+    file: Option<PathBuf>,
     option: TableOption,
     /// What plays it, for the page.
     from: &'static str,
@@ -62,8 +64,30 @@ struct Volume {
     source: bool,
 }
 
+/// Where a sound pack's own settings say whether it follows the volume the
+/// game keeps itself ("ROM Volume"): only `1` is yes.
+const PACK_SECTION: &str = "system";
+const PACK_KEY: &str = "rom_volume_ctrl";
+
+/// The switch for a sound pack that ignores ROM Volume, if the table's does,
+/// or did until a Save here. AltSound knows how these makers' games change
+/// their volume; for others the setting does nothing.
+fn pack_switch(backups: &Path, target: &Target, options: &Options, folder: Option<PathBuf>) -> Option<Volume> {
+    if !matches!(options.service, Some(Service::Wpc | Service::Whitestar)) {
+        return None;
+    }
+    // (AltSound makes a missing one, with the setting on.)
+    let file = folder?.join("altsound.ini");
+    let ini = ini_at(&file).ok().filter(|_| file.is_file())?;
+    if ini.get(PACK_SECTION, PACK_KEY) == Some("1") && !changed_here(backups, &SOUND, &target.table.path, &file) {
+        return None;
+    }
+    let option = TableOption::switch(PACK_KEY, "Sound Pack Follows ROM Volume");
+    Some(Volume { section: PACK_SECTION, file: Some(file), option, from: "AltSound, for every table that uses this pack. If the pack goes quiet at the wrong times, turn this off.", source: false })
+}
+
 /// The volumes that count for the table, given its own settings.
-fn volumes(target: &Target, options: &Options, own: &Ini) -> Result<Vec<Volume>, String> {
+fn volumes(backups: &Path, target: &Target, options: &Options, own: &Ini) -> Result<Vec<Volume>, String> {
     // A table without an .ini uses its folder's, and that one is VPX's own
     // when the table sits beside a portable VPX in a folder of that name.
     let real = |p: &Path| std::fs::canonicalize(p).ok();
@@ -77,14 +101,15 @@ fn volumes(target: &Target, options: &Options, own: &Ini) -> Result<Vec<Volume>,
     // Without one of its own, the table has what VPX's settings say.
     let volume = |key: &str, label: &str| {
         let unset = TableOption::volume(key, label, 100.0).value(main.get(PLAYER_SECTION, key));
-        Volume { section: PLAYER_SECTION, option: TableOption::volume(key, label, unset), from: "VPX", source: false }
+        Volume { section: PLAYER_SECTION, file: None, option: TableOption::volume(key, label, unset), from: "VPX", source: false }
     };
     let v109 = target.table.format == Format::V10_9;
     let mut list = Vec::new();
-    if let Some(rom) = options.rom.as_deref().filter(|_| !v109).and_then(pinmame::rom) {
+    let rom = options.rom.as_deref().filter(|_| !v109).and_then(pinmame::rom);
+    if let Some(rom) = &rom {
         let unset = pinmame::default_volume();
-        let now = pinmame::volume(&rom).unwrap_or(unset);
-        list.push(Volume { section: ROM_SECTION, option: TableOption::decibels(&rom, "Game (ROM Music, Speech)", unset.into(), now.into()), from: "Visual PinMAME", source: false });
+        let now = pinmame::volume(rom).unwrap_or(unset);
+        list.push(Volume { section: ROM_SECTION, file: None, option: TableOption::decibels(rom, "Game (ROM Music, Speech)", unset.into(), now.into()), from: "Visual PinMAME", source: false });
     }
     if v109 {
         list.push(volume("MusicVolume", "Backglass (Music, Callouts)"));
@@ -93,6 +118,8 @@ fn volumes(target: &Target, options: &Options, own: &Ini) -> Result<Vec<Volume>,
     }
     list.push(volume("SoundVolume", "Playfield (Mechanical Sounds)"));
     if !v109 {
+        let folder = rom.filter(|r| pinmame::plays_pack(r)).and_then(|r| Some(pinmame::packs()?.join(r)));
+        list.extend(pack_switch(backups, target, options, folder));
         return Ok(list);
     }
     let haptic = own.get(PLAYER_SECTION, "SoundDeviceHaptic").or(main.get(PLAYER_SECTION, "SoundDeviceHaptic"));
@@ -108,10 +135,14 @@ fn volumes(target: &Target, options: &Options, own: &Ini) -> Result<Vec<Volume>,
     let folder = |section: &str, key: &str| [own, &main].iter().find_map(|i| i.get(section, key).filter(|f| !f.trim().is_empty())).map(|f| PathBuf::from(f.trim()));
     // A sound pack plays in place of the game's own sound. If it isn't sure
     // that there's one, both have their level.
+    let packs = [beside(target, "altsound"), beside(target, "pinmame").join("altsound")];
+    let all_packs = folder("Plugin.AltSound", "Folder");
     let pack = if options.game == Game::None || !on("AltSound") {
         Pack::None
     } else {
-        pack(target, options, &[beside(target, "altsound"), beside(target, "pinmame").join("altsound")], folder("Plugin.AltSound", "Folder"))
+        let own = options.rom.as_ref().filter(|r| !r.is_empty()).and_then(|r| packs.iter().chain(&all_packs).map(|d| d.join(r)).find(|d| d.is_dir()));
+        list.extend(pack_switch(backups, target, options, own));
+        pack(target, options, &packs, all_packs)
     };
     let game = |game| options.game == game && pack != Pack::Found;
     let pup = pack_of_pup(target, options, folder("Plugin.PUP", "PUPFolder"));
@@ -131,7 +162,7 @@ fn volumes(target: &Target, options: &Options, own: &Ini) -> Result<Vec<Volume>,
         // One that was set for this table counts too.
         if on(id) && (used || own.get(PLAYER_SECTION, &key).is_some_and(|v| !v.trim().is_empty())) {
             let unset = TableOption::gain(&key, label, 1.0).exact(main.get(PLAYER_SECTION, &key)).unwrap_or(1.0);
-            list.push(Volume { section: PLAYER_SECTION, option: TableOption::gain(&key, label, unset), from, source: true });
+            list.push(Volume { section: PLAYER_SECTION, file: None, option: TableOption::gain(&key, label, unset), from, source: true });
         }
     }
     Ok(list)
@@ -212,7 +243,7 @@ fn contains(mut from: impl Read, what: &[u8]) -> std::io::Result<bool> {
 }
 
 fn items<'a>(volumes: &'a [Volume], options: &'a Options) -> Vec<Item<'a>> {
-    volumes.iter().map(|v| Item { section: v.section, option: &v.option }).chain(sounds(options)).collect()
+    volumes.iter().map(|v| Item { section: v.section, option: &v.option, file: v.file.as_deref() }).chain(sounds(options)).collect()
 }
 
 /// Which buttons work the menu the game keeps its own settings in, if it has
@@ -232,7 +263,7 @@ pub fn service_buttons(options: &Options, format: Format) -> Option<&'static str
 
 pub fn info(backups: &Path, target: &Target, options: &Options) -> Result<Info, String> {
     let own = ini_at(&target.table.ini())?;
-    let volumes = volumes(target, options, &own)?;
+    let volumes = volumes(backups, target, options, &own)?;
     let mut rows: Vec<Row> = items(&volumes, options).iter().map(|i| i.row(&SOUND, &own)).collect();
     let rom = service_buttons(options, target.table.format);
     let options = rows.split_off(volumes.len());
@@ -243,7 +274,7 @@ pub fn info(backups: &Path, target: &Target, options: &Options) -> Result<Info, 
 /// Saves `wanted` (names and numbers) for the table. `running`: it's up,
 /// or on its way.
 pub fn save(backups: &Path, target: &Target, options: &Options, wanted: &[(String, f64)], running: bool) -> Result<Change, String> {
-    let volumes = volumes(target, options, &ini_at(&target.table.ini())?)?;
+    let volumes = volumes(backups, target, options, &ini_at(&target.table.ini())?)?;
     save_page(backups, &SOUND, &target.table, &items(&volumes, options), wanted, running)
 }
 
@@ -461,6 +492,79 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&ini).unwrap(), "[Player]\nAudioSource.PUP.Gain = 0.81\n");
         }
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_sound_pack_that_ignores_rom_volume_has_a_switch() {
+        const PACK: &str = "; rom_volume_ctrl   : 0 turns this off\r\n\r\n[system]\r\nrecord_sound_cmds = 0\r\nrom_volume_ctrl = 0\r\ncmd_skip_count = 0\r\n\r\n[format]\r\nformat = altsound\r\n";
+        const SWITCH: &str = "system/rom_volume_ctrl";
+        let rom = "rptest_pack";
+        for format in [Format::V10_8, Format::V10_9] {
+            let v108 = format == Format::V10_8;
+            let (t, root) = target(if v108 { "pack8" } else { "pack9" }, format);
+            let backups = root.join("backups");
+            let folder = if v108 { pinmame::packs().unwrap() } else { root.join("pinmame").join("altsound") }.join(rom);
+            std::fs::create_dir_all(&folder).unwrap();
+            let ini = folder.join("altsound.ini");
+            let options = Options { rom: Some(rom.into()), names: vec![rom.into()], game: Game::PinMame, service: Some(Service::Wpc), ..Options::default() };
+            let shown = |o: &Options| -> Option<f64> {
+                let info = serde_json::to_value(info(&backups, &t, o).unwrap()).unwrap();
+                info["volumes"].as_array().unwrap().iter().find(|r| r["key"] == SWITCH).map(|r| r["value"].as_f64().unwrap())
+            };
+            let turn = |n: f64| save(&backups, &t, &options, &[(SWITCH.into(), n)], true);
+            let read = || std::fs::read_to_string(&ini).unwrap();
+            if v108 {
+                pinmame::tests::has_run(rom);
+                std::fs::write(&ini, PACK).unwrap();
+                assert_eq!(shown(&options), None, "Visual PinMAME plays the ROM's own sound");
+                pinmame::tests::use_pack(rom);
+            }
+            let _ = std::fs::remove_file(&ini);
+            assert_eq!(shown(&options), None, "AltSound makes one that follows it");
+            std::fs::write(&ini, PACK.replace("ctrl = 0", "ctrl = 1")).unwrap();
+            assert_eq!(shown(&options), None, "it follows it already");
+            assert!(turn(0.0).is_err());
+            for missing in [PACK.replace("rom_volume_ctrl = 0\r\n", ""), PACK.into()] {
+                std::fs::write(&ini, &missing).unwrap();
+                assert_eq!(shown(&options), Some(0.0));
+            }
+            assert_eq!(shown(&Options { service: Some(Service::Whitestar), ..options.clone() }), Some(0.0));
+            assert_eq!(shown(&Options { service: None, ..options.clone() }), None, "it does nothing for the others");
+
+            // On: only that changes, and the table's own file isn't made.
+            assert!(turn(1.0).unwrap().message.starts_with("Saved 1 setting."));
+            assert_eq!(read(), PACK.replace("ctrl = 0", "ctrl = 1"));
+            assert!(!root.join("T.ini").exists());
+            settle(&backups);
+            assert!(!root.join("T.ini").exists());
+            assert_eq!(shown(&options), Some(1.0), "it stays, to turn it off again");
+            turn(0.0).unwrap();
+            assert_eq!(read(), PACK);
+            undo(&backups, &t.table, false).unwrap();
+            assert_eq!(shown(&options), Some(1.0));
+            undo(&backups, &t.table, false).unwrap();
+            assert_eq!((read().as_str(), shown(&options)), (PACK, Some(0.0)));
+
+            // With a volume of the table's in one Save, and one Undo.
+            save(&backups, &t, &options, &[(SWITCH.into(), 1.0), ("SoundVolume".into(), 50.0)], false).unwrap();
+            assert!(read().contains("ctrl = 1") && std::fs::read_to_string(root.join("T.ini")).unwrap().contains("SoundVolume = 50"));
+            undo(&backups, &t.table, false).unwrap();
+            assert!(read() == PACK && !std::fs::read_to_string(root.join("T.ini")).unwrap().contains("SoundVolume"));
+            // If the table's file can't be written, the pack's is as it was.
+            std::fs::remove_file(root.join("T.ini")).unwrap();
+            std::fs::create_dir(root.join("T.ini")).unwrap();
+            assert!(save(&backups, &t, &options, &[(SWITCH.into(), 1.0), ("SoundVolume".into(), 50.0)], false).is_err());
+            assert_eq!(read(), PACK);
+            std::fs::remove_dir(root.join("T.ini")).unwrap();
+            // The pack is gone: Undo still works.
+            turn(1.0).unwrap();
+            std::fs::remove_dir_all(&folder).unwrap();
+            assert_eq!(shown(&options), None);
+            undo(&backups, &t.table, false).unwrap();
+            assert!(!folder.exists());
+            pinmame::tests::never_run(rom);
+            let _ = std::fs::remove_dir_all(root);
+        }
     }
 
     #[test]
