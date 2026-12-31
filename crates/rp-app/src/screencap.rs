@@ -15,7 +15,12 @@
 //! A monitor in Windows HDR is read as floating point: Windows' own 8-bit
 //! picture of one is several times too bright, its highlights cut off to
 //! white. `HdrToSdr` puts it back to what an ordinary screen would show.
+//!
+//! During a Remote Desktop session Windows takes the cabinet's screens away,
+//! so there's nothing to capture: the page says so (`win::Away`), and the
+//! capture is opened anew once the screens are back.
 
+use crate::win::Away;
 use std::time::{Duration, Instant};
 
 /// Answers within this long of the last reading reuse it.
@@ -56,6 +61,9 @@ pub struct Listing {
     pub available: bool,
     /// Why not, when they can't.
     pub error: Option<String>,
+    /// Windows has taken the cabinet's screens away: the page's heading and
+    /// text for it, in place of the pictures.
+    pub away: Option<(&'static str, &'static str)>,
     /// Bumped with each new reading.
     pub seq: u64,
     pub screens: Vec<ListedScreen>,
@@ -77,6 +85,10 @@ pub struct Capture {
     full_cache: Option<(usize, Instant, Vec<u8>)>,
     gpu: Option<gpu::Gpu>,
     failed: Option<(Instant, String)>,
+    /// Windows has taken the cabinet's screens away (Remote Desktop).
+    away: Option<Away>,
+    /// How many monitors Windows had when the capture was opened.
+    monitors: i32,
     jpegs: Vec<Option<Vec<u8>>>,
     seq: u64,
     taken_at: Option<Instant>,
@@ -103,18 +115,53 @@ impl Capture {
     pub fn read(&mut self) -> Listing {
         let now = Instant::now();
         self.asked_at = Some(now);
+        self.look_away(crate::win::away());
         if self.taken_at.is_none_or(|t| now - t >= FRESH) {
             self.take(now);
         }
         Listing {
             available: self.failed.is_none(),
             error: self.failed.as_ref().map(|f| f.1.clone()),
+            away: self.away.map(Away::words),
             seq: self.seq,
             screens: self.screens.iter().zip(&self.jpegs).map(|(s, j)| ListedScreen { name: s.name, ok: j.is_some() }).collect(),
         }
     }
 
+    /// Notes whether the cabinet's screens are there. When they go or come
+    /// back, the capture and its pictures are dropped: the old ones are of
+    /// monitors that no longer exist.
+    fn look_away(&mut self, away: Option<Away>) {
+        if away == self.away {
+            return;
+        }
+        match away {
+            Some(a) => log::info!("Live Screens: no pictures: {}", a.words().0),
+            None => log::info!("Live Screens: the cabinet's screens are back"),
+        }
+        self.away = away;
+        self.close();
+        self.failed = None;
+        self.jpegs.fill(None);
+    }
+
+    fn close(&mut self) {
+        self.gpu = None;
+        self.full_cache = None;
+        self.taken_at = None;
+    }
+
     fn take(&mut self, now: Instant) {
+        self.look_away(crate::win::away());
+        if self.away.is_some() {
+            return;
+        }
+        // A monitor came or went (they return one by one after Remote
+        // Desktop): the capture only knows the ones it was opened with.
+        let count = crate::win::monitors();
+        if self.gpu.is_some() && count != self.monitors {
+            self.close();
+        }
         if self.gpu.is_none() {
             if self.failed.as_ref().is_some_and(|f| now - f.0 < RETRY) {
                 return;
@@ -123,6 +170,7 @@ impl Capture {
                 Ok(g) => {
                     log::info!("Live Screens: capturing {} monitor(s)", g.monitors());
                     self.gpu = Some(g);
+                    self.monitors = count;
                     self.failed = None;
                 }
                 Err(e) => {
@@ -180,6 +228,7 @@ impl Capture {
         let s = self.screens.get(n)?.clone();
         let now = Instant::now();
         self.asked_at = Some(now);
+        self.look_away(crate::win::away());
         // Heavy (the whole monitor read back and encoded): not again for a
         // moment, however often it's asked for.
         if let Some((_, _, jpeg)) = self.full_cache.as_ref().filter(|(m, at, _)| *m == n && now - *at < FULL_REUSE) {
@@ -196,6 +245,9 @@ impl Capture {
 
     /// Why the screens can't be captured, if they can't.
     pub fn error(&self) -> Option<String> {
+        if let Some(a) = self.away {
+            return Some(a.words().1.into());
+        }
         self.failed.as_ref().map(|f| f.1.clone())
     }
 
@@ -219,9 +271,7 @@ impl Capture {
     /// Closes the capture once the page has stopped asking.
     pub fn idle(&mut self) {
         if self.gpu.is_some() && self.asked_at.is_none_or(|t| t.elapsed() >= IDLE) {
-            self.gpu = None;
-            self.full_cache = None;
-            self.taken_at = None;
+            self.close();
             log::info!("Live Screens: capture closed");
         }
     }
@@ -827,6 +877,25 @@ mod tests {
         let px = [0, 10, 20, 4, 10, 20, 99, 99, 99, 8, 10, 20, 4, 10, 24, 99, 99, 99].to_vec();
         let half = Rgb { w: 3, h: 2, px }.halved();
         assert_eq!(half, Rgb { w: 1, h: 1, px: vec![4, 10, 21] });
+    }
+
+    #[test]
+    fn remote_desktop_drops_the_pictures_until_the_screens_are_back() {
+        let mut c = Capture::default();
+        c.set_screens(vec![LiveScreen { name: "Playfield", x: 0, y: 0, w: 10, h: 10, turn: 0 }]);
+        c.jpegs[0] = Some(vec![1]);
+        c.failed = Some((Instant::now(), "x".into()));
+        c.look_away(None);
+        assert!(c.jpeg(0).is_some());
+        c.look_away(Some(Away::RemoteDesktop));
+        assert!(c.jpeg(0).is_none());
+        assert!(c.error().is_some_and(|e| e.contains("Remote Desktop")));
+        // Closed, but nobody has signed in at the cabinet yet.
+        c.look_away(Some(Away::SignedOut));
+        assert!(c.error().is_some_and(|e| e.contains("Sign in")));
+        // Back: tried again at once, not after `RETRY`.
+        c.look_away(None);
+        assert!(c.error().is_none() && c.taken_at.is_none());
     }
 
     #[test]

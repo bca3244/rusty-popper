@@ -2,6 +2,14 @@
 
 All notable changes to Rusty Popper. Versions follow the GitHub [releases](https://github.com/bca3244/rusty-popper/releases), and each one can be installed from **Exit → Options → Install update** (from v0.2.14 on).
 
+## [0.4.64] - 2026-12-30
+
+### Changed
+- **Phone remote → Live Screens:** while the cabinet is in a Remote Desktop session, the page says so in place of broken pictures, as Windows turns the cabinet's own screens off for that. After Remote Desktop is closed it asks you to sign in at the cabinet. The pictures come back by themselves, also with the page left open.
+
+### Fixed
+- **Phone remote → Live Screens:** a screen that's turned on while the page is open now gets its picture, and one without a picture says so.
+
 ## [0.4.63] - 2026-12-30
 
 ### Added

@@ -222,6 +222,15 @@
      the cabinet has them, and are see-through. */
   .pic { position: relative; margin: 12px 0 8px; }
   .pic .shot { margin: 0; }
+  .pic .shot:not([src]) { display: none; }
+  .pic .none { margin: 0; color: var(--dim); font-size: 14px; }
+  .pic .shot[src] ~ .none { display: none; }
+  /* Remote Desktop has the cabinet's screens: one card says so, and only the
+     Playfield's stays, for the buttons on it. */
+  .away .pic, .away .card > h2, .away .card:not(:has(.pad)) { display: none; }
+  .away #table-buttons, .away #menu-buttons { margin-top: 0; border-top: 0; padding-top: 0; }
+  #live-away[hidden] { display: none; }
+  #live-away p { margin: 12px 0; }
   .pic .pad { display: contents; }
   .pic .pad[hidden] { display: none; }
   .pic .pad button { position: absolute; background: rgba(16,20,28,.5); border-color: rgba(255,255,255,.28); box-shadow: 0 2px 10px rgba(0,0,0,.45); padding: 0; min-height: 0; }
@@ -359,6 +368,10 @@
   </section>
   <section id="live" hidden>
     <p id="live-warn">Taking these pictures may slow a game down a little while this page is open. Nothing is captured once you leave it.</p>
+    <div id="live-away" class="card group" role="status" hidden>
+      <h2></h2>
+      <p></p>
+    </div>
     <div id="live-list"></div>
     <p id="live-note">Reading…</p>
   </section>
@@ -953,15 +966,36 @@ async function showLive(l, gen) {
       img.className = "shot";
       img.alt = s.name;
       img.addEventListener("load", placeButtons); // its shape says where they go
-      const pic = document.createElement("div");
+      const pic = document.createElement("div"), none = document.createElement("p");
       pic.className = "pic";
-      pic.append(img);
+      none.className = "none";
+      none.textContent = "No picture of this screen yet.";
+      pic.append(img, none);
       card.append(h, pic);
       box.appendChild(card);
     }
     placeButtons();
   }
   $("live-note").textContent = !l.available ? "Can't capture the cabinet's screens: " + (l.error || "unknown reason") : l.screens.length ? "" : "No screens set up.";
+  // Remote Desktop has the cabinet's screens: say so in place of the pictures.
+  $("live-away").hidden = !l.away;
+  box.classList.toggle("away", !!l.away);
+  if (l.away) {
+    $("live-away").querySelector("h2").textContent = l.away[0];
+    $("live-away").querySelector("p").textContent = l.away[1];
+  }
+  // A screen without a picture (any more): not an old or a broken one.
+  let gone = false;
+  l.screens.forEach((s, i) => {
+    const img = box.querySelectorAll("img")[i];
+    if (s.ok || !img || !img.hasAttribute("src")) return;
+    img.removeAttribute("src");
+    box.querySelectorAll("a.dl")[i].hidden = true;
+    URL.revokeObjectURL(liveUrls[i]);
+    liveUrls[i] = "";
+    gone = true;
+  });
+  if (gone) placeButtons();
   // Nothing new on the cabinet: keep the pictures shown.
   if (l.seq === liveSeq) return;
   let all = true;

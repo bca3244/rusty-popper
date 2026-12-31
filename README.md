@@ -173,6 +173,8 @@ The flippers, magna-saves and Start sit see-through over the edges of the Playfi
 
 The cabinet captures the screens only while this page is open and the phone is awake. That may slow a game down a little, so close the page when you're done.
 
+Windows turns the cabinet's own screens off during a Remote Desktop session, so there are no pictures then and the page says so. Close Remote Desktop and sign in at the cabinet to get them back.
+
 #### Performance & Processes
 
 - **How busy the cabinet is:** each CPU core, the GPU (with its temperature and its 3D and video-decode engines), each disk, and the memory (RAM) in use, in all and by Rusty Popper. They're the same numbers as Task Manager, refreshed every second, and the cabinet reads them only while this page is open on a phone.
