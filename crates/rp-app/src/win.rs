@@ -6,8 +6,73 @@ use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP, VK_MENU};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, GetClassNameW, GetForegroundWindow, GetWindow, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow, GW_HWNDPREV,
+    BringWindowToTop, GetClassNameW, GetForegroundWindow, GetSystemMetrics, GetWindow, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow, GW_HWNDPREV, SM_CMONITORS,
 };
+
+/// Why Windows isn't showing this desktop on the cabinet's screens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Away {
+    /// It's in a Remote Desktop session, on a display of that session's own.
+    RemoteDesktop,
+    /// It's on no screen at all: a Remote Desktop session was closed (or
+    /// somebody else signed in) and the cabinet waits at the sign-in screen.
+    SignedOut,
+}
+
+impl Away {
+    /// From Windows' connect state and client protocol for our session.
+    fn from_session(state: i32, protocol: u16) -> Option<Away> {
+        use windows_sys::Win32::System::RemoteDesktop::WTSDisconnected;
+        /// `WTSClientProtocolType` for Remote Desktop (0 is the PC's own screens).
+        const RDP: u16 = 2;
+        if state == WTSDisconnected {
+            Some(Away::SignedOut)
+        } else {
+            (protocol == RDP).then_some(Away::RemoteDesktop)
+        }
+    }
+
+    /// A heading and a text that tell the phone's user about it.
+    pub fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Away::RemoteDesktop => (
+                "Remote Desktop Is Active",
+                "Someone is connected to the cabinet with Remote Desktop, and Windows turns the cabinet's own screens off for that. Close Remote Desktop and sign in at the cabinet, and the pictures come back.",
+            ),
+            Away::SignedOut => (
+                "Cabinet Is at the Sign-In Screen",
+                "Windows isn't showing Rusty Popper on the cabinet's screens, as happens after Remote Desktop is closed. Sign in at the cabinet, and the pictures come back.",
+            ),
+        }
+    }
+}
+
+/// Whether Windows has taken the cabinet's screens away from this desktop.
+/// Where Windows can't say, they count as there.
+pub fn away() -> Option<Away> {
+    use windows_sys::Win32::System::RemoteDesktop::{WTSClientProtocolType, WTSConnectState};
+    Away::from_session(session_info(WTSConnectState)?, session_info(WTSClientProtocolType)?)
+}
+
+/// A number Windows keeps about the session this program runs in.
+fn session_info<T: Copy>(what: i32) -> Option<T> {
+    use windows_sys::Win32::System::RemoteDesktop::{WTSFreeMemory, WTSQuerySessionInformationW, WTS_CURRENT_SESSION};
+    let (mut buf, mut len) = (std::ptr::null_mut(), 0u32);
+    unsafe {
+        // The null handle is this PC.
+        if WTSQuerySessionInformationW(std::ptr::null_mut(), WTS_CURRENT_SESSION, what, &mut buf, &mut len) == 0 || buf.is_null() {
+            return None;
+        }
+        let value = (len as usize >= size_of::<T>()).then(|| buf.cast::<T>().read_unaligned());
+        WTSFreeMemory(buf.cast());
+        value
+    }
+}
+
+/// How many monitors the desktop is on right now.
+pub fn monitors() -> i32 {
+    unsafe { GetSystemMetrics(SM_CMONITORS) }
+}
 
 /// Who owns the foreground (keyboard focus) right now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -279,6 +344,16 @@ pub fn pick_folder(title: &str) -> Option<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_desktop_takes_the_screens_away() {
+        // (connect state, protocol): 0 is active, 4 disconnected; 0 is the PC's own screens, 2 Remote Desktop.
+        assert_eq!(Away::from_session(0, 0), None);
+        assert_eq!(Away::from_session(0, 2), Some(Away::RemoteDesktop));
+        assert_eq!(Away::from_session(4, 0), Some(Away::SignedOut));
+        assert_eq!(Away::from_session(4, 2), Some(Away::SignedOut));
+    }
+
 
     #[test]
     fn window_must_span_the_whole_screen_to_cover_it() {
